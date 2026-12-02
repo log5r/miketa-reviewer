@@ -114,7 +114,7 @@ AppDelegate
 - フォルダを開く入口は `openWorkspace(at:) async`。同じフォルダの判定（WS-02）とウィンドウの登録は最初の待ちの前に行い、状態を読んでレイアウトを当ててから前面に出す（ちらつかせない）。読み込みの間に同じフォルダが開かれたら、同じウィンドウの準備を待ってから前面に出す。
 - AppKit の復元: ウィンドウの `restorationClass` は `WorkspaceWindowRestoration`、`identifier` は `workspace-window`。`WorkspaceWindowController.encodeRestorableState(with:)` が記録するのは正規化パス（キー `workspaceFolderPath`）だけで、ウィンドウの位置と大きさは AppKit が自分で記録する。復元では `WorkspaceWindowManager.restoreWorkspace(at:) async` でウィンドウを作って状態を当て、完了ハンドラに渡す（前面には出さない。AppKit が出す）。フォルダが消えていたら、アラートを出さずに完了ハンドラに nil を渡す。完了ハンドラはどの場合も 1 回だけ呼ぶ。完了ハンドラは `applicationDidFinishLaunching` の後に呼ばれうる（AppKit のヘッダ。全ウィンドウの復元が済むと `NSApplication.didFinishRestoringWindowsNotification` が出る）。ウェルカムウィンドウの判定（T04）はこの前後関係を考える。
 - ウィンドウの位置と大きさは、再起動の復元では AppKit に任せ、フォルダごとには保存しない（WS-05 の範囲にないため）。閉じたフォルダを開き直すと、既定の位置（中央、2 つ目以降はずらす）に既定の大きさで開く。
-- レイアウト（ナビゲータの種類、サイドバーとインスペクタの開閉と幅）は `WorkspaceSplitViewController` の `captureLayout(into:)` と `apply(_:)` で写す。変化は `NSSplitView.didResizeSubviewsNotification`（分割のビューの通知。モデルの変更通知ではない）とナビゲータの切り替えで知り、`stateKeeper.update` に渡す。ドラッグ中の連続した変化は `WorkspaceStateKeeper` がまとめる。インスペクタのない構成では、保存されたインスペクタの値を読み書きしない。
+- レイアウト（ナビゲータの種類、サイドバーとインスペクタの開閉と幅）は `WorkspaceSplitViewController` の `captureLayout(into:)` と `apply(_:)` で写す。変化は `NSSplitView.didResizeSubviewsNotification`（分割のビューの通知。モデルの変更通知ではない）とナビゲータの切り替えで知り、`stateKeeper.update` に渡す。ドラッグ中の連続した変化は `WorkspaceStateKeeper` がまとめる。インスペクタのない構成では、保存されたインスペクタの値を読み書きしない。インスペクタはフェーズ 3 まで出さないので、フェーズ 1・2 ではインスペクタの値は保存ファイルに残るだけで、画面には作用しない（ファイルにあれば読んだまま書き戻す）。
 - 閉じるとき（`windowWillClose`）は待たずに保存を始め、管理側が終わるまでその保存を持つ。
 - 終了の流れは `TerminationFlow` の段階の列で表す。段階は順に動き、どれかが中止を返すと終了しない（`reply(toApplicationShouldTerminate: false)`）。T03 の時点の段階は「状態の保存」だけで、開いているウィンドウと閉じたばかりのウィンドウの保存を待つ。保存は上限の時間（3 秒）を過ぎたら待たずに進む。未保存の確認（T12）とエージェントの終了（フェーズ 3）は、状態の保存より前の段階として足す。終了の流れの最中にもう一度終了を求められたら、`.terminateCancel` を返して二重に始めない。
 - `applicationSupportsSecureRestorableState` は true を返す。
@@ -839,7 +839,7 @@ public struct WindowState: PersistedState {           // window-state.json（WS-
 public struct WindowLayout: Codable, Sendable, Equatable {
     public var selectedNavigator: String?         // ナビゲータの種類（アプリの NavigatorID の rawValue）。nil は既定
     public var sidebar: PaneLayout?               // nil は既定
-    public var inspector: PaneLayout?             // インスペクタのない構成では読み書きしない
+    public var inspector: PaneLayout?             // インスペクタのない構成（フェーズ 3 まで）では読み書きしない
 }
 public struct PaneLayout: Codable, Sendable, Equatable {
     public var isCollapsed: Bool

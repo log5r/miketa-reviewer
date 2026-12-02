@@ -3,9 +3,10 @@ import XCTest
 
 /// UI テストの共通の手助け（設計書 10.2）。
 ///
-/// テストごとに一時ディレクトリを作り、その中に開くためのフォルダと UserDefaults の保存先を置く。
+/// テストごとに一時ディレクトリを作り、その中に開くためのフォルダ、UserDefaults の保存先、状態の保存先を置く。
 /// アプリは DEBUG ビルドでだけ受け付ける起動引数で、そのフォルダを開き、ユーザーの状態の代わりにそこを使う。
-/// 前回のウィンドウの状態は `-ApplePersistenceIgnoreState YES` で読まない。
+/// 前回のウィンドウの状態は `-ApplePersistenceIgnoreState YES` で読まない（AppKit は既存の状態に触れず、
+/// 新しい状態を一時的な場所に書く。設計書 10.2）。
 /// テストの終わりに、アプリを終了して一時ディレクトリを消す。
 ///
 /// 一時ディレクトリは UI テストのランナーの一時ディレクトリに作る。ランナーはサンドボックスの中で動くので、
@@ -18,6 +19,8 @@ final class UITestLaunch {
     let workspaceFolder: URL
     /// アプリの UserDefaults の保存先
     let userDefaultsFile: URL
+    /// アプリの状態の保存先のルート（Application Support の代わり。設計書 7.1、10.2）
+    let stateDirectory: URL
     /// `makeApplication` で作ったアプリ。テストの終わりに終了する
     private var application: XCUIApplication?
 
@@ -31,6 +34,7 @@ final class UITestLaunch {
             .appending(path: "MiketaReviewerUITests-\(unique)", directoryHint: .isDirectory)
         workspaceFolder = rootDirectory.appending(path: "Workspace-\(unique)", directoryHint: .isDirectory)
         userDefaultsFile = rootDirectory.appending(path: "UserDefaults.plist", directoryHint: .notDirectory)
+        stateDirectory = rootDirectory.appending(path: "State", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: workspaceFolder, withIntermediateDirectories: true)
 
         testCase.addTeardownBlock { @MainActor [self] in
@@ -50,6 +54,7 @@ final class UITestLaunch {
         var arguments = [
             "-ApplePersistenceIgnoreState", "YES",
             "-MiketaUserDefaultsPath", userDefaultsFile.path(percentEncoded: false),
+            "-MiketaStateDirectory", stateDirectory.path(percentEncoded: false),
         ]
         for folder in folders ?? [workspaceFolder.path(percentEncoded: false)] {
             arguments += ["-MiketaOpenFolder", folder]
@@ -57,6 +62,15 @@ final class UITestLaunch {
         app.launchArguments = arguments
         application = app
         return app
+    }
+
+    /// 状態の保存先に書かれた `window-state.json`（ワークスペースごと）
+    var savedWindowStateFiles: [URL] {
+        let workspaces = stateDirectory.appending(path: "workspaces", directoryHint: .isDirectory)
+        let directories = (try? FileManager.default.contentsOfDirectory(at: workspaces, includingPropertiesForKeys: nil)) ?? []
+        return directories
+            .map { $0.appending(path: "window-state.json", directoryHint: .notDirectory) }
+            .filter { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
     }
 
     /// ワークスペースのウィンドウ

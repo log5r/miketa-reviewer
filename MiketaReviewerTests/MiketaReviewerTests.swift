@@ -32,5 +32,31 @@ struct MiketaReviewerTests {
         #expect(delegate.configuration.foldersToOpenAtLaunch.isEmpty)
         #expect(delegate.services.userDefaults !== UserDefaults.standard)
         #expect(UserDefaults.standard.bool(forKey: "ApplePersistenceIgnoreState"))
+        // 状態の保存先はユーザーの Application Support でなく、一時ディレクトリ
+        let stateRoot = delegate.stateStorage.rootURL
+        #expect(delegate.windowManager.stateStorage == delegate.stateStorage)
+        #expect(stateRoot != AppLaunchConfiguration.applicationSupportStateDirectory)
+        #expect(stateRoot.path(percentEncoded: false).hasPrefix(FileManager.default.temporaryDirectory.path(percentEncoded: false)))
+    }
+
+    /// テストのホストでは、AppKit の復元の要求が来ても何も復元しない。完了ハンドラは呼ぶ。
+    @Test func hostDoesNotRestoreWindows() async throws {
+        let delegate = try #require(NSApplication.shared.delegate as? AppDelegate)
+        let archiver = NSKeyedArchiver(requiringSecureCoding: true)
+        archiver.encode("/private/tmp" as NSString, forKey: WorkspaceWindowController.folderPathRestorationKey)
+        archiver.finishEncoding()
+        let state = try NSKeyedUnarchiver(forReadingFrom: archiver.encodedData)
+
+        let restored: Bool = await withCheckedContinuation { continuation in
+            WorkspaceWindowRestoration.restoreWindow(
+                withIdentifier: WorkspaceWindowController.restorationIdentifier, state: state
+            ) { window, _ in
+                continuation.resume(returning: window != nil)
+            }
+        }
+
+        #expect(!restored)
+        #expect(delegate.windowManager.windowControllers.isEmpty)
+        #expect(NSApplication.shared.delegate?.applicationSupportsSecureRestorableState?(NSApplication.shared) == true)
     }
 }

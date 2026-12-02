@@ -1,6 +1,7 @@
 import Foundation
 @testable import MiketaReviewer
 import Testing
+import WorkspaceKit
 
 /// DEBUG ビルドの起動引数と、起動のしかたによる設定（設計書 10.2）。
 @MainActor
@@ -12,6 +13,7 @@ struct AppLaunchConfigurationTests {
         #expect(options == DebugLaunchOptions())
         #expect(options.foldersToOpen.isEmpty)
         #expect(options.userDefaultsFile == nil)
+        #expect(options.stateDirectory == nil)
     }
 
     @Test func openFolderCanBeRepeatedAndKeepsOrder() {
@@ -30,6 +32,12 @@ struct AppLaunchConfigurationTests {
         #expect(options.userDefaultsFile == URL(filePath: "/tmp/Test/UserDefaults.plist", directoryHint: .notDirectory))
     }
 
+    @Test func stateDirectory() {
+        let options = DebugLaunchOptions(arguments: ["app", "-MiketaStateDirectory", "/tmp/Test/State"])
+        #expect(options.stateDirectory == URL(filePath: "/tmp/Test/State", directoryHint: .isDirectory))
+        #expect(options.stateDirectory?.hasDirectoryPath == true)
+    }
+
     @Test func pathWithSpacesAndNonASCIICharacters() {
         let options = DebugLaunchOptions(arguments: ["app", "-MiketaOpenFolder", "/tmp/My Project/日本語"])
         #expect(options.foldersToOpen.first?.lastPathComponent == "日本語")
@@ -38,6 +46,7 @@ struct AppLaunchConfigurationTests {
     @Test func ignoresRelativePaths() {
         let options = DebugLaunchOptions(arguments: [
             "app", "-MiketaOpenFolder", "relative/folder", "-MiketaUserDefaultsPath", "defaults.plist",
+            "-MiketaStateDirectory", "State",
         ])
         #expect(options == DebugLaunchOptions())
     }
@@ -100,5 +109,41 @@ struct AppLaunchConfigurationTests {
         let stored = try #require(NSDictionary(contentsOf: file))
         #expect(stored[key] as? String == "value")
         #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false) + ".plist"))
+    }
+
+    // MARK: - 状態の保存先（設計書 7.1、10.2）
+
+    @Test func normalLaunchStoresStateInApplicationSupport() {
+        let configuration = AppLaunchConfiguration(isUnitTestHost: false, debugOptions: DebugLaunchOptions())
+        let root = configuration.makeStateStorage().rootURL
+
+        #expect(root == URL.applicationSupportDirectory.appending(path: "MiketaReviewer", directoryHint: .isDirectory))
+        #expect(root.path(percentEncoded: false).hasSuffix("/Library/Application Support/MiketaReviewer/"))
+    }
+
+    @Test func stateDirectoryArgumentReplacesApplicationSupport() {
+        var options = DebugLaunchOptions()
+        options.stateDirectory = URL(filePath: "/tmp/Test/State", directoryHint: .isDirectory)
+
+        let storage = AppLaunchConfiguration(isUnitTestHost: false, debugOptions: options).makeStateStorage()
+
+        #expect(storage.rootURL == options.stateDirectory)
+        #expect(storage.trustFileURL.path(percentEncoded: false) == "/tmp/Test/State/trust.json")
+    }
+
+    /// テストのホストは、起動引数があってもユーザーの Application Support を使わず、毎回別の一時ディレクトリを使う。
+    @Test func unitTestHostUsesDisposableStateDirectory() {
+        var options = DebugLaunchOptions()
+        options.stateDirectory = URL(filePath: "/tmp/Test/State", directoryHint: .isDirectory)
+        let configuration = AppLaunchConfiguration(isUnitTestHost: true, debugOptions: options)
+
+        let first = configuration.makeStateStorage().rootURL
+        let second = configuration.makeStateStorage().rootURL
+
+        #expect(first != second)
+        #expect(first.path(percentEncoded: false).hasPrefix(FileManager.default.temporaryDirectory.path(percentEncoded: false)))
+        #expect(first != AppLaunchConfiguration.applicationSupportStateDirectory)
+        #expect(first != options.stateDirectory)
+        #expect(!FileManager.default.fileExists(atPath: first.path(percentEncoded: false)))
     }
 }

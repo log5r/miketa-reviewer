@@ -1,4 +1,5 @@
 import AppKit
+import WorkspaceKit
 
 /// アプリのライフサイクル（設計書 2.1、2.2）。
 ///
@@ -9,14 +10,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let configuration: AppLaunchConfiguration
     let services: AppServices
     let windowManager: WorkspaceWindowManager
+    /// 状態の保存先（設計書 7.1、7.2）。信頼の記録（T05）も同じルートに置く
+    let stateStorage: StateStorage
     private let errorPresenter = ErrorPresenter()
     /// ヘルプ > 謝辞 のウィンドウ。初めて開くときに作り、以後は使い回す
     private var acknowledgmentsWindowController: AcknowledgmentsWindowController?
+    /// 終了の流れ。段階は `makeTerminationFlow()` で組み立てる
+    private(set) lazy var terminationFlow = makeTerminationFlow()
+    /// 動いている終了の流れ
+    private var terminationTask: Task<Void, Never>?
 
     init(configuration: AppLaunchConfiguration) {
         self.configuration = configuration
         services = AppServices(userDefaults: configuration.makeUserDefaults())
-        windowManager = WorkspaceWindowManager()
+        stateStorage = configuration.makeStateStorage()
+        windowManager = WorkspaceWindowManager(stateStorage: stateStorage)
         super.init()
     }
 
@@ -40,6 +48,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 開くものがないときに何を出すか（ウェルカムウィンドウ）は T04 で決める。
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// ウィンドウの復元（NFR-08）の記録は、安全な復号だけで読む（設計書 2.2）。
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
+    }
+
+    /// 終了の前に、`TerminationFlow` の段階（状態の保存など）を済ませる（設計書 2.2）。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // 流れの最中にもう一度求められたら、二重に始めない。答えは動いている流れが返す
+        guard terminationTask == nil else { return .terminateCancel }
+        terminationTask = Task { [terminationFlow] in
+            let shouldTerminate = await terminationFlow.run()
+            terminationTask = nil
+            sender.reply(toApplicationShouldTerminate: shouldTerminate)
+        }
+        return .terminateLater
     }
 
     // MARK: - コマンド
@@ -71,14 +96,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - フォルダを開く
 
-    /// `urls` のフォルダをそれぞれのウィンドウで開く。開けなかったものはアラートで知らせる。
+    /// `urls` のフォルダを、渡された順にそれぞれのウィンドウで開く。開けなかったものはアラートで知らせる。
     private func openFolders(_ urls: [URL]) {
-        for url in urls {
-            do {
-                try windowManager.openWorkspace(at: url)
-            } catch {
-                errorPresenter.present(error)
+        guard !urls.isEmpty else { return }
+        Task {
+            for url in urls {
+                do {
+                    try await windowManager.openWorkspace(at: url)
+                } catch {
+                    errorPresenter.present(error)
+                }
             }
         }
+    }
+
+    // MARK: - 終了
+
+    /// 終了の流れの段階。未保存の確認（T12）とエージェントの終了（フェーズ 3）は、状態の保存より前に足す
+    private func makeTerminationFlow() -> TerminationFlow {
+        TerminationFlow(steps: [
+            TerminationFlow.savingStep { [windowManager] in
+                await windowManager.saveAllWorkspaceStates()
+            },
+        ])
     }
 }

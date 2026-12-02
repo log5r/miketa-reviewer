@@ -1,4 +1,5 @@
 import Foundation
+import WorkspaceKit
 
 /// 起動のしかたによって変わる設定。通常の起動、ユニットテストのホストとしての起動、
 /// DEBUG の起動引数（`DebugLaunchOptions`）による起動を区別する。
@@ -44,6 +45,27 @@ struct AppLaunchConfiguration {
             return Self.userDefaults(storedAt: file)
         }
         return .standard
+    }
+
+    /// 状態の保存先（設計書 7.1、7.2、10.2）。
+    ///
+    /// - テストのホスト: 一時ディレクトリの使い捨てのディレクトリ（作らない。書くときに作られる）
+    /// - `-MiketaStateDirectory` の指定あり: そのディレクトリ
+    /// - それ以外: `~/Library/Application Support/MiketaReviewer/`
+    func makeStateStorage() -> StateStorage {
+        if isUnitTestHost {
+            return StateStorage(rootURL: FileManager.default.temporaryDirectory
+                .appending(path: "MiketaReviewerTestHost-State-\(UUID().uuidString)", directoryHint: .isDirectory))
+        }
+        if let directory = debugOptions.stateDirectory {
+            return StateStorage(rootURL: directory)
+        }
+        return StateStorage(rootURL: Self.applicationSupportStateDirectory)
+    }
+
+    /// 通常の起動での状態の保存先のルート。バンドル ID は仮の値なので、フォルダ名はアプリ名で固定する
+    static var applicationSupportStateDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: "MiketaReviewer", directoryHint: .isDirectory)
     }
 
     /// `file` に保存する UserDefaults。

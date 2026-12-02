@@ -21,12 +21,16 @@ final class WorkspaceWindowLayoutTests {
         try? FileManager.default.removeItem(at: temporaryDirectory)
     }
 
-    /// 画面に出さないワークスペースのウィンドウ。
+    /// 画面に出さないワークスペースのウィンドウ。状態は読まない（既定のレイアウト）。
     private func makeWindowController() throws -> WorkspaceWindowController {
         let folder = try WorkspaceFolder(resolving: temporaryDirectory)
         // セッションは始めない（監視も一覧もしない）。ウィンドウの構成だけを確かめる
         let session = WorkspaceSession(rootURL: folder.url, host: try LocalWorkspaceHost(folder: folder.url))
-        let controller = WorkspaceWindowController(session: session, folderIdentity: folder.identity)
+        let storage = StateStorage(rootURL: temporaryDirectory.appending(path: "State", directoryHint: .isDirectory))
+        let controller = WorkspaceWindowController(
+            session: session, folderIdentity: folder.identity,
+            stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID)
+        )
         controllers.append(controller)
         return controller
     }

@@ -11,7 +11,9 @@ final class WorkspaceWindowManagerTests {
     private let temporaryDirectory: URL
     /// `presentWindow` に渡されたウィンドウ（前面に出そうとした順）
     private var presented: [WorkspaceWindowController] = []
-    private lazy var manager = WorkspaceWindowManager { [unowned self] in presented.append($0) }
+    private lazy var manager = WorkspaceWindowManager(
+        stateStorage: StateStorage(rootURL: temporaryDirectory.appending(path: "State", directoryHint: .isDirectory))
+    ) { [unowned self] in presented.append($0) }
 
     init() throws {
         temporaryDirectory = FileManager.default.temporaryDirectory
@@ -29,20 +31,22 @@ final class WorkspaceWindowManagerTests {
         return url
     }
 
-    private func closeAll() {
+    /// ウィンドウを閉じ、始まった状態の保存が終わるまで待つ（一時ディレクトリを消した後に書かれないように）
+    private func closeAll() async {
         for controller in manager.windowControllers {
             controller.window?.close()
         }
+        await manager.saveAllWorkspaceStates()
     }
 
     // MARK: - 同じフォルダ
 
-    @Test func samePathReturnsExistingWindowAndBringsItToFront() throws {
-        defer { closeAll() }
+    @Test func samePathReturnsExistingWindowAndBringsItToFront() async throws {
+        defer { await closeAll() }
         let folder = try makeFolder("Project")
 
-        let first = try manager.openWorkspace(at: folder)
-        let second = try manager.openWorkspace(at: folder)
+        let first = try await manager.openWorkspace(at: folder)
+        let second = try await manager.openWorkspace(at: folder)
 
         #expect(first === second)
         #expect(manager.windowControllers.count == 1)
@@ -50,35 +54,35 @@ final class WorkspaceWindowManagerTests {
         #expect(presented.allSatisfy { $0 === first })
     }
 
-    @Test func trailingSlashIsTheSameFolder() throws {
-        defer { closeAll() }
+    @Test func trailingSlashIsTheSameFolder() async throws {
+        defer { await closeAll() }
         let folder = try makeFolder("Project")
         let path = folder.path(percentEncoded: false)
         let withoutSlash = URL(filePath: path.hasSuffix("/") ? String(path.dropLast()) : path, directoryHint: .notDirectory)
         let withSlash = URL(filePath: withoutSlash.path(percentEncoded: false) + "/")
 
-        let first = try manager.openWorkspace(at: withoutSlash)
-        let second = try manager.openWorkspace(at: withSlash)
+        let first = try await manager.openWorkspace(at: withoutSlash)
+        let second = try await manager.openWorkspace(at: withSlash)
 
         #expect(first === second)
         #expect(manager.windowControllers.count == 1)
     }
 
-    @Test func symbolicLinkIsTheSameFolder() throws {
-        defer { closeAll() }
+    @Test func symbolicLinkIsTheSameFolder() async throws {
+        defer { await closeAll() }
         let folder = try makeFolder("Project")
         let link = temporaryDirectory.appending(path: "Link", directoryHint: .notDirectory)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
 
-        let first = try manager.openWorkspace(at: folder)
-        let second = try manager.openWorkspace(at: link)
+        let first = try await manager.openWorkspace(at: folder)
+        let second = try await manager.openWorkspace(at: link)
 
         #expect(first === second)
         #expect(manager.windowControllers.count == 1)
     }
 
-    @Test func pathDifferingOnlyInCaseIsTheSameFolder() throws {
-        defer { closeAll() }
+    @Test func pathDifferingOnlyInCaseIsTheSameFolder() async throws {
+        defer { await closeAll() }
         let folder = try makeFolder("Project")
         let caseSensitive = try temporaryDirectory
             .resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames
@@ -86,48 +90,48 @@ final class WorkspaceWindowManagerTests {
         try #require(caseSensitive == false, "The temporary directory is on a case-sensitive volume")
         let differentCase = temporaryDirectory.appending(path: "PROJECT", directoryHint: .isDirectory)
 
-        let first = try manager.openWorkspace(at: folder)
-        let second = try manager.openWorkspace(at: differentCase)
+        let first = try await manager.openWorkspace(at: folder)
+        let second = try await manager.openWorkspace(at: differentCase)
 
         #expect(first === second)
         #expect(manager.windowControllers.count == 1)
     }
 
-    @Test func parentRelativePathIsTheSameFolder() throws {
-        defer { closeAll() }
+    @Test func parentRelativePathIsTheSameFolder() async throws {
+        defer { await closeAll() }
         let folder = try makeFolder("Project")
         _ = try makeFolder("Other")
         let viaParent = temporaryDirectory.appending(path: "Other/../Project", directoryHint: .isDirectory)
         #expect(viaParent.path(percentEncoded: false).contains("/Other/../Project"))
 
-        let first = try manager.openWorkspace(at: folder)
-        let second = try manager.openWorkspace(at: viaParent)
+        let first = try await manager.openWorkspace(at: folder)
+        let second = try await manager.openWorkspace(at: viaParent)
 
         #expect(first === second)
     }
 
     // MARK: - 別のフォルダ
 
-    @Test func differentFoldersGetDifferentWindows() throws {
-        defer { closeAll() }
+    @Test func differentFoldersGetDifferentWindows() async throws {
+        defer { await closeAll() }
         let a = try makeFolder("A")
         let b = try makeFolder("B")
 
-        let first = try manager.openWorkspace(at: a)
-        let second = try manager.openWorkspace(at: b)
+        let first = try await manager.openWorkspace(at: a)
+        let second = try await manager.openWorkspace(at: b)
 
         #expect(first !== second)
         #expect(manager.windowControllers.count == 2)
         #expect(first.session.rootURL != second.session.rootURL)
     }
 
-    @Test func nestedFolderIsADifferentFolder() throws {
-        defer { closeAll() }
+    @Test func nestedFolderIsADifferentFolder() async throws {
+        defer { await closeAll() }
         let parent = try makeFolder("Parent")
         let child = try makeFolder("Parent/Child")
 
-        let first = try manager.openWorkspace(at: parent)
-        let second = try manager.openWorkspace(at: child)
+        let first = try await manager.openWorkspace(at: parent)
+        let second = try await manager.openWorkspace(at: child)
 
         #expect(first !== second)
         #expect(manager.windowControllers.count == 2)
@@ -135,12 +139,12 @@ final class WorkspaceWindowManagerTests {
 
     // MARK: - 閉じる
 
-    @Test func closingWindowRemovesItFromManagement() throws {
-        defer { closeAll() }
+    @Test func closingWindowRemovesItFromManagement() async throws {
+        defer { await closeAll() }
         let a = try makeFolder("A")
         let b = try makeFolder("B")
-        let first = try manager.openWorkspace(at: a)
-        let second = try manager.openWorkspace(at: b)
+        let first = try await manager.openWorkspace(at: a)
+        let second = try await manager.openWorkspace(at: b)
 
         first.window?.close()
 
@@ -149,13 +153,13 @@ final class WorkspaceWindowManagerTests {
         #expect(manager.windowController(for: first.folderIdentity) == nil)
     }
 
-    @Test func reopeningAfterCloseCreatesNewWindow() throws {
-        defer { closeAll() }
+    @Test func reopeningAfterCloseCreatesNewWindow() async throws {
+        defer { await closeAll() }
         let folder = try makeFolder("Project")
-        let first = try manager.openWorkspace(at: folder)
+        let first = try await manager.openWorkspace(at: folder)
         first.window?.close()
 
-        let second = try manager.openWorkspace(at: folder)
+        let second = try await manager.openWorkspace(at: folder)
 
         #expect(first !== second)
         #expect(manager.windowControllers.count == 1)
@@ -164,12 +168,12 @@ final class WorkspaceWindowManagerTests {
     // MARK: - セッション（T07）
 
     @Test func openingStartsSessionWithLocalHostAndReadsFolder() async throws {
-        defer { closeAll() }
+        defer { await closeAll() }
         let folder = try makeFolder("Project")
         try Data("x".utf8).write(to: folder.appending(path: "README.md"))
         try FileManager.default.createDirectory(at: folder.appending(path: ".git"), withIntermediateDirectories: true)
 
-        let session = try manager.openWorkspace(at: folder).session
+        let session = try await manager.openWorkspace(at: folder).session
         await waitUntil { session.watchStatus != .starting }
         await session.fileTree.waitForPendingLoads()
 
@@ -181,7 +185,7 @@ final class WorkspaceWindowManagerTests {
 
     @Test func closingWindowClosesSession() async throws {
         let folder = try makeFolder("Project")
-        let controller = try manager.openWorkspace(at: folder)
+        let controller = try await manager.openWorkspace(at: folder)
         let session = controller.session
         await waitUntil { session.watchStatus != .starting }
 
@@ -189,6 +193,7 @@ final class WorkspaceWindowManagerTests {
 
         #expect(session.watchStatus == .closed)
         await session.waitUntilClosed()
+        await manager.saveAllWorkspaceStates()
     }
 
     /// 条件が満たされるまで、メインアクターを譲りながら待つ（上限 10 秒）
@@ -201,56 +206,56 @@ final class WorkspaceWindowManagerTests {
 
     // MARK: - 受け付けない URL
 
-    @Test func rejectsFile() throws {
+    @Test func rejectsFile() async throws {
         let file = temporaryDirectory.appending(path: "file.txt", directoryHint: .notDirectory)
         try Data("x".utf8).write(to: file)
 
-        #expect(throws: WorkspaceFolder.ResolutionError.notAFolder(file)) {
-            try self.manager.openWorkspace(at: file)
+        await #expect(throws: WorkspaceFolder.ResolutionError.notAFolder(file)) {
+            _ = try await self.manager.openWorkspace(at: file)
         }
         #expect(manager.windowControllers.isEmpty)
         #expect(presented.isEmpty)
     }
 
-    @Test func rejectsSymbolicLinkToFile() throws {
+    @Test func rejectsSymbolicLinkToFile() async throws {
         let file = temporaryDirectory.appending(path: "file.txt", directoryHint: .notDirectory)
         try Data("x".utf8).write(to: file)
         let link = temporaryDirectory.appending(path: "FileLink", directoryHint: .notDirectory)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
 
-        #expect(throws: WorkspaceFolder.ResolutionError.notAFolder(link)) {
-            try self.manager.openWorkspace(at: link)
+        await #expect(throws: WorkspaceFolder.ResolutionError.notAFolder(link)) {
+            _ = try await self.manager.openWorkspace(at: link)
         }
         #expect(manager.windowControllers.isEmpty)
     }
 
-    @Test func rejectsMissingFolder() {
+    @Test func rejectsMissingFolder() async {
         let missing = temporaryDirectory.appending(path: "Missing", directoryHint: .isDirectory)
 
-        #expect(throws: WorkspaceFolder.ResolutionError.unreachable(missing)) {
-            try self.manager.openWorkspace(at: missing)
+        await #expect(throws: WorkspaceFolder.ResolutionError.unreachable(missing)) {
+            _ = try await self.manager.openWorkspace(at: missing)
         }
         #expect(manager.windowControllers.isEmpty)
     }
 
-    @Test func rejectsNonFileURL() throws {
+    @Test func rejectsNonFileURL() async throws {
         let url = try #require(URL(string: "https://example.com/folder/"))
 
-        #expect(throws: WorkspaceFolder.ResolutionError.notAFileURL(url)) {
-            try self.manager.openWorkspace(at: url)
+        await #expect(throws: WorkspaceFolder.ResolutionError.notAFileURL(url)) {
+            _ = try await self.manager.openWorkspace(at: url)
         }
         #expect(manager.windowControllers.isEmpty)
     }
 
     // MARK: - ウィンドウ（WS-03）
 
-    @Test func windowShowsFolderNameAndProxyIcon() throws {
-        defer { closeAll() }
+    @Test func windowShowsFolderNameAndProxyIcon() async throws {
+        defer { await closeAll() }
         let folder = try makeFolder("My Project")
         let link = temporaryDirectory.appending(path: "Alias Name", directoryHint: .notDirectory)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
 
-        let controller = try manager.openWorkspace(at: link)
+        let controller = try await manager.openWorkspace(at: link)
         let window = try #require(controller.window)
 
         // シンボリックリンクから開いても、リンク先のフォルダの名前と場所になる

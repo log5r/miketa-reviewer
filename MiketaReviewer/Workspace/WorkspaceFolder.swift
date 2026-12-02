@@ -1,4 +1,5 @@
 import Foundation
+import WorkspaceKit
 
 /// 開こうとしているフォルダを解決した結果。ウィンドウ同士で同じフォルダかを比べるために使う（WS-02）。
 struct WorkspaceFolder {
@@ -6,6 +7,8 @@ struct WorkspaceFolder {
     let url: URL
     /// 実行中のフォルダの同一性
     let identity: Identity
+    /// 永続化のキー（正規化パスとその識別子。設計書 7.1、7.2）
+    let workspaceID: WorkspaceID
 
     /// フォルダの同一性。`URLResourceKey.fileResourceIdentifierKey` の値で比べる（設計書 2.2）。
     ///
@@ -31,10 +34,10 @@ struct WorkspaceFolder {
     /// `url` が指すフォルダを解決する。
     ///
     /// `fileResourceIdentifierKey` はシンボリックリンクをたどらない（リンク自体の値を返す。実機、macOS 27.2）。
-    /// そのため、先に `realpath(3)` でリンクを解決してから値を取る。
+    /// そのため、先に `realpath(3)` でリンクを解決してから値を取る。正規化は `WorkspaceID` の 1 か所で行う（設計書 7.2）。
     init(resolving url: URL) throws(ResolutionError) {
         guard url.isFileURL else { throw .notAFileURL(url) }
-        guard let resolvedPath = Self.realPath(of: url) else { throw .unreachable(url) }
+        guard let resolvedPath = try? WorkspaceID.normalizedPath(of: url) else { throw .unreachable(url) }
         let resolvedURL = URL(filePath: resolvedPath, directoryHint: .isDirectory)
         let values: URLResourceValues
         do {
@@ -46,11 +49,6 @@ struct WorkspaceFolder {
         guard let identifier = values.fileResourceIdentifier else { throw .unreachable(url) }
         self.url = resolvedURL
         self.identity = Identity(rawValue: identifier)
-    }
-
-    private static func realPath(of url: URL) -> String? {
-        guard let resolved = realpath(url.path(percentEncoded: false), nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        self.workspaceID = WorkspaceID(normalizedPath: resolvedPath)
     }
 }

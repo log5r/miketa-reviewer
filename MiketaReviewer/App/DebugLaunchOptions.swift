@@ -13,11 +13,14 @@ import os
 /// |---|---|---|
 /// | `-MiketaOpenFolder` | 絶対パス | 起動時にそのフォルダを開く。複数回指定でき、指定した順に開く |
 /// | `-MiketaUserDefaultsPath` | 絶対パス（`.plist`） | 設定を `UserDefaults.standard` でなく、そのファイルに保存する |
+/// | `-MiketaStateDirectory` | 絶対パス（ディレクトリ） | 状態の保存先のルートを Application Support の代わりにそのディレクトリにする |
 struct DebugLaunchOptions: Equatable {
     /// `-MiketaOpenFolder`: 起動時に開くフォルダ（指定した順）
     var foldersToOpen: [URL] = []
     /// `-MiketaUserDefaultsPath`: 設定の保存先のファイル
     var userDefaultsFile: URL?
+    /// `-MiketaStateDirectory`: 状態の保存先のルート（設計書 7.1、7.2）
+    var stateDirectory: URL?
 
     /// すべて既定値（何も指定しない）の起動引数。
     init() {}
@@ -59,6 +62,11 @@ struct DebugLaunchOptions: Equatable {
         "-MiketaUserDefaultsPath": { options, value in
             guard let url = absoluteFileURL(value, isDirectory: false) else { return false }
             options.userDefaultsFile = url
+            return true
+        },
+        "-MiketaStateDirectory": { options, value in
+            guard let url = absoluteFileURL(value, isDirectory: true) else { return false }
+            options.stateDirectory = url
             return true
         },
     ]

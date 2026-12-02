@@ -91,8 +91,12 @@ final class NavigatorViewController: NSViewController {
             if isViewLoaded {
                 showSelectedNavigator()
             }
+            onSelectedNavigatorChange?()
         }
     }
+
+    /// 選んでいるナビゲータが変わったときに呼ぶ。ウィンドウの状態の保存（T03）に使う
+    var onSelectedNavigatorChange: (@MainActor () -> Void)?
 
     /// 選んでいるナビゲータの中身。ビューを読み込むまでは nil
     var selectedContentViewController: NSViewController? {
