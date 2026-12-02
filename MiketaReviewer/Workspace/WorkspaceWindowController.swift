@@ -348,13 +348,16 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 }
 
 extension WorkspaceWindowController: NSMenuItemValidation {
-    /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効。タブを移るコマンドはタブが 2 つ以上のときだけ
+    /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効。タブを移るコマンドはタブが 2 つ以上のときだけ。
+    /// 行へ移動は選択中のタブがエディタを出しているときだけ（T19）
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(trustWorkspace(_:)):
             canSwitchToTrusted
         case #selector(selectNextEditorTab(_:)), #selector(selectPreviousEditorTab(_:)):
             canSwitchEditorTabs
+        case #selector(jumpToLine(_:)):
+            canJumpToLine
         default:
             true
         }

@@ -9,7 +9,7 @@ import AppKit
 /// - 「ウインドウ」のウインドウの一覧、タブとタイル表示の項目
 /// - 「ヘルプ」の検索欄
 ///
-/// 項目はタスクごとに足す。まだ働かない項目（設定、ヘルプ、検索など）は置かない。
+/// 項目はタスクごとに足す。まだ働かない項目（設定、ヘルプ、フォルダ全体の検索など）は置かない。
 /// キー等価に、テキスト編集の標準のキーバインド（⌘・⌥ と矢印、⌘⌫ など）と重なるものを使わない（設計書 2.1）。
 struct MainMenuBuilder {
     /// 組み立てたメニューと、`NSApplication` に知らせる特別なメニュー。
@@ -191,6 +191,39 @@ struct MainMenuBuilder {
             title: FileCommandTitles.copyRelativePath,
             action: #selector(FileNavigatorViewController.copyRelativePath(_:)), key: "c", modifiers: [.command, .option, .shift]
         )
+        menu.addItem(.separator())
+        menu.addSubmenuItem(makeFindMenu())
+        return menu
+    }
+
+    /// 編集 > 検索（T19。仕様 ED-03、設計書 2.3）。項目、並び、ショートカットは TextEdit と同じ。
+    ///
+    /// 検索の項目は `performTextFinderAction(_:)` を `NSTextFinder.Action` のタグで送り、受け手（最初の応答者の
+    /// `CodeTextView`）の標準の検証で有効・無効が決まる。行へ移動の受け手はワークスペースのウィンドウ
+    private func makeFindMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "Find", comment: "Edit menu item that opens the Find submenu"))
+        let finderActions: [(title: String, action: NSTextFinder.Action, key: String, modifiers: NSEvent.ModifierFlags)] = [
+            (String(localized: "Find…", comment: "Edit > Find menu item that shows the find bar"), .showFindInterface, "f", .command),
+            (String(localized: "Find and Replace…", comment: "Edit > Find menu item that shows the find bar with the replace field"), .showReplaceInterface, "f", [.command, .option]),
+            (String(localized: "Find Next", comment: "Edit > Find menu item"), .nextMatch, "g", .command),
+            (String(localized: "Find Previous", comment: "Edit > Find menu item"), .previousMatch, "g", [.command, .shift]),
+            (String(localized: "Use Selection for Find", comment: "Edit > Find menu item that makes the selected text the search string"), .setSearchString, "e", .command),
+        ]
+        for entry in finderActions {
+            menu.addItem(
+                title: entry.title, action: #selector(NSResponder.performTextFinderAction(_:)),
+                key: entry.key, modifiers: entry.modifiers, tag: entry.action.rawValue
+            )
+        }
+        menu.addItem(
+            title: String(localized: "Jump to Selection", comment: "Edit > Find menu item that scrolls the selection into the middle of the view"),
+            action: #selector(NSResponder.centerSelectionInVisibleArea(_:)), key: "j"
+        )
+        // Xcode（ナビゲート > Jump to Line…）と TextEdit（行を選択…）の ⌘L。TextEdit と同じく検索のサブメニューに置く
+        menu.addItem(
+            title: LineJumpStrings.menuItem,
+            action: #selector(WorkspaceWindowController.jumpToLine(_:)), key: "l"
+        )
         return menu
     }
 
@@ -265,11 +298,12 @@ struct MainMenuBuilder {
 
 private extension NSMenu {
     /// target を nil にした項目を足す。`key` は小文字で渡し、Shift は `modifiers` で指定する。
-    func addItem(title: String, action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = .command) {
+    func addItem(title: String, action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = .command, tag: Int = 0) {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         if !key.isEmpty {
             item.keyEquivalentModifierMask = modifiers
         }
+        item.tag = tag
         addItem(item)
     }
 

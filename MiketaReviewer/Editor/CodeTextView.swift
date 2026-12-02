@@ -96,6 +96,10 @@ final class CodeTextView: NSTextView {
         mathExpressionCompletionType = .no
         writingToolsBehavior = .none
 
+        // 検索と置換は標準の検索バー（仕様 ED-03、設計書 2.3）。バーは囲んでいるスクロールビュー（CodeEditorView）に出る
+        usesFindBar = true
+        isIncrementalSearchingEnabled = true
+
         typingAttributes = textStyle.typingAttributes
         defaultParagraphStyle = textStyle.paragraphStyle
 

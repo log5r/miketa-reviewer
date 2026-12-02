@@ -1,6 +1,138 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Enter a line number from 1 to %lld." : {
+      "comment" : "Explanation below the field in the Jump to Line sheet. The argument is the number of lines in the document",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1〜%lld の行番号を入力してください。"
+          }
+        }
+      }
+    },
+    "Find" : {
+      "comment" : "Edit menu item that opens the Find submenu",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索"
+          }
+        }
+      }
+    },
+    "Find and Replace…" : {
+      "comment" : "Edit > Find menu item that shows the find bar with the replace field",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索と置換…"
+          }
+        }
+      }
+    },
+    "Find Next" : {
+      "comment" : "Edit > Find menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次を検索"
+          }
+        }
+      }
+    },
+    "Find Previous" : {
+      "comment" : "Edit > Find menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前を検索"
+          }
+        }
+      }
+    },
+    "Find…" : {
+      "comment" : "Edit > Find menu item that shows the find bar",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索…"
+          }
+        }
+      }
+    },
+    "Jump" : {
+      "comment" : "Default button of the Jump to Line sheet",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移動"
+          }
+        }
+      }
+    },
+    "Jump to Line" : {
+      "comment" : "Title of the sheet that asks for a line number to jump to",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行へ移動"
+          }
+        }
+      }
+    },
+    "Jump to Line…" : {
+      "comment" : "Edit > Find menu item that moves the insertion point to a line number",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行へ移動…"
+          }
+        }
+      }
+    },
+    "Jump to Selection" : {
+      "comment" : "Edit > Find menu item that scrolls the selection into the middle of the view",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択部分へジャンプ"
+          }
+        }
+      }
+    },
+    "Line number" : {
+      "comment" : "Placeholder and accessibility label of the field in the Jump to Line sheet",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行番号"
+          }
+        }
+      }
+    },
+    "Use Selection for Find" : {
+      "comment" : "Edit > Find menu item that makes the selected text the search string",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択部分を検索に使用"
+          }
+        }
+      }
+    },
     "“%@” couldn’t be opened." : {
       "comment" : "Alert title when a folder couldn't be opened. The argument is the folder or file name",
       "localizations" : {
