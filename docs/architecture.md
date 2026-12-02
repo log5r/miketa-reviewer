@@ -188,6 +188,18 @@ AppDelegate
 - `WorkspaceWindowController` が `WorkspaceSplitViewController`（ナビゲータ、中央、インスペクタの分割）と `WorkspaceToolbar`（`NSToolbar` の delegate）を持つ。サイドバーとインスペクタの開閉は `NSSplitViewController` の標準のアクション（`toggleSidebar(_:)`、`toggleInspector(_:)`）と標準のツールバー項目に任せ、項目の名前と有効・無効も標準の検証に任せる。
 - ナビゲータの種類は `NavigatorDescriptor.available(for:)` に並べ、中身のビューコントローラはそこで作る（ファイルは `FileNavigatorViewController`。ツリーは T08 で載せる）。上部の切り替え（`NSSegmentedControl`）は種類が 2 つ以上のときだけ出す。種類を足すときは、切り替えのメニュー項目（ショートカットつき）も同じ変更で足す。
 - 中央の領域は `EditorAreaViewController`。`contentViewController` に中身（T11 のタブバーと `NSTabViewController`）を設定し、nil のときはファイルが開かれていないことを示す表示を出す。
+- 中央のタブ（T11）: `EditorTabsViewController` が、上にタブバー（`EditorTabBarView`）、下に `NSTabViewController`（`tabStyle = .unspecified`、`transitionOptions = []`、`canPropagateSelectedChildViewControllerTitle = false`）を持つ。`NSTabViewController` の項目は文書ごとの `DocumentViewController`（8.1 の「エディタの画面」）。モデル（`session.documents`）が正本で、タブバーと `NSTabViewController` はどちらも `Observations` でモデルの並びと選択を購読して写す（2.4）。タブバーのクリックとダブルクリックはモデルの `select`・`pin` を呼ぶだけで、ビューを直接変えない。項目は文書の同一性で突き合わせ、挿入と削除だけを行う（選択を変えても作り直さない）。文書が 1 つもなくなったら `EditorAreaViewController.contentViewController` を nil にし、空の表示に戻す。
+- タブバー（`EditorTabBarView`）は Xcode に倣った軽いビュー。背景は `NSVisualEffectView`（`.headerView`）と下端の区切り線で、「透明度を下げる」と「コントラストを上げる」はシステムに任せる。タブはファイルのアイコン（`NSWorkspace.icon(for: UTType)`。ディスクを読まない）と名前（中央を省略）。選択中のタブは背景を `textBackgroundColor`、文字を `labelColor` にして下のエディタとつなげ、ほかは `secondaryLabelColor`。タブの間に `separatorColor` の線。色はすべてセマンティックカラーにする。プレビュータブは名前を斜体にする（Xcode と同じ）。ツールチップは相対パス。
+- タブの幅は、バーの幅をタブの数で等分し、最小幅（120 ポイント）を下回るときは最小幅で並べて横にスクロールする（スクローラーは出さず、トラックパッドと Shift＋ホイールで動く）。選択中のタブは常に見える位置までスクロールする。タブを閉じるボタンとタブのドラッグは T12 以降。
+- タブバーのアクセシビリティ: バーは役割 `tabGroup`（ラベル「開いているファイル」、識別子 `editor-tab-bar`）、各タブは役割 `radioButton`（ラベルはファイル名、値は選択中なら 1、役割の説明は「タブ」か「プレビュータブ」、識別子は `editor-tab:<相対パス>`）。プレビューかどうかは見た目（斜体）と役割の説明の両方で区別する。押す操作（`accessibilityPerformPress`）で選ぶ。
+- 中央の領域のラベル: 領域（`EditorAreaViewController`）は役割 `group`、ラベル「エディタ」。テキストビューのラベルは文書のファイル名にする（T10 では両方が「エディタ」で、VoiceOver が二重に読んでいた）。
+- タブのコマンド（2.1）。受け手は `WorkspaceWindowController`（フォーカスがツリーにあっても届くように、ウィンドウの段で受ける）で、`session.documents` に渡す。タブが 2 つ以上のときだけ有効。キーは Xcode と Safari の「次のタブ」と同じで、AppKit のウィンドウタブの「次のタブを表示」（⌃⇥）とは別の項目にする。
+
+| コマンド | メニュー | ショートカット | セレクタ |
+|---|---|---|---|
+| 前のタブを選択 | ウインドウ | ⇧⌘[ | `selectPreviousEditorTab(_:)` |
+| 次のタブを選択 | ウインドウ | ⇧⌘] | `selectNextEditorTab(_:)` |
+| タブで開く | ファイル（とツリーのコンテキストメニュー） | ⌘↓ | `openInTab(_:)`（2.5） |
 - インスペクタは、中身（エージェントの対話パネル）ができるフェーズ 3 まで分割に加えない。`WorkspaceSplitViewController` に中身を渡すと、分割項目、ツールバーの切り替えと区切りが加わる。表示メニューの「インスペクタを表示」はそのときに足す。
 - ツールバーの状態の表示（制限モード（T05）、フェーズ 2・3 の Git とエージェントの項目）は、`WorkspaceToolbar.statusItemIdentifiers` に足す。可変スペースの後ろ、インスペクタの区切りの前に並ぶ。状態によって出したり隠したりする項目は、並びから外さずに `NSToolbarItem.isHidden` で切り替える（制限モードの表示。2.2）。
 
@@ -204,21 +216,23 @@ AppDelegate
 
 ### 2.5 `WorkspaceSession` とファイルツリーのモデル
 
-`WorkspaceSession` は、ホスト、監視の購読（`FileChangeFeed`。3.5）、ファイルツリーのモデル（`FileTree`）を持つ。開いている文書（T11〜T13）と索引（T20）は、同じ変化の流れを受け取る部品として後から足す。
+`WorkspaceSession` は、ホスト、監視の購読（`FileChangeFeed`。3.5）、ファイルツリーのモデル（`FileTree`）、開いている文書の一覧（`OpenDocuments`。T11、下の「開いている文書の一覧」）を持つ。外部変更の反映（T13）と索引（T20）は、同じ変化の流れを受け取る部品として後から足す。
 
 ```swift
 @MainActor @Observable public final class WorkspaceSession {
     public let rootURL: URL                          // アプリが渡す手元の URL（ウィンドウのタイトル、プロキシアイコン）
     public let host: any WorkspaceHost
     public let fileTree: FileTree
+    public let documents: OpenDocuments              // 開いている文書の一覧（T11）。fileOpenHandler の既定の受け手
     public private(set) var watchStatus: WatchStatus
     public private(set) var trust: WorkspaceTrust    // 信頼の状態（T05、WS-07）。初期値は .undetermined
     public var isTrusted: Bool { get }               // trust == .trusted。git の実行とセッションの開始の判定
     public init<C: Clock<Duration>>(rootURL: URL, host: any WorkspaceHost, clock: C, coalescing: CoalescingPolicy = .default,
-                                    trust: WorkspaceTrustBinding? = nil)
-    public convenience init(rootURL: URL, host: any WorkspaceHost, trust: WorkspaceTrustBinding? = nil)   // ContinuousClock
+                                    trust: WorkspaceTrustBinding? = nil, makeTextDocument: @escaping TextDocumentFactory)
+    public convenience init(rootURL: URL, host: any WorkspaceHost, trust: WorkspaceTrustBinding? = nil,
+                            makeTextDocument: @escaping TextDocumentFactory)   // ContinuousClock
     public func start()                              // 監視を始めてからルートを読む。2 回目からは何もしない
-    public func close()                              // 監視と読み込みを止める。ウィンドウを閉じるときに呼ぶ
+    public func close()                              // 監視と読み込み（ツリー、文書）を止める。ウィンドウを閉じるときに呼ぶ
     public func waitUntilClosed() async              // close の後、監視の Task が終わるまで待つ（テスト用）
     public func addChangeReceiver(_ receiver: any WorkspaceChangeReceiving)   // ファイルツリーの後に、足した順に渡す
     public func loadTrust() async                    // 信頼の記録を読んで trust を決める（7.3）
@@ -326,7 +340,7 @@ public enum FileTreeOrdering { public static func areInIncreasingOrder(_ lhs: St
 | 相対パスをコピー | 編集 | ⌥⇧⌘C | `copyRelativePath(_:)` | 同上 |
 
 - 絶対パスは、ルートの正規化パス（`LocalWorkspaceHost.rootPath`）と相対パスの文字列をつなぐ（3.5）。相対パスは `WorkspacePath.description`。ペーストボードと Finder に表示の処理は、アプリが `FileCommandEnvironment` として `WorkspaceWindowManager` から渡す。テストは名前つきの専用のペーストボードと、Finder を開かない処理を渡す。
-- 固定で開くコマンドのメニュー項目（ファイル > 「タブで開く」など）とコンテキストメニューの項目は、受け手ができる T11 で足す。T08 では、セレクタ `openInTab(_:)` を `FileNavigatorViewController` に置き、⌘↓ とダブルクリックから呼ぶ。
+- 固定で開くコマンド（セレクタ `openInTab(_:)`、受け手は `FileNavigatorViewController`）は、ツリーの ⌘↓ とダブルクリック（T08）に加え、T11 でファイル > 「タブで開く」（⌘↓）とコンテキストメニューの先頭に同じセレクタで置く。対象がファイルを含まなければ無効。メインメニューの ⌘↓ はエディタの「文末へ移動」と重なる。メニューはキーの押下をビューの `keyDown` より先に受け、受け手のない無効な項目でもキーを消費する（AppKit のヘッダの記述と試験）ので、`CodeTextView` は自分が最初の応答者のとき ⌘↓ を `performKeyEquivalent(with:)` で先に受けて、文末へ移動する（ビューの階層はメニューより先に問われる）。
 - Quick Look: `QLPreviewPanel` の制御は、レスポンダチェーンにいる `FileNavigatorViewController` が受ける（`acceptsPreviewPanelControl(_:)`）。項目は対象のファイル URL。パネルが開いている間の矢印キーはパネルの delegate からアウトラインに渡し、選択が変わったら `reloadData()` する。
 - アクセシビリティ: アウトラインのラベルは「ファイル」、識別子は `file-tree`。行（`NSTableRowView`）の識別子は、項目の相対パスの文字列にする（UI テストが相対パスで行を引けるように）。
 
@@ -352,7 +366,7 @@ public func requestOpen(_ request: FileOpenRequest)              // 受け手に
 ```
 
 - 置き場は `WorkspaceSession` にする。ウィンドウの中の部品はどれもセッションを初期化時に受け取る（2.2）ので、ツリー（T08）、クイックオープン（T20）、検索（NAV-02）は、互いを知らずに同じ口から要求を出せる。受け手（T11 の開いている文書の一覧）もセッションに置くモデル（2.4）なので、要求から文書を開くまでをパッケージのテストで確かめられる。アプリ側（レスポンダチェーンのアクション、ウィンドウのコントローラによる中継）に置かないのは、要求が UI の操作でなくモデルへの指示（パスと開き方）であること、クイックオープンのパネルがワークスペースのウィンドウのレスポンダチェーンにないことのためである。
-- 受け手は弱く持つ。受け手がセッションを持っても循環しない。T11 は、開いている文書の一覧を受け手に設定する。受け手がいない間（T08〜T10）は要求を捨てる。出す側は受け手の有無を見ず、受け手がいなくても UI を変えない。
+- 受け手は弱く持つ。受け手がセッションを持っても循環しない。T11 から、セッションは初期化時に自分の `documents`（開いている文書の一覧）を受け手に設定する（テストは別の受け手に差し替えてよい）。受け手がいなければ要求を捨てる。出す側は受け手の有無を見ず、受け手がいなくても UI を変えない。
 - 要求は「どのファイルを、どう開くか」だけを伝える。同じファイルが開いていればそのタブを選ぶ、プレビュータブを置き換える、プレビューを固定にする、といった判断は受け手が行う（ED-10、T11）。シングルクリックとダブルクリックでは、同じファイルにプレビュー、固定の順で要求が届く。
 - 開き方を足すとき（検索の結果から行を指定して開くなど）は、項目を既定値つきで足し、既存の呼び出しを変えない。
 - ツリーが要求を出すのは、通常のファイルとファイルへのリンク（`FileKind.file`、`.symbolicLink` で解決先が `.file`）だけである。ディレクトリ、FIFO などの `other`（読むと止まりうる）、壊れたリンクでは出さない。
@@ -370,7 +384,7 @@ public func requestOpen(_ request: FileOpenRequest)              // 受け手に
 
 - `start()` は、`FileChangeFeed.start()` で監視を始めてから、ルートの一覧を読む（3.5）。流れてきた変化は、メインアクターの 1 つの Task で受け、ファイルツリー、`addChangeReceiver(_:)` で足した部品（開いている文書、索引の順に足す）の順に同期で渡す。
 - 監視を始められなかったとき（`watchUnavailable` など）と、監視の流れが途中で終わったときは、`watchStatus` を `.unavailable` にする。ツリーの一覧は読めるが、自動では更新されない。利用者への見せ方は未決（11 章）。
-- `close()` は、監視の Task をキャンセルし（`FileChangeFeed` とホストの監視もこれで止まる）、ファイルツリーの読み込みを止める。アプリは、ウィンドウを閉じるときに呼ぶ。閉じずに解放された場合も、`isolated deinit` で同じことをする。
+- `close()` は、監視の Task をキャンセルし（`FileChangeFeed` とホストの監視もこれで止まる）、ファイルツリーと文書の読み込みを止める（`documents.cancelLoading()`）。アプリは、ウィンドウを閉じるときに呼ぶ。閉じずに解放された場合も、`isolated deinit` で同じことをする。
 - テストは、偽のホストと手で進める時計（`WorkspaceKitTests`）でセッションを作る。
 
 信頼の状態（T05、仕様 WS-07、NFR-11）:
@@ -379,6 +393,83 @@ public func requestOpen(_ request: FileOpenRequest)              // 受け手に
 - `loadTrust()` は、初期化時に渡した `WorkspaceTrustBinding`（記録のストアと、照合に使う `WorkspaceID`）で記録を読み、`trust` を決める。記録がない、記録が読めない（7.3）ときは `.undetermined` のまま。binding が nil なら何もしない。`decideTrust(_:)` を呼んだ後に読み終えた結果は捨てる（読み込みが判定を上書きしない）。
 - `decideTrust(_:)` は、先に `trust` を変えてから、binding があれば記録する。記録に失敗したら `WorkspaceError.stateFileFailed` を投げるが、`trust` は戻さない（このセッションではユーザーの選んだとおりにし、次に開くときにまた確認する）。binding が nil のときはメモリ上だけで変える（DEBUG の `.assumeTrusted`。2.2）。
 - フェーズ 2・3 が判定を読む形: git の実行（状態の取得を含む）と `GitClient` の取得（5.1）、エージェントのセッションの開始（6.4）は、`isTrusted` が真のときだけ行う。信頼済みへの切り替えは `Observations { session.trust }` で受け、その時点で `GitClient` を得る。判定をほかの場所（`WorkspaceHost`、`TurnCoordinator`、アプリの UI）に写して持たない。
+
+開いている文書の一覧（T11。仕様 ED-01、ED-06、ED-10、FT-01、WS-05）:
+
+```swift
+/// 復号した内容と指紋から、アプリのバッファ（TextBuffer。8.1）を持つテキスト文書を作る
+public typealias TextDocumentFactory = @MainActor (DecodedText, DiskFingerprint) -> TextDocument
+
+/// 開いている文書の一覧。1 つの文書が 1 つのタブに当たる。WorkspaceSession が 1 つ持つ
+@MainActor @Observable public final class OpenDocuments: FileOpenRequestHandling {
+    public static let defaultMaximumFileSize: Int64           // 256 MiB。巨大ファイルの扱い（ED-15、P1）までの暫定の上限
+    public init(content: any FileContentAccessing, maximumFileSize: Int64 = defaultMaximumFileSize,
+                makeTextDocument: @escaping TextDocumentFactory)
+    public private(set) var documents: [OpenDocument]         // タブの並び（先頭が左）
+    public private(set) var selected: OpenDocument?           // 選択中のタブ。documents が空なら nil
+    public var preview: OpenDocument? { get }                  // プレビュータブ。多くても 1 つ
+    public func document(at path: WorkspacePath) -> OpenDocument?
+    @discardableResult
+    public func open(_ path: WorkspacePath, presentation: FileOpenRequest.Presentation) -> OpenDocument
+    public func handleOpenRequest(_ request: FileOpenRequest) // open(_:presentation:) と同じ
+    public func select(_ document: OpenDocument)              // まだ読んでいなければ読み始める
+    public func selectNext()                                  // 右隣。右端では左端へ回る
+    public func selectPrevious()
+    public func pin(_ document: OpenDocument)                 // プレビューを固定にする。固定なら何もしない
+    public func documentWasEdited(_ document: OpenDocument)   // 利用者が編集した。プレビューなら固定にする（ED-10）
+    public func close(_ document: OpenDocument)               // 確かめずに閉じ、読み込みを止める（確認は T12 の UI）
+    public var state: OpenDocumentsState { get }              // 保存する状態（7.2）
+    public func restore(_ state: OpenDocumentsState) async    // 一覧が空のときだけ。存在しないファイルは除く
+    public func cancelLoading()                               // 読み込みをすべて止める（セッションの終了）
+    public func waitForPendingLoads() async                   // 読み込みが落ち着くまで待つ（テスト用）
+}
+/// 開いている文書（タブ）。同一性がそのまま 1 つのタブ。パスが変わっても（T14 の付け替え）同じオブジェクト
+@MainActor @Observable public final class OpenDocument {
+    public private(set) var path: WorkspacePath               // 識別はパス（8.1、T12 のアトミックな保存で inode が変わる）
+    public var name: String { get }                           // path.name
+    public private(set) var isPreview: Bool
+    public private(set) var content: OpenDocumentContent
+    public private(set) var viewState: TextViewState?         // カーソルとスクロールの位置。エディタが記録する
+    public func recordViewState(_ state: TextViewState)       // 同じ値なら何もしない
+}
+public enum OpenDocumentContent {
+    case notLoaded                    // 復元したタブで、まだ選ばれていない
+    case loading
+    case text(TextDocument)
+    case binary                       // テキストとして開かない（ED-06）
+    case undecodable                  // 対応するどのエンコーディングでも読めない（8.1。見せ方は 8.3 の G1、暫定）
+    case failed(WorkspaceError)       // 読めなかった（存在しない、権限、上限を超えた、通常のファイルでない）
+}
+public struct TextViewState: Codable, Sendable, Hashable {
+    public var selection: Range<Int>  // UTF-16。開き直すときは本文の長さに収める
+    public var firstVisibleLine: Int  // 表示の先頭の行（0 始まり。LineIndex の行）
+}
+```
+
+開く・選ぶ・閉じる:
+
+- 文書はパス（`WorkspacePath`）で識別する。同じパスのタブは 1 つだけで、開く要求が来たら、開き方にかかわらずそのタブを選ぶ。固定の要求ならそのタブを固定にする。固定のタブで開いているファイルをプレビューで開いても、新しいプレビュータブは作らない（ED-10）。読めなかったタブ（`.failed`）は、もう一度開く要求で読み直す。
+- 開いていないファイルのプレビュー（`.preview`）は、プレビュータブがあればそれを同じ位置で置き換え（前の文書は閉じる。プレビューは未編集なので破棄してよい）、なければ新しいプレビュータブを作る。固定（`.pinned`）は新しい固定のタブを作る。新しいタブは選択中のタブの右に入れ、タブがなければ末尾に入れる。開いたタブを選ぶ。
+- プレビューが固定になるのは、固定の要求、タブのダブルクリック（`pin`）、利用者の編集（`documentWasEdited`）のとき。編集の知らせはエディタの画面が `NSTextView` の `didChangeText`（入力、ペースト、置換、IME の変換、アンドゥを含む）から出す。T13 の自動の再読み込みはバッファを直接書き換え、この知らせを出さないので固定にならない。こうして「プレビュータブは未編集」が常に成り立ち、置き換えで編集が失われない。
+- `close(_:)` は確かめずに閉じる。選択中のタブを閉じたら右隣を、なければ左隣を選ぶ（Safari と同じ）。読み込み中なら止める。未保存の確認は T12 の UI が `close` の前に行う。
+- 並べ替え（タブのドラッグ）は作らない。足すときは `move(_:to:)` を足し、`state` の並びがそのまま保存される。
+
+読み込み（仕様 NFR-04）:
+
+- 文書を選んだときに読む。開いた直後のタブは選ばれるのですぐに読み、復元したタブ（`.notLoaded`）は選ばれたときに読む。
+- 読み込みは文書ごとの Task で、`@concurrent` の関数の中でホストの `readFile(at:maxSize:)`、`TextFileDecoder.decode`、指紋のハッシュを行い、メインアクターでは結果を文書に写すことと、`makeTextDocument` でバッファ（textStorage）を作ることだけをする。読む間は `.loading`。
+- 閉じたタブ（プレビューの置き換えを含む）の読み込みはキャンセルする。読み込みの世代の番号を文書が持ち、結果は世代が今の番号と同じで、タブが閉じていないときだけ写す。矢印キーでプレビューが次々に置き換わっても、遅れて届いた古い結果は捨てられる。キャンセルは失敗として扱わない。
+- ホストのエラーは `.failed` にする（`WorkspaceError` 以外は `fileSystemFailed(path, errno: EIO)` に写す）。読み込みの上限は `maximumFileSize`（既定 256 MiB）。巨大ファイルの特別扱い（ED-15）は P1 で、この上限はメモリを使い果たしてほかのタブの編集を失わないための暫定の守りである（8.3 で確認）。
+
+後続のタスクがつなぐ所（本タスクでは作らない）:
+
+- T12（保存、アンドゥ、閉じる）: 未保存の状態は `TextDocument` に変更の回数として足し、`OpenDocument` から読めるようにする。文書ごとの UndoManager は `OpenDocument` に持たせ、エディタの画面が `NSTextViewDelegate.undoManager(for:)` で返す（8.1）。⌘W はアプリのコマンドとして、未保存なら確かめてから `close(_:)` を呼ぶ。「プレビュータブは未編集」の規則は変えない。保存はパスでホストに書く。
+- T13（外部変更）: `OpenDocuments` が `WorkspaceChangeReceiving` になり、セッションがファイルツリーの次に変化を渡す（`addChangeReceiver`）。`WorkspaceChangeSet.scope(affecting:)` で各文書のパスにかかる変化を見つけ、`TextDocument.diskFingerprint` と照合する。「ディスク上にない」などの状態は `OpenDocument` に項目として足し、タブのタイトルとエディタの上のバナー（8.1 の「エディタの画面」）に出す。`.notLoaded` の文書は、選ばれたときに読むので照合しない。
+- T14・T15（名前変更・移動）: `relocate(for move: PathMove)` を足し、`move.relocated(_:)` が値を返す文書（フォルダの名前変更では配下すべて）の `path` を付け替える。同じオブジェクトのまま `path` が変わるので、タブ、エディタ、未保存の状態はそのまま残り、タブのタイトルは購読で変わる。
+- T17（ハイライト）: 言語は `OpenDocument.path` から `SyntaxKit` の言語の登録で決める。`path` が変わったら決め直す。塗る先は文書の textStorage で、エディタの画面が表示範囲を先に塗る（8.1）。
+- T19（検索、行へ移動）: 検索は最初の応答者の `CodeTextView` に標準のセレクタで届く。フォーカスがエディタの外にあるときの行へ移動は、ウィンドウのコントローラが選択中のタブのエディタ（`EditorTabsViewController.selectedDocumentViewController`）へ渡す。プレビューでの置換は `didChangeText` を通るので固定になる。
+- T20（クイックオープン）: `session.requestOpen(_:)` で開く。開いた後にエディタへフォーカスを移すなどの開き方は、`FileOpenRequest` に既定値つきの項目を足す（上の「ファイルを開く要求」）。
+- 差分のタブ（フェーズ 2、仕様 3.1）: 中央のタブにはエディタと差分ビューアが並ぶ。差分のタブをこの一覧に入れるか（項目に種類を足す）、タブの並びを別の型に持ち上げるかは、フェーズ 2 で決める。
 
 ---
 
@@ -1053,7 +1144,16 @@ public struct WorkspaceMetadata: PersistedState {     // workspace.json
 public struct WindowState: PersistedState {           // window-state.json（WS-05）
     public var layout: WindowLayout
     public var fileTree: FileTreeState                // T08
-    // T11 がタブとカーソル・スクロールの位置を、項目として足す
+    public var openDocuments: OpenDocumentsState      // T11。タブ、並び、選択中のタブ、カーソルとスクロールの位置
+}
+public struct OpenDocumentsState: Codable, Sendable, Equatable {
+    public var tabs: [OpenDocumentTabState]           // タブの並び。同じパスは 1 つ、プレビューは多くても 1 つ
+    public var selectedPath: WorkspacePath?
+}
+public struct OpenDocumentTabState: Codable, Sendable, Equatable {
+    public var path: WorkspacePath
+    public var isPreview: Bool
+    public var viewState: TextViewState?              // 記録がなければ nil（先頭を表示する）
 }
 public struct FileTreeState: Codable, Sendable, Equatable {
     public var expandedPaths: Set<WorkspacePath>     // FileTree.expandedPaths の写し。ルートは含まない
@@ -1107,6 +1207,25 @@ extension CoalescingPolicy {
 - 復元: `WorkspaceWindowController.prepare()` が状態を読んだ後に、`fileTree.restoreExpandedPaths(_:)` に渡す。存在しなくなったフォルダ（と、展開できない種類に変わったもの）は、親を読んだ時点でモデルが集合から除く（2.5）。UI は何もしない。除いた後の集合が次の保存で書かれる。祖先が折りたたまれているものは、その祖先を展開するまで集合に残る（折りたたんでも配下の展開状態を消さない規則と同じ）。
 - 保存のきっかけ: 復元の後に、ウィンドウのコントローラが `Observations { fileTree.expandedPaths }` を購読し、変わるたびに `stateKeeper.update` で写す。ユーザーの展開と折りたたみ、復元した後の除去、T14・T15 の付け替えは、どれもこの経路で保存される。まとめて書くのは `WorkspaceStateKeeper`。購読を復元の後に始めるのは、読み込む前の空の集合で保存済みの状態を上書きしないためである。購読の Task はウィンドウのコントローラが持ち、閉じるときに止める。
 - ツリーの選択とスクロール位置は保存しない（WS-05）。
+
+開いているタブ（T11、仕様 WS-05）:
+
+- 形式は次のとおり。`tabs` の順がタブの並び（左から）。`viewState` はテキストのタブで、エディタが一度でも表示したものだけが持つ。版は上げない（T08 の `fileTree` と同じ発展のさせ方）。
+
+```json
+"openDocuments" : {
+  "selectedPath" : "Sources/b.swift",
+  "tabs" : [
+    { "isPreview" : false, "path" : "Sources/a.swift",
+      "viewState" : { "firstVisibleLine" : 120, "selection" : { "length" : 0, "location" : 4821 } } },
+    { "isPreview" : true, "path" : "Sources/b.swift" }
+  ]
+}
+```
+
+- 読むときはタブごとに確かめ、パスが不正なもの（空、`.`、`..`、先頭の `/`、ルート）と、オブジェクトでないものを捨てる。同じパスの 2 つ目以降も捨てる。`isPreview` が真のタブが 2 つ以上あれば、最初のものだけをプレビューにし、残りは固定にする。`viewState` は項目単位で読み、負の値は 0 にする（読めなければ nil）。`selectedPath` が読めないか、どのタブにもなければ nil。T08 までのファイル（`openDocuments` がない）は、タブなしで開く。
+- 復元: `WorkspaceWindowController.prepare()` が状態を読んだ後、ウィンドウを出す前に `documents.restore(_:)` を待つ。`restore` は各タブのファイルの存在をホストの `stamp(at:)` で確かめ（内容は読まない）、存在しないもの（nil）と通常のファイルでなくなったもの（`notARegularFile`）を除く。権限などそのほかのエラーのタブは残し、選んだときに読めなかった表示を出す。選択中のタブが除かれたら、保存した並びで次にあったタブを、なければ最後のタブを選ぶ。復元ではファイルを読まず、選択中のタブだけをすぐに読み始め、ほかのタブは選ばれたときに読む。
+- 保存のきっかけ: 復元の後に、ウィンドウのコントローラが `Observations { documents.state }` を購読し、変わるたびに `stateKeeper.update` で写す。タブを開く・閉じる・選ぶ・固定にする、カーソルを動かす、スクロールする、のどれもこの経路で保存される（まとめて書くのは `WorkspaceStateKeeper`）。エディタは、選択が変わったとき（`textViewDidChangeSelection`）と、表示の先頭の行が変わったとき（クリップビューの `boundsDidChangeNotification`）に `recordViewState` を呼ぶ。同じ値なら何もしないので、行の中のスクロールでは保存の予約は増えない。閉じるときと終了時は `recordCurrentState()` が今の `documents.state` を写す。
 
 ### 7.3 信頼の記録の API（T05）
 
@@ -1285,12 +1404,25 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 
 エディタ部品の構成（T10。アプリターゲットの `MiketaReviewer/Editor/`）:
 
-- `CodeEditorView`（`NSScrollView`）が `CodeTextView` と、縦のルーラーに置いたガター（`LineNumberGutter`）を持つ。エディタの画面はこれを載せ、`CodeTextView.attach(_:)` で文書を表示する。文書ごとの textStorage を NSLayoutManager に差し替えて表示するので、タブを切り替えても編集状態は textStorage ごと残る。
+- `CodeEditorView`（`NSScrollView`）が `CodeTextView` と、縦のルーラーに置いたガター（`LineNumberGutter`）を持つ。エディタの画面はこれを載せ、`CodeTextView.attach(_:)` で文書を表示する。`attach` は文書の textStorage を NSLayoutManager に差し替えて表示するので、編集状態は textStorage ごと文書に残る。T11 では、エディタ（`CodeEditorView`）をタブごとに 1 つ持ち、`attach` は文書を読み終えたときに 1 回だけ呼ぶ（下の「エディタの画面」）。
 - `CodeTextView` はサブクラスなので、NSTextStorage、NSLayoutManager、NSTextContainer を組んで `init(frame:textContainer:)` で作る（`NSTextView(usingTextLayoutManager: false)` と同じ TextKit 1 の構成）。
 - 文書を開くときは `TextStorageBuffer.makeDocument(decoded:diskFingerprint:)` でバッファと `TextDocument` を作って結び付ける。バッファは textStorage の delegate になり、文字の変化だけを `bufferDidChange` に渡す。
 - 文書ごとの UndoManager（T12）は、`CodeTextView.delegate`（`NSTextViewDelegate`）の `undoManager(for:)` で返す。`CodeTextView` 自身は `delegate` を使わない。`undoManager` プロパティの上書きでは、メニューの「取り消す」（レスポンダチェーンの `undo:`）がウィンドウの UndoManager に向かってしまう（実機）。
 - `TextEngineAdapter` の `applyHighlights(_:in:theme:)` は、引数の型ができる T17 で足す。textStorage の文字色を範囲で当てる下回り（`TextKit1EngineAdapter.applyForegroundColors(_:in:)`）は T10 で用意する。
 - ガターと現在行の強調は、表示範囲にかかる行だけの矩形を求める。`lineFragmentRect(forGlyphAt:effectiveRange:withoutAdditionalLayout:)` に true を渡す問い合わせは、レイアウトが無効になった後の古い矩形を返すことがあるので使わない（実機）。表示範囲の行に限ってレイアウトを許す。
+
+エディタの画面（T11。アプリターゲットの `MiketaReviewer/EditorTabs/`）:
+
+- `DocumentViewController` が 1 つのタブ（`OpenDocument`）の中身を持つ。`document.content` を `Observations` で購読し、`.notLoaded`・`.loading` では読み込み中の表示（0.3 秒たっても読み終わらなければ `NSProgressIndicator` を回す。速い読み込みでちらつかせない）、`.text` ではエディタ、`.binary`・`.undecodable`・`.failed` では案内（`FileNoticeView`）を出す。どの中身を出すかは `DocumentPresentation`（中身から表示の種類と文言を決める値。テストする）の 1 か所で決める。
+- エディタをタブごとに持つ理由: `NSTabViewController` が項目ごとにビューコントローラを持つ構成（2.3）にそのまま合い、選択、スクロール位置、折り返しの切り替え（8.3 の G3。選択中のエディタだけを切り替える）、検索バーの状態（T19）、IME の変換中の状態が、タブを切り替えても何もせずに保たれる。1 つのエディタを付け替える構成では、これらを切り替えのたびに写して戻す必要があり、textStorage の差し替えでレイアウトもやり直しになる。費用は読み込んだタブごとの NSTextView と NSLayoutManager だが、非連続レイアウトなのでレイアウトは表示した範囲に限られる。タブのビューは選ばれたときに作られる（`NSTabViewController` の遅延読み込み）。
+- `DocumentViewController` は `CodeTextView.delegate`（`NSTextViewDelegate`）になる（T10 で決めたとおり、`CodeTextView` 自身は delegate を使わない）。`textDidChange` で `documents.documentWasEdited(_:)`（プレビューを固定にする）、`textViewDidChangeSelection` とクリップビューの `boundsDidChangeNotification` で `recordViewState(_:)` を呼ぶ。T12 はここに `undoManager(for:)` を足す。
+- カーソルとスクロールの位置の復元: 文書を読み終えて `attach` した後、ビューに大きさが付いた最初の `viewDidLayout` で、`viewState` の選択（本文の長さに収める）を当て、`firstVisibleLine` の行の矩形（`TextEngineAdapter.lineFragmentRect(forLine:)`）が上端に来るようにスクロールする。当て終わるまでは記録しない（`attach` が選択を先頭に戻す変化で、保存した位置を上書きしないため）。
+- エディタの上のバナー: `DocumentViewController` はエディタの上に縦の `NSStackView`（`bannerStack`）を置き、`EditorBannerView` を積む。バナーは記号（SF Symbols）、本文、操作のボタン（0 個以上）、閉じるボタンからなり、背景は `NSVisualEffectView`（`.headerView`）と下端の区切り線。T11 は改行コードの混在（下記）で使い、T13 は衝突（「自分の変更を保持」「ディスクの内容を読み込む」）と「ディスク上にない」（「保存して作り直す」「タブを閉じる」）を同じ部品で足す。バナーは種類（`EditorBannerKind`）ごとに 1 つまでにする。
+- 改行コードの混在（仕様 ED-05、計画 8 章 D1）: 読み終えたときに `TextDocument.lineEndingStatistics.isMixed` なら、バナーで知らせる。本文は「このファイルでは改行コードが混在しています（LF 120、CRLF 3）。改行コードはそのまま保たれ、新しい改行には LF が使われます。」。変換の操作（ED-19、P1）は置かない。閉じるボタンで消すと、そのタブでは出し直さない（開き直すと出る）。
+- バイナリの案内（仕様 ED-06）: ファイルのアイコン、名前、「このファイルはテキストファイルではないため、表示できません。」と、ボタン「クイックルック」（`QLPreviewPanel`。案内のビューを最初の応答者にしてから開き、`DocumentViewController` がパネルを制御する）と「デフォルトのアプリで開く」（`NSWorkspace.open`。テストで差し替えられるよう `FileCommandEnvironment` を通す）。
+- 読めないテキスト（`.undecodable`、8.3 の G1 の暫定）: バイナリの案内と同じ画面で、文言だけを「このファイルは対応していないテキストエンコーディングで書かれているため、表示できません。」にする。編集はさせない。ボタンはバイナリと同じ。見せ方が決まったら `DocumentPresentation` の分岐だけを変える。
+- 開けなかったとき（`.failed`）: 同じ画面に、`ErrorPresenter` がエラーから作った文言（「“名前”を開けませんでした。」と理由）を出す。アラートは出さない（矢印キーでプレビューを移すたびにシートが出るのを避ける）。ボタンは置かない（もう一度開く要求で読み直す。2.5）。
+- テキストビューのアクセシビリティのラベルは、文書のファイル名にする（2.3）。
 
 ### 8.2 差分ビューア
 
@@ -1506,7 +1638,8 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
 | フォルダの一覧の失敗（2.5） | 権限がないなどで一覧を読めなかったフォルダ（`FileTreeNode.loadError`）を、ツリーでどう見せるか | 未決（開発者に確認）。T08 では子のない展開したフォルダとして出すだけにしている |
-| 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。判定はモデルにあり、開き方は T11 で決める |
+| 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。T11 では暫定でバイナリの案内と同じ画面に専用の文言を出し、編集させない（8.1 の「エディタの画面」。分岐は `DocumentPresentation` の 1 か所） |
+| 読み込みの上限（2.5） | 巨大ファイルの扱い（ED-15、P1）までの間、開く文書のサイズの上限をどうするか | 暫定で 256 MiB（`OpenDocuments.defaultMaximumFileSize`）。超えると「大きすぎて開けません」の表示（開発者に確認） |
 | csh のシェル環境（4.2） | csh と tcsh は子プロセスに 3 以上の記述子を渡さない（実機）ので、仕様 10.8 の「専用の fd で受ける」が使えない | 暫定で標準出力を乱数の印で挟んで受ける（開発者に確認）。案はほかに、名前付きの一時ファイルへ書かせる、csh では取得せずに退避する。暫定の方法では標準出力と標準エラーがパイプなので、rc が出力を向け直さずに起動した常駐プロセスは、シェルが終わった後に書くと SIGPIPE で終わる（4.2。ほかのシェルでは `/dev/null` に向けて避けている） |
 | nu と fish のシェル環境（4.2） | 開発機に nu と fish がなく、表の引数で実際に取得できるかを確かめていない。nu の `-e` と標準入力が `/dev/null` の組み合わせ、nu と fish から起動した子プロセスに記述子 63 が渡るか | 未確認。自動のテストは偽のシェルで引数だけを確かめる |
 | `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 は「`LANG` などを補う」とするが、値と範囲が決まっていない | 未決（開発者に確認）。いまは補わない。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する |
