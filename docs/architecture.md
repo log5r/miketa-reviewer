@@ -108,6 +108,17 @@ AppDelegate
 - ウィンドウタブ（WS-09）は `tabbingMode` と `tabbingIdentifier` で有効にする。
 - 終了時は `applicationShouldTerminate` で `.terminateLater` を返す。未保存の確認（ED-09）、エージェントのプロセスの終了、状態の保存を済ませてから `reply(toApplicationShouldTerminate:)` を呼ぶ。
 
+ウィンドウの状態の保存と復元（T03）:
+
+- `WorkspaceWindowManager` は状態の保存先（`StateStorage`、7.2）を初期化時に受け取り、ウィンドウごとに `WorkspaceStateKeeper`（7.2）を作って `WorkspaceWindowController` に渡す。`WorkspaceSession` には持たせない。後続のタスク（T08 のツリーの展開、T11 のタブ）は、ウィンドウのコントローラが持つ `stateKeeper` を通して読み書きする。
+- フォルダを開く入口は `openWorkspace(at:) async`。同じフォルダの判定（WS-02）とウィンドウの登録は最初の待ちの前に行い、状態を読んでレイアウトを当ててから前面に出す（ちらつかせない）。読み込みの間に同じフォルダが開かれたら、同じウィンドウの準備を待ってから前面に出す。
+- AppKit の復元: ウィンドウの `restorationClass` は `WorkspaceWindowRestoration`、`identifier` は `workspace-window`。`WorkspaceWindowController.encodeRestorableState(with:)` が記録するのは正規化パス（キー `workspaceFolderPath`）だけで、ウィンドウの位置と大きさは AppKit が自分で記録する。復元では `WorkspaceWindowManager.restoreWorkspace(at:) async` でウィンドウを作って状態を当て、完了ハンドラに渡す（前面には出さない。AppKit が出す）。フォルダが消えていたら、アラートを出さずに完了ハンドラに nil を渡す。完了ハンドラはどの場合も 1 回だけ呼ぶ。完了ハンドラは `applicationDidFinishLaunching` の後に呼ばれうる（AppKit のヘッダ。全ウィンドウの復元が済むと `NSApplication.didFinishRestoringWindowsNotification` が出る）。ウェルカムウィンドウの判定（T04）はこの前後関係を考える。
+- ウィンドウの位置と大きさは、再起動の復元では AppKit に任せ、フォルダごとには保存しない（WS-05 の範囲にないため）。閉じたフォルダを開き直すと、既定の位置（中央、2 つ目以降はずらす）に既定の大きさで開く。
+- レイアウト（ナビゲータの種類、サイドバーとインスペクタの開閉と幅）は `WorkspaceSplitViewController` の `captureLayout(into:)` と `apply(_:)` で写す。変化は `NSSplitView.didResizeSubviewsNotification`（分割のビューの通知。モデルの変更通知ではない）とナビゲータの切り替えで知り、`stateKeeper.update` に渡す。ドラッグ中の連続した変化は `WorkspaceStateKeeper` がまとめる。インスペクタのない構成では、保存されたインスペクタの値を読み書きしない。
+- 閉じるとき（`windowWillClose`）は待たずに保存を始め、管理側が終わるまでその保存を持つ。
+- 終了の流れは `TerminationFlow` の段階の列で表す。段階は順に動き、どれかが中止を返すと終了しない（`reply(toApplicationShouldTerminate: false)`）。T03 の時点の段階は「状態の保存」だけで、開いているウィンドウと閉じたばかりのウィンドウの保存を待つ。保存は上限の時間（3 秒）を過ぎたら待たずに進む。未保存の確認（T12）とエージェントの終了（フェーズ 3）は、状態の保存より前の段階として足す。終了の流れの最中にもう一度終了を求められたら、`.terminateCancel` を返して二重に始めない。
+- `applicationSupportsSecureRestorableState` は true を返す。
+
 ### 2.3 ビューの構成
 
 | 領域 | 部品 |
@@ -759,12 +770,113 @@ public actor JSONLineChannel {
    └─ snapshot-exclude           スナップショットのアプリ専用の除外（5.4）
 ```
 
-- 正規化パスは `realpath(3)` で得た絶対パスにする。
-- JSON のファイルは、先頭に `formatVersion` を持つ。JSON Lines のファイルは、1 行目を版を含む見出し行にする。読めない版のファイルは消さずに退避し、既定の状態で開く。
+- 正規化パスは `realpath(3)` で得た絶対パスにする。`realpath(3)` はシンボリックリンク、`..`、末尾のスラッシュを解決し、大文字小文字を区別しないボリュームでは大文字小文字を実際の名前にそろえる（3.5。実機）。
+- JSON のファイルは、最上位に `formatVersion` を持つ。JSON Lines のファイルは、1 行目を版を含む見出し行にする。読めない版のファイルは消さずに退避し、既定の状態で開く。
 - 書き込みは一時ファイルに書いてから置き換える（アトミック）。ウィンドウの状態は、変更をまとめて保存し、閉じるときと終了時にも保存する。
+- 保存先のルート（上の図の `MiketaReviewer/`）は、パッケージが決めずに引数で受け取る（7.2）。アプリは `~/Library/Application Support/MiketaReviewer/`、UI テストは DEBUG の起動引数 `-MiketaStateDirectory` の一時ディレクトリ、ユニットテストのホストは使い捨ての一時ディレクトリを渡す（10.2）。
 - 最近のフォルダは `NSDocumentController` が管理する（2.2）。設定は UserDefaults に置く。パッケージは UserDefaults を直接読まず、設定値を引数で受け取る。
 - リポジトリの中には何も置かない。例外はスナップショットの隠し参照と、記録中の一時インデックスである（7.10）。
 - 状態はパスに結び付くので、フォルダが移動されると、移動先は新しいワークスペースとして扱われる。WS-11 では移動・削除を検知してウィンドウを閉じるよう案内するだけにし、状態の引き継ぎはしない。元のパスに戻せば状態も戻る。
+
+### 7.2 状態の保存の API（T03）
+
+ワークスペースの状態の保存は `WorkspaceKit`（全 OS）に置く。保存先はアプリのある手元のディスクなので、ここでは `URL` を使う（3.5 の「プロトコルに `URL` を出さない」はホストの API の規則）。
+
+```swift
+/// ワークスペースの識別子。正規化（realpath(3)）と識別子を受け持つ
+public struct WorkspaceID: Hashable, Sendable {
+    public let normalizedPath: String            // realpath(3) の結果
+    public let hexDigest: String                 // SHA-256(normalizedPath の UTF-8) の 16 進（小文字、64 文字）
+    public init(normalizedPath: String)          // 正規化済みのパスを渡す（呼び出し側が realpath(3) を済ませたとき）
+    public init(folder: URL) throws              // realpath(3) で正規化する。失敗は WorkspaceError.pathResolutionFailed
+    public static func normalizedPath(of url: URL) throws -> String
+}
+/// 保存先のルートと、その下の配置（7.1 の図）
+public struct StateStorage: Sendable, Hashable {
+    public let rootURL: URL
+    public init(rootURL: URL)
+    public var trustFileURL: URL { get }                              // <root>/trust.json（T05）
+    public func workspaceDirectoryURL(for id: WorkspaceID) -> URL     // <root>/workspaces/<hexDigest>/
+}
+/// 版つきの JSON ファイルに保存する値
+public protocol PersistedState: Codable, Sendable, Equatable {
+    static var formatVersion: Int { get }        // 現在の版
+    init()                                       // ファイルがないとき、退避したときの値
+}
+/// 1 つの JSON ファイル。読み書きはメインアクターの外で動く（@concurrent）
+public struct StateFile<Value: PersistedState>: Sendable {
+    public let url: URL
+    public init(url: URL)
+    public func load() async -> StateFileLoadResult<Value>   // 投げない。読めなければ既定値と理由を返す
+    public func save(_ value: Value) async throws             // アトミック。失敗は WorkspaceError.stateFileFailed
+}
+public struct StateFileLoadResult<Value: PersistedState>: Sendable {
+    public enum Outcome: Sendable, Equatable {
+        case loaded, missing
+        case quarantined(URL)                    // 未来の版か壊れたファイルを、この名前に退避した
+        case failed                              // 読めなかった（権限など）。ファイルには触れていない
+    }
+    public var value: Value
+    public var outcome: Outcome
+}
+extension KeyedDecodingContainer {
+    /// 項目がないか読めなければ default を返す
+    public func decodeLeniently<T: Decodable>(_ type: T.Type, forKey key: Key, default defaultValue: T) -> T
+}
+extension CodingUserInfoKey {
+    public static let persistedStateFormatVersion: CodingUserInfoKey   // 読んでいるファイルの版（古い版からの移行に使う）
+}
+
+public struct WorkspaceMetadata: PersistedState {     // workspace.json
+    public var originalPath: String               // 正規化パス
+    public var createdAt: Date?
+    public var lastOpenedAt: Date?
+}
+public struct WindowState: PersistedState {           // window-state.json（WS-05）
+    public var layout: WindowLayout
+    // T08 がツリーの展開、T11 がタブとカーソル・スクロールの位置を、項目として足す
+}
+public struct WindowLayout: Codable, Sendable, Equatable {
+    public var selectedNavigator: String?         // ナビゲータの種類（アプリの NavigatorID の rawValue）。nil は既定
+    public var sidebar: PaneLayout?               // nil は既定
+    public var inspector: PaneLayout?             // インスペクタのない構成では読み書きしない
+}
+public struct PaneLayout: Codable, Sendable, Equatable {
+    public var isCollapsed: Bool
+    public var width: Double?                     // 畳む前の幅。畳んでいる間は前の値を保つ
+}
+
+/// 1 つのワークスペースの状態ファイルを読み、変更をまとめて保存する。ウィンドウごとに 1 つ
+@MainActor public final class WorkspaceStateKeeper {
+    public init(storage: StateStorage, workspaceID: WorkspaceID)                   // ContinuousClock、.stateSaving
+    public init<C: Clock<Duration>>(storage: StateStorage, workspaceID: WorkspaceID, clock: C,
+                                    policy: CoalescingPolicy = .stateSaving, now: @escaping @Sendable () -> Date = { Date() })
+    public let workspaceID: WorkspaceID
+    public let directoryURL: URL                                 // workspaces/<識別子>/
+    public private(set) var windowState: WindowState           // load() の前は既定値
+    public private(set) var isLoaded: Bool
+    public func load() async                                   // 最初に 1 回。window-state.json を読み、workspace.json の日時を更新する
+    public func update(_ body: (inout WindowState) -> Void)    // 値が変わったときだけ保存を予約する
+    public func saveNow()                                      // 予約を待たずに書き込みを始める（閉じるとき）。完了は待たない
+    public func flush() async                                  // saveNow の後、始めた書き込みがすべて終わるまで待つ（終了時）
+}
+extension CoalescingPolicy {
+    public static let stateSaving: CoalescingPolicy            // quietPeriod 1 秒、maximumDelay 5 秒
+}
+```
+
+規則:
+
+- 識別子と正規化は `WorkspaceID` が、保存先の配置は `StateStorage` が受け持つ。アプリの `WorkspaceFolder`（2.2）と `LocalWorkspaceHost`（3.5）も `WorkspaceID.normalizedPath(of:)` で正規化し、`realpath(3)` を呼ぶ場所を 1 つにする。
+- 形式の発展: 項目を足すときは版を上げない。読む側は、項目の欠落と、項目単位で読めない値を既定値にする（`decodeLeniently`）。知らない項目は無視する。版を上げるのは、既存の項目の名前、型、意味を変えるときだけにする。版を上げたら、古い版のファイルは `persistedStateFormatVersion` を見て移行して読む。新しい版を古いアプリで開くと退避されるので、項目を足すだけで済むならそうする。古いアプリが新しい項目を含むファイルを書き戻すと、知らない項目は落ちる（同じ版の中の後方互換だけを保証する）。
+- `Value` はキー付きの形で符号化し、`formatVersion` という項目を自分では持たない（`StateFile` が同じ階層に書き足す）。出力は整形し、キーを辞書順に並べる。日時は ISO 8601 の UTC（秒まで。例 `2026-12-03T01:23:45Z`）で書く。読むときは小数秒も受け付ける。
+- 退避: JSON として読めない、`formatVersion` がない、未来の版である、`Value` として読めない、のいずれかなら、同じディレクトリの `<名前>.unreadable-<UTC の yyyyMMdd'T'HHmmss'Z'>.json` に移し（同じ秒に重なれば `-2` から番号を付ける）、既定値で開く。退避したファイルは名前ごとに新しい 3 つだけを残し、古いものを消す（壊れ続けても溜まらないように）。権限などで読めないときは、退避せずに既定値で開く。
+- アトミックな書き込み: 同じディレクトリに `.<名前>.<UUID>.tmp` を `O_EXCL` で作って書き、`fsync` してから `rename(2)` で置き換える。失敗したら一時ファイルを消し、元のファイルは残る。読むときに、異常終了で残った自分の一時ファイルを消す。ディレクトリはなければ作る。
+- まとめて保存: `update` は `CoalescingSchedule`（3.5）で、最後の変更から `quietPeriod`、最初の変更から `maximumDelay` のうち早いほうで書く。書き込みは前の書き込みの完了を待ってから始める（順序が入れ替わらず、古い状態が新しい状態を上書きしない）。直前に書いたものと同じ値は書かない。時計は引数で受け取り、テストは手で進める時計を使う。
+- 失敗: 書き込みの失敗はログ（カテゴリ `WorkspaceKit.state`）に残して続ける。ユーザーには知らせず、操作を止めない。次の変更か保存の要求で、最新の状態を書き直す。読み込みの退避と失敗もログに残す。
+- `workspace.json` は `load()` のたびに書く。`originalPath` を正規化パスに、`createdAt` をなければ現在に、`lastOpenedAt` を現在にする。
+- 信頼の記録（T05）は `StateFile<信頼の記録の型>(url: storage.trustFileURL)` で読み書きする。項目の足し方と版の規則は上と同じ。
+- パッケージは UserDefaults を読まない。保存先のルートも時計も、呼び出し側が渡す。
 
 ---
 
@@ -1024,9 +1136,10 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 |---|---|---|---|
 | `-MiketaOpenFolder` | 絶対パス | 起動時にそのフォルダを開く。複数回指定でき、指定した順に開く | T01 |
 | `-MiketaUserDefaultsPath` | 絶対パス（`.plist`） | 設定を `UserDefaults.standard` でなく、そのファイルに保存する | T01 |
+| `-MiketaStateDirectory` | 絶対パス（ディレクトリ） | 状態の保存先のルート（7.1、7.2）を Application Support の代わりにそのディレクトリにする。信頼の記録（T05）も含む | T03 |
 
-- UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。
-- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults には一時ファイルを使い、前回のウィンドウの状態を読まない。起動時の処理を足すタスクは、この判定に従う。
+- UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。
+- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、前回のウィンドウの状態を読まない（`WorkspaceWindowRestoration` も何も復元しない）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。
 
 ### 10.3 性能
 
