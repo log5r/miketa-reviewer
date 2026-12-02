@@ -441,6 +441,78 @@ public actor JSONLineChannel {
 - 改行コードは正規化せず、バッファにはディスク上のまま保持する。新しく入力された改行は、その文書で多数派の改行コードにする。混在しているファイルは開いたときにバナーで知らせ、変換は明示的な操作（仕様 ED-19、P1）でだけ行う。編集で触れていない部分のバイト列を保存で変えず、無関係な差分を生まないためである（仕様 ED-05）。
 - 保存時は元のエンコーディングに戻す。表せない文字があれば黙って欠落させず、「UTF-8 で保存」か「キャンセル」を選ばせる（仕様 ED-05）。
 - 書き込んだ直後に、ディスク上の指紋を記録し直す。監視から届いた変化をこの指紋と照合し、自分の保存を外部変更と誤認しないようにする（3.4）。
+- 指紋は、ホストが読み込みと書き込みの結果として返す `FileStamp`（更新時刻の秒とナノ秒、サイズ）と、文書のモデルが読んだバイト列・書いたバイト列から計算する内容のハッシュ（SHA-256）からなる。照合はまずスタンプを比べ、違うときだけ内容を読んでハッシュを比べる。内容が同じでスタンプだけが違うときは外部変更として扱わない。
+
+テキスト文書のモデルの公開 API の骨子は次のとおり（`WorkspaceKit`）。ファイルの読み書きはホストが行い、ここの型はホストとパスの型に依存せず、読んだ `Data` と `FileStamp` を受け取る。パスは持たない（開いている文書の一覧を作る側が対応付ける）。
+
+```swift
+// Sendable な値と、隔離のない関数
+public enum TextEncoding: Sendable, Hashable, CaseIterable { case utf8, utf16LittleEndian, utf16BigEndian, shiftJIS, eucJP }
+public struct TextFormat: Sendable, Hashable {                 // 保存に使う形式
+    public var encoding: TextEncoding
+    public var hasByteOrderMark: Bool
+    @concurrent public func encode(_ text: String) async throws -> TextEncodingResult
+}
+public enum TextEncodingResult: Sendable, Hashable { case encoded(Data), unrepresentable([Range<Int>]) }
+public enum LineEnding: Sendable, Hashable, CaseIterable { case lf, crlf, cr }
+public struct LineEndingStatistics: Sendable, Hashable {      // lf、crlf、cr の数
+    public var dominant: LineEnding? { get }                    // 多数派。改行がなければ nil
+    public var isMixed: Bool { get }
+}
+public enum Indentation: Sendable, Hashable { case tabs, spaces(width: Int?) }
+public struct LineIndex: Sendable, Hashable {
+    public init(_ text: String)
+    public var utf16Length: Int { get }
+    public var lineCount: Int { get }
+    public var lineEndingStatistics: LineEndingStatistics { get }
+    public func line(containing offset: Int) -> Int
+    public func range(ofLine line: Int) -> Range<Int>           // 改行を含まない
+    public func lineEnding(ofLine line: Int) -> LineEnding?
+    public mutating func replace(_ range: Range<Int>, with replacement: String)
+}
+public enum TextFileDecoder {
+    @concurrent public static func decode(_ data: Data) async throws -> DecodedFile
+}
+public enum DecodedFile: Sendable { case text(DecodedText), binary, undecodable }
+public struct DecodedText: Sendable { text, format, roundTripsExactly, lineIndex, indentation }
+public struct DiskFingerprint: Sendable, Hashable, Codable {
+    public var stamp: FileStamp
+    public var contentHash: ContentHash
+    public init(contents: Data, stamp: FileStamp)
+    public func compare(with other: DiskFingerprint) -> FingerprintComparison   // .identical / .metadataOnly / .contentChanged
+    public func matches(_ stamp: FileStamp) -> Bool
+}
+
+// メインアクター
+@MainActor public protocol TextBuffer: AnyObject {              // アプリが textStorage で実装する（T10）
+    var length: Int { get }
+    var string: String { get }
+    func substring(in range: Range<Int>) -> String
+    func replaceCharacters(in range: Range<Int>, with string: String)
+}
+@MainActor @Observable public final class TextDocument {
+    public init(decoded: DecodedText, diskFingerprint: DiskFingerprint, buffer: any TextBuffer)
+    public let buffer: any TextBuffer
+    public internal(set) var format: TextFormat
+    public internal(set) var roundTripsExactly: Bool
+    public internal(set) var indentation: Indentation?
+    public internal(set) var diskFingerprint: DiskFingerprint
+    public private(set) var lineIndex: LineIndex
+    public var newLineEnding: LineEnding { get }                // 多数派。改行がなければ LF
+    public func bufferDidChange(editedRange: Range<Int>, changeInLength: Int)
+}
+```
+
+- 位置と範囲は、すべて UTF-16 単位の `Int` と `Range<Int>` にする（NSString、NSTextStorage と同じ単位）。
+- 開く流れ: ホストが読んだ `Data` を `TextFileDecoder.decode` に渡す。`.text` ならアプリが `DecodedText.text` で textStorage を作って `TextBuffer` として包み、同じ `Data` と `FileStamp` から作った指紋とともに `TextDocument` を作る。`.binary` はテキストとして開かない（仕様 ED-06）。行頭オフセットの表は復号と同じ `@concurrent` の処理で作り、メインアクターでは全体を走査し直さない。
+- `TextBuffer` の実装は、文字が変わるたびに（属性だけの変化では呼ばない）NSTextStorage の `editedRange` と `changeInLength` をそのまま `bufferDidChange` に渡す。`TextDocument` が `replaceCharacters` で書き換えたときも同じ経路で `LineIndex` を更新する。文書とバッファが互いを強く参照しないようにする（文書がバッファを持つ）。
+- 判定の順序: (1) 空のファイルは BOM なしの UTF-8。(2) BOM（UTF-8、UTF-16LE、UTF-16BE）があれば、そのエンコーディングとして厳密に復号する。(3) 先頭 8,000 バイトに 0x00 があればバイナリ（git と同じ基準）。ただし、0x00 がすべて奇数番目かすべて偶数番目にあってその数が単位数の 1/4 以上、厳密に復号でき、先頭にタブ、LF、FF、CR 以外の C0 制御文字がなければ BOM なしの UTF-16 とする。UTF-16 で U+0000 を含むもの（UTF-32 を含む）はバイナリになる。(4) 全体が正しい UTF-8 なら UTF-8。(5) Shift_JIS（CP932）と EUC-JP で復号を試し、書き戻して元のバイト列に戻る候補に絞る。2 つ残れば、かな・漢字・全角の記号を +1、半角カナと私用領域を −1 とした点数が高いほう、同点なら Shift_JIS。(6) どれでも復号できなければ `.undecodable`。
+- Shift_JIS と EUC-JP の変換は OS の変換表（`String.Encoding.shiftJIS` は CP932、`.japaneseEUC`）を使う。結果は OS の版で変わりうるので、テストは固定のバイト列で確かめる（10.1）。CP932 で 1 つの文字に複数のバイト列が対応する文字（NEC 特殊文字と JIS の記号の重複、IBM 拡張文字と NEC 選定 IBM 拡張文字の重複）は、元のバイト列に戻らない。このとき `roundTripsExactly` が false になる（扱いは 11 章）。
+- 保存のバイト列は `TextFormat.encode` で作る。改行コードはバッファにディスク上のまま保持しているので変換しない。表せない文字は、OS の変換で欠落なしに符号化できない書記素クラスタとし、その UTF-16 範囲を `.unrepresentable` で返す（隣り合うものはまとめる）。全体を書き戻して元のバイト列に戻る文書では、文字単位の変換なので、編集で触れていない行のバイト列は変わらない。
+- 多数派の改行コードは、文書の現在の改行の数から求める。同数のときは LF、CRLF、CR の順に優先する。
+- インデントの判定: 空白だけの行、スペース 1 個だけの行（ブロックコメントの桁揃え）、スペースの後にタブが続く行は数えない。タブで始まる行とスペースで始まる行の多いほう（同数なら判定しない）。スペースの幅は、直前の行より深くなった差のうち 2〜8 の最頻値（同数なら小さいほう）。判定できないときは設定の既定に従う。
+- `LineIndex` は行頭オフセットの配列と各行の改行コードの配列で持つ。行の検索は二分探索、編集は編集範囲に接する改行だけを数え直して差し替え、後ろの行頭をずらす（行数に比例するが整数の加算だけなので、10 万行で 1 回 20 マイクロ秒程度）。
+- 投げるのは `CancellationError` だけにする。復号と符号化は一定の間隔で `Task.checkCancellation()` を呼ぶ。
 - 巨大ファイル（ED-15）の暫定の閾値は「10 万行超、または 4 MB 超、または最長の行が 1 万文字超」にする。超えたら、ハイライト、変更マーカー、折り返しを止めて開く。
 
 ### 8.2 差分ビューア
@@ -548,6 +620,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 差分の後処理 | git のインデントヒューリスティックとスライダー処理を、LGPL に当たらない形で書き直す手順 | 法的な確認はしていない |
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
+| 往復できないテキストファイル（8.1） | 書き戻すと元のバイト列に戻らない Shift_JIS・EUC-JP のファイル（`roundTripsExactly` が false。Windows で書かれた IBM 拡張文字の「髙」など）と、対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の扱い | 未決（開発者に確認）。判定はモデルにあり、開き方・保存の扱いは T11・T12 で決める |
 
 ---
 
