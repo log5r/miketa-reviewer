@@ -35,16 +35,23 @@
 
 第三者のライセンス表記（仕様 NFR-18）は、リポジトリにファイルとして置いてアプリに同梱し、「MiketaReviewer について」かヘルプメニューから表示する。依存（文法とクエリを含む）を足す変更では、同じ変更の中で表記を足す。
 
-- 表記のファイルは `MiketaReviewer/ThirdPartyNotices.txt`（アプリの同期フォルダにあるので、そのままリソースとして同梱される）。`scripts/update-third-party-notices.sh` が、`Packages/MiketaKit/Package.resolved` のすべての依存と、文法の固定ファイルのすべての文法について、取得した実物のライセンスのファイルの全文を並べて作る。手で編集しない。
-- 各項目の見出しは、区切りの行の次の 1 行に「名前 版」（SwiftPM の依存は `Package.resolved` の identity と version、文法はリポジトリ名と固定ファイルの ref）を書く。アプリのユニットテストが、同梱したファイルに、2 つの `Package.resolved` のすべての依存と固定ファイルのすべての文法の項目が、同じ版で載っていることを確かめる。
+- 表記のファイルは `MiketaReviewer/ThirdPartyNotices.txt`（アプリの同期フォルダにあるので、そのままリソースとして同梱される）。`scripts/update-third-party-notices.sh` が、`Packages/MiketaKit/Package.resolved` のすべての依存と、文法の固定ファイルのすべての文法とクエリの取り込み元（nvim-treesitter）について、取得した実物のライセンスのファイルの全文を並べて作る。同じリポジトリの同じ ref から取り込んだもの（tree-sitter-typescript の typescript と tsx）は 1 つにまとめる。手で編集しない。
+- 各項目の見出しは、区切りの行の次の 1 行に「名前 版」（SwiftPM の依存は `Package.resolved` の identity と version、文法とクエリの取り込み元はリポジトリ名と固定ファイルの ref）を書く。アプリのユニットテストが、同梱したファイルに、2 つの `Package.resolved` のすべての依存と固定ファイルのすべての行の項目が、同じ版で 1 度ずつ載っていることを確かめる。
 - 表示はヘルプメニューの「謝辞」（Acknowledgments）で、読み取り専用のテキストを入れたウィンドウを 1 つ開く。標準の「MiketaReviewer について」のパネルは変えない。パネルのクレジットの欄は狭く、Apache-2.0 の全文などを並べると読みにくいためである。
 
 tree-sitter の文法は、別のローカルパッケージ `Packages/MiketaGrammars` に取り込む。言語ごとに C ターゲット（`parser.c`、`scanner.c`）とクエリのリソースを持たせ、取り込み元のリビジョンは `scripts/update-grammars.sh` とその固定ファイル（`scripts/grammars.lock`）で管理する。クエリは各文法に同梱されたものを基本にし、不十分な言語は nvim-treesitter のクエリを、nvim 固有の述語とキャプチャ名を自前の対応表に合わせて直して取り込む。埋め込み言語は P0 では扱わない（仕様 10.6）。
 
-- `Packages/MiketaGrammars` は、文法ごとの C ターゲット（`TreeSitterSwift` など。`src/` に `parser.c`、`scanner.c`、`tree_sitter/*.h`、`include/` に `tree_sitter_<id>` を宣言するヘッダ、`LICENSE`）と、Swift のターゲット `MiketaGrammars`（クエリのリソース `Queries/<id>/*.scm` と、文法の一覧 `Grammar`）からなる。C ターゲットとクエリはスクリプトが作り、手で編集しない。`Package.swift` のターゲットは手で足す。
-- 固定ファイルは 1 行 1 文法で、id、C ターゲット名、リポジトリ、ref、リビジョン（40 桁）、ライセンス、リポジトリ内の文法のディレクトリ、取り込むクエリを並べる。スクリプトはリビジョンのコミットだけを取得し、文法の ABI が 13〜15（tree-sitter 0.25 が読める範囲）であることを確かめる。同じ固定ファイルで実行し直しても差分が出ない。
-- nvim-treesitter のクエリを直して取り込むとき（T18）は、元のクエリのリビジョンも固定ファイルに記録する。記録の形は T18 で決める。
-- 取り込んだ C のコードは警告を出さない（確認済み）。将来の文法が警告を出したら、その文法のターゲットに限って抑える。
+- `Packages/MiketaGrammars` は、文法ごとの C ターゲット（`TreeSitterSwift` など。`src/` に `parser.c`、`scanner.c`、`tree_sitter/*.h` と、`parser.c` と `scanner.c` が取り込むファイル（`tag.h`、`schema.core.c` など）、`include/` に `tree_sitter_<id>` を宣言するヘッダ、`LICENSE`）と、Swift のターゲット `MiketaGrammars`（クエリのリソース `Queries/<id>/*.scm` と、文法の一覧 `Grammar`）からなる。クエリの取り込み元のライセンスは `QuerySources/<取り込み元>/LICENSE` に置く（どのターゲットにも含めない）。C ターゲットとクエリはスクリプトが作り、手で編集しない。`Package.swift` のターゲットは手で足す。
+- C ターゲットの根は、取り込み元のリポジトリの根に対応する。文法のディレクトリが直下でない文法（tree-sitter-typescript の `typescript/`、`tsx/`、tree-sitter-markdown の `tree-sitter-markdown/`）は `<target>/<文法のディレクトリ>/src/` に置き、文法のディレクトリの外から取り込むファイル（tree-sitter-typescript の `common/scanner.h`）も、リポジトリの中と同じ相対パスに置く。取り込むファイルはスクリプトがプリプロセッサ（`clang -MM`）に尋ねて決め、取り込み元のコードは書き換えない。
+- 固定ファイルは 1 行に 1 文法か、クエリの取り込み元 1 つで、id、C ターゲット名、リポジトリ、ref、リビジョン（40 桁）、ライセンス、リポジトリ内の文法のディレクトリ、取り込むクエリを並べる。ref はリビジョンに対応するタグで、タグのないリビジョンではブランチ名にする。スクリプトはリビジョンのコミットだけを取得し、文法の ABI が 13〜15（tree-sitter 0.25 が読める範囲）であることを確かめる。同じ固定ファイルで実行し直しても差分が出ない。
+- クエリの取り込み元の行は、C ターゲット名を `-`、文法のディレクトリを言語ごとのクエリのディレクトリを並べたディレクトリ（nvim-treesitter は `runtime/queries`）、取り込むクエリを `-` にする。文法の行の取り込むクエリに `<取り込み元>:<ファイル>` と書くと、取り込み元の `<ディレクトリ>/<id>/<ファイル>` を直して取り込む。元のクエリのリビジョンは取り込み元の行の revision で、直したクエリの先頭の注記にも書く。nvim-treesitter のクエリを使う文法は、nvim-treesitter が固定している文法のリビジョンか、文法の定義（`grammar.js`）がそれと同じタグにする（クエリが参照するノードの種類を合わせるため）。
+- nvim-treesitter のクエリは `scripts/convert-nvim-query.swift` が次のように直す。
+  - `; inherits:` で継承するクエリを、継承の順に前へ連ねて 1 つにする（TypeScript は ecma と typescript、TSX は ecma、typescript、jsx、tsx）。
+  - `#lua-match?` は Lua のパターンを正規表現に直して `#match?` にする。nvim の `#match?` は Vim の正規表現なので、正規表現と同じ意味になる書き方だけを通し、そうでなければスクリプトが失敗する。`#eq?`、`#not-eq?`、`#any-of?`、`#not-any-of?` は文字列と比べるものだけを残す。
+  - 指示（`#set!`、`#offset!` など）は外す。`#set! priority N` は外したうえで、パターンを優先度の順（低いものが前）に並べ直す。同じ範囲のキャプチャでは後のパターンが勝つ（8.3 の `.lastPatternWins`）ので、優先度の勝ち負けが保たれる。
+  - 否定の構造の述語（`#not-has-parent?`、`#not-has-ancestor?`）は外し、そのパターンを優先度 99.5 として前へ回す（同じノードを塗るほかのパターンに負ける）。評価できないそのほかの述語（`#has-ancestor?`、`#has-parent?`、`#contains?` など）を持つパターンは落とし、落としたパターンを直したクエリの先頭の注記に書く。
+  - 綴りの検査のキャプチャ（`@spell`、`@nospell`）は外す。キャプチャ名はそのまま残し、`CaptureNameMapping`（8.3）で引けるようにする。
+- 取り込んだ C のコードは、tree-sitter-python と tree-sitter-yaml の `scanner.c` が `-Wshorten-64-to-32` の警告を出すほかは警告を出さない（確認済み）。警告を出す文法は、`Package.swift` でその文法のターゲットに限って抑える（`disableWarning`）。
 
 ### 1.2 ターゲットを作る時期
 
@@ -1251,8 +1258,13 @@ public protocol SyntaxHighlighting: Sendable {
 }
 public struct SyntaxHighlighter: SyntaxHighlighting { public init() }      // tree-sitter による実装。状態を持たない
 
-public struct LanguageID: RawRepresentable, Sendable, Hashable, Codable {   // 値は固定ファイルの id（"swift"、"json"）
+public struct LanguageID: RawRepresentable, Sendable, Hashable, Codable {   // 値は固定ファイルの id（"swift"、"json"、"objc" など）
     public static let swift: LanguageID; public static let json: LanguageID
+    public static let c: LanguageID; public static let cpp: LanguageID; public static let objectiveC: LanguageID  // "objc"
+    public static let python: LanguageID; public static let javaScript: LanguageID; public static let typeScript: LanguageID
+    public static let tsx: LanguageID; public static let yaml: LanguageID; public static let toml: LanguageID
+    public static let markdown: LanguageID; public static let bash: LanguageID; public static let go: LanguageID
+    public static let rust: LanguageID; public static let html: LanguageID; public static let css: LanguageID
 }
 public enum LanguageRegistry {
     public static var languages: [LanguageID] { get }
@@ -1314,13 +1326,37 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 
 - トークン種別は、Xcode の配色の区分に近い粒度にする（Xcode の区分のうち、宣言と参照の区別や、プロジェクト内とシステムの区別は tree-sitter のクエリでは分けられないので持たない）。マークアップの種別は Markdown と HTML（T18）のために先に置く。テーマは複数の種別に同じ色を割り当ててよい。
 - 対応表（`CaptureNameMapping`）は、キャプチャ名から種別への 1 つの表で、文法に同梱のクエリ（tree-sitter の標準の名前）と nvim-treesitter のクエリの名前の両方を載せる。キャプチャ名をそのまま探し、なければ末尾の `.` 区切りの要素を 1 つずつ外して探す（`keyword.conditional.ternary` → `keyword.conditional` → `keyword`）。知っているが塗らない名前（`spell` など）は `.ignored`、`_` で始まる名前（述語のための内部のキャプチャ）も `.ignored`、どこにもない名前は `.unknown` にする。
-- 評価する述語は `eq?`、`not-eq?`、`match?`、`not-match?`、`any-of?`、`not-any-of?`（swift-tree-sitter が評価するもの）。`validateHighlightQuery` は、取り込んだクエリに `.unknown` のキャプチャ名と、それ以外の述語や指示（`#set!`、`#is-not?`、nvim 固有の `#lua-match?` など）が残っていないかを調べる。クエリを取り込んだら（T18）、すべての言語でこれが空であることをテストで確かめる。
-- 重なりの決め方は、内側（短い）のキャプチャが外側に勝ち、同じ範囲のときはパターンの順で決める。その順はクエリの流儀によって逆なので、言語ごとに `HighlightPrecedence` で登録する。文法に同梱のクエリでも流儀は揃っていない（tree-sitter-json は先に書いたパターンが勝つ tree-sitter の流儀、tree-sitter-swift は後に書いたパターンが勝つ nvim の流儀）。nvim-treesitter から取り込んだクエリは `.lastPatternWins` にする。
+- 評価する述語は `eq?`、`not-eq?`（文字列と比べるもの）、`match?`、`not-match?`、`any-of?`、`not-any-of?`（swift-tree-sitter が評価するもの）。キャプチャどうしを比べる `eq?`、`not-eq?` は、swift-tree-sitter が比べずに通すので評価しないものとして扱う。`validateHighlightQuery` は、取り込んだクエリに `.unknown` のキャプチャ名と、それ以外の述語や指示（`#set!`、`#is-not?`、nvim 固有の `#lua-match?` など）が残っていないかを調べる。すべての言語でこれが空であることをテストで確かめる。
+- nvim の `@none`（外側のキャプチャの色を打ち消す）は `.ignored` で、打ち消しはしない。JavaScript のテンプレート文字列の `${…}` の中で、キャプチャのない部分（空白など）が外側の文字列の色になる。
+- 重なりの決め方は、内側（短い）のキャプチャが外側に勝ち、同じ範囲のときはパターンの順で決める。その順はクエリの流儀によって逆なので、言語ごとに `HighlightPrecedence` で登録する。文法に同梱のクエリでも流儀は揃っていない（tree-sitter-json と tree-sitter-go は先に書いたパターンが勝つ tree-sitter の流儀、tree-sitter-swift と tree-sitter-yaml は後に書いたパターンが勝つ nvim の流儀）。nvim-treesitter から取り込んだクエリは `.lastPatternWins` にする。
 
 言語の登録:
 
 - 言語ごとに、ID、文法、拡張子、ファイル名、`HighlightPrecedence` を `LanguageRegistry` の表に 1 行で登録する（内部の型）。判定は、ファイル名そのもの（大文字と小文字を区別）を先に見て、次に拡張子（区別しない）を長いものから見る（`a.d.ts` は `d.ts`、`ts` の順）。内容（シバンなど）による判定はしない。
 - T16 で登録するのは Swift（`swift`）と JSON（`json`、`jsonc`、`xcstrings`、ファイル名 `Package.resolved`）。
+- T18 で、仕様 10.6 の案の残りを登録する。クエリは、文法に同梱のもので足りる Go と YAML は同梱のものを使い、そのほかは nvim-treesitter から取り込む（同梱のクエリが別の文法のクエリとの合成を前提にする、nvim の述語を使う、キャプチャ名の意味が対応表と合わない、範囲が狭い、のいずれか）。
+
+| 言語（ID） | 拡張子 | ファイル名 | クエリ | 流儀 |
+|---|---|---|---|---|
+| C（`c`） | `c` | | nvim | 後 |
+| C++（`cpp`） | `cpp`、`cc`、`cxx`、`c++`、`hpp`、`hh`、`hxx`、`h++`、`ipp`、`inl` | | nvim | 後 |
+| Objective-C（`objc`） | `m`、`h`、`mm` | | nvim | 後 |
+| Python（`python`） | `py`、`pyi`、`pyw` | | nvim | 後 |
+| JavaScript（`javascript`） | `js`、`mjs`、`cjs`、`jsx` | | nvim | 後 |
+| TypeScript（`typescript`） | `ts`、`mts`、`cts` | | nvim | 後 |
+| TSX（`tsx`） | `tsx` | | nvim | 後 |
+| YAML（`yaml`） | `yaml`、`yml` | | 同梱 | 後 |
+| TOML（`toml`） | `toml` | `Cargo.lock`、`Pipfile` | nvim | 後 |
+| Markdown（`markdown`） | `md`、`markdown`、`mdown`、`mkd` | | nvim | 後 |
+| Bash（`bash`） | `sh`、`bash`、`zsh` | `.bashrc`、`.bash_profile`、`.bash_login`、`.bash_logout`、`.profile`、`.zshrc`、`.zshenv`、`.zprofile`、`.zlogin`、`.zlogout` | nvim | 後 |
+| Go（`go`） | `go` | | 同梱 | 先 |
+| Rust（`rust`） | `rs` | | nvim | 後 |
+| HTML（`html`） | `html`、`htm` | | nvim | 後 |
+| CSS（`css`） | `css` | | nvim | 後 |
+
+- 流儀の「先」は `.firstPatternWins`、「後」は `.lastPatternWins`。
+- `.h` は C、C++、Objective-C のどれもありうる。内容で判定しないので、C の文法を含む Objective-C にする。`.mm`（Objective-C++）の文法はないので、Objective-C で読む（C++ の構文の部分は塗れないことがある）。暫定の扱いで、計画 8.3 の G17 で確認する。
+- Markdown の段落の中（強調、コードのスパン、リンク）は、tree-sitter-markdown では別の文法（markdown_inline）を埋め込みで使う。埋め込みを扱わないので、塗らない（見出し、リスト、引用、コードブロック、リンクの定義は塗る）。暫定の扱いで、計画 8.3 の G16 で確認する。
 
 ---
 
