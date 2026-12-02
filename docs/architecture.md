@@ -86,7 +86,7 @@ let package = Package(
 
 - ライフサイクルは AppKit にする。現在の SwiftUI の `App` と `WindowGroup` はやめる。1 ウィンドウ 1 フォルダの管理（WS-01、WS-02）、ウィンドウの復元（WS-05）、標準のウィンドウタブ（WS-09）、メニューバーの網羅とレスポンダチェーンによるコマンドの有効・無効（NFR-08）は、AppKit のほうが素直に書けるためである。
 - エントリポイントは `@main enum AppMain { static func main() }` とし、その中で `NSApplication.shared` に `AppDelegate` を設定して `run()` する。`NSApplicationDelegate` に `@main` を付けると `NSApplicationMain` が使われ、nib を置かない本構成では delegate が設定されない（実機）。
-- Info.plist で `CFBundleDocumentTypes` に `public.folder`（役割は Viewer）を宣言する。Dock へのドロップ（WS-01）と「最近使った項目」に要る。
+- Info.plist で `CFBundleDocumentTypes` に `public.folder`（役割は Viewer）を宣言する。Dock へのドロップ（WS-01）に要る。「最近使った項目」への記録には要らない（宣言のないアプリでも記録できた。実機、T04）。
 - メインメニューはコードで組み立てる（`MainMenuBuilder`）。xib を使わない理由は次のとおり。差分がレビューしやすいこと、エージェントが安全に編集できること、コマンドの定義と同じ場所に書けることである。文字列は `String(localized:)` で String Catalog に載せる。`NSApp.windowsMenu`、`servicesMenu`、`helpMenu` を設定する。全画面やウィンドウタブなど、AppKit が自動で足す項目は重複させない。
 - コマンドはすべてセレクタで定義する。メニュー項目とツールバー項目は target を nil にしてレスポンダチェーンへ送り、有効・無効は受け手の `validateMenuItem(_:)` と `validateUserInterfaceItem(_:)` で決める。同じコマンドをメニューとツールバーで別々に実装しない。
 
@@ -104,7 +104,7 @@ AppDelegate
 - 解決済みのシェル環境（4.2 の `ShellEnvironment`）は `AppServices.shellEnvironment` に持ち、`applicationWillFinishLaunching` で `start()` を呼んで取得を始める。起動はその完了を待たない。どのシェル環境を作るか（実際に取得する、アプリの環境で固定する）は `AppLaunchConfiguration.makeShellEnvironment()` が決める（10.2）。
 - 設定は `AppSettings`（`@MainActor @Observable final class`、アプリターゲット）にし、`AppServices.settings` として 1 つだけ持つ。値は `AppServices.userDefaults` に保存し、`UserDefaults.standard` を直接使わない。項目ごとに保存先のキーと既定値を持ち、読み込みと書き込みで不正な値を直す（範囲外は範囲に収める）。プロパティの `didSet` で保存する。項目を足すタスク（T13 の自動保存、T21 の外観）は、キー、`didSet` で保存するプロパティ、`init` の読み込みを足す。開いている部品は `Observations` で購読し、変更を即時に反映する（2.4）。
 - 同じフォルダかどうか（WS-02）は、実行中のウィンドウ同士では `URLResourceKey.fileResourceIdentifierKey` で比べる。永続化のキーには 7.1 の正規化パスを使う。
-- NSDocument は使わない。ウィンドウはフォルダに対応し、ファイルはウィンドウ内のタブである。そのため、NSDocument の「1 文書 1 ウィンドウ」のモデルと合わない。文書モデルは `WorkspaceKit` の自前の型にし、外部変更の検知（ED-04）はワークスペースのファイル監視から受ける。最近のフォルダは `NSDocumentController.shared.noteNewRecentDocumentURL(_:)` に記録し、標準の「最近使った項目」メニューを使う（11 章で要確認）。
+- NSDocument は使わない。ウィンドウはフォルダに対応し、ファイルはウィンドウ内のタブである。そのため、NSDocument の「1 文書 1 ウィンドウ」のモデルと合わない。文書モデルは `WorkspaceKit` の自前の型にし、外部変更の検知（ED-04）はワークスペースのファイル監視から受ける。最近のフォルダは `NSDocumentController.shared.noteNewRecentDocumentURL(_:)` に記録する。ファイルメニューの「最近使った項目を開く」のサブメニューは自前で組み立てる（下の「最近のフォルダ」）。
 - ウィンドウの復元（WS-05、NFR-08）には AppKit の仕組み（`restorationClass`、`encodeRestorableState(with:)`）を使い、記録するのはフォルダのパスだけにする。タブやレイアウトは 7 章の永続化から読む。こうすると、システム設定の「アプリ終了時にウィンドウを閉じる」が尊重される。`applicationSupportsSecureRestorableState` は true を返す。
 - ウィンドウタブ（WS-09）は `tabbingMode` と `tabbingIdentifier` で有効にする。
 - 終了時は `applicationShouldTerminate` で `.terminateLater` を返す。未保存の確認（ED-09）、エージェントのプロセスの終了、状態の保存を済ませてから `reply(toApplicationShouldTerminate:)` を呼ぶ。
@@ -132,6 +132,21 @@ AppDelegate
 - 信頼済みへの切り替え: ツールバーの項目と「ファイル」>「フォルダを信頼…」は、同じセレクタ `trustWorkspace(_:)`（受け手は `WorkspaceWindowController`）を送る。確認のシート（「信頼する」が既定、「キャンセル」が Esc）で信頼を選ぶと `session.decideTrust(.trusted)` を呼ぶ。項目は `trust` が `.trusted` 以外で、確認のシートを出していないときだけ有効にする。
 - 信頼済みから制限モードに戻す操作は作らない（仕様にない）。
 - 記録に失敗しても、そのウィンドウの状態は選んだとおりにする。失敗はログ（カテゴリ `App.trust`）に残し、ユーザーには知らせない。次に開くときに確認が出る（安全側）。
+
+最近のフォルダ（T04。WS-01、WS-04）:
+
+- 確かめたこと（実機、macOS 27.2。NSDocument のサブクラスを持たない試験用のアプリで）:
+  - `noteNewRecentDocumentURL(_:)` にフォルダの URL を渡すと記録され、`recentDocumentURLs` に新しい順に出る。起動をまたいで残る。Info.plist の `CFBundleDocumentTypes` の宣言の有無によらない。
+  - 消したフォルダは、次に読んだときに `recentDocumentURLs` から外れる。
+  - AppKit が作る項目（action は `_openRecentDocument:`）を選ぶと、NSDocument の型がなくてもエラーにならず、`application(_:open:)` に届く。
+  - ただし、コードで組み立てたメニューには、AppKit が最近使った項目を入れない。`clearRecentDocuments:` の項目を入れたサブメニューをファイルメニューに置いても、開いたときに中身が入らない。AppKit が中身を入れるのは、nib で特別なメニュー（`systemMenu="recentDocuments"`）に指定したメニューだけで、コードから同じ指定をする公開 API はない（非公開のメソッドで指定すると入ることは確かめた）。
+  - `clearRecentDocuments:` を target なしで送ると、レスポンダチェーンの最後の `NSDocumentController` に届く。
+- 方式: 一覧は `NSDocumentController` に置き（Dock のメニューの最近使った項目はシステムがこの一覧から出す。出ること、選ぶと `application(_:open:)` に届くことは手で確かめる）、ファイルメニューのサブメニューは自前で組み立てる。
+  - 読み書きは `RecentFolderStore` プロトコルで包み、`AppServices.recentFolders` として 1 つ持つ。通常は `NSDocumentController.shared` に読み書きする `SystemRecentFolderStore`。UI テストは DEBUG の起動引数 `-MiketaRecentFoldersFile`（10.2）のファイルに読み書きする `FileRecentFolderStore`、ユニットテストのホストはメモリの上だけの `InMemoryRecentFolderStore` にし、ユーザーの最近使った項目には触れない。
+  - ファイル > 最近使った項目を開く（Open Recent）のサブメニューは、`RecentFoldersMenuController`（`NSMenuDelegate`）が開くたびに `RecentFolderStore` から作り直す。項目はフォルダのアイコンと表示名で、表示名が重なれば親フォルダの名前を添える。項目の action は `openRecentFolder(_:)`（`representedObject` がフォルダの URL）、最後に区切りと「メニューを消去」（`clearRecentFolders(_:)`。一覧が空なら無効）を置く。受け手は `AppDelegate`。
+  - 記録するのは、`WorkspaceWindowManager.openWorkspace(at:)` でフォルダを開いたとき（⌘O、Dock へのドロップ、Finder から開く要求、最近使った項目、ウェルカムウィンドウ、起動引数。T05 の確認もこの入口で働く）。開いているフォルダを前面に出したときも記録し直し、一覧の先頭に移す。AppKit の復元（`restoreWorkspace(at:)`）では記録しない（利用者が開く操作ではなく、開いたときに記録済みのため）。`WorkspaceWindowManager` は `onDidOpenWorkspace` で開いたことを知らせ、記録は `AppDelegate` が行う。
+  - 存在しないフォルダ（消した、外部ボリュームが外れている、フォルダでなくなった）は、メニューとウェルカムウィンドウに出さない。一覧からは消さない（ボリュームを戻せばまた出る）。
+  - 捨てた案: 非公開のメソッドで AppKit の特別なメニューに指定する（非公開 API で、将来の OS で動かなくなるおそれがある）。このサブメニューだけを nib に置いて読み込む（メニューをコードで組み立てる 2.1 の方針から外れ、nib のメニューをコードのメニューに差し込む手間に見合わない）。一覧も自前の保存（UserDefaults など）にする（Dock のメニューに出なくなり、システム設定の最近使った項目の数にも従わなくなる）。
 
 ### 2.3 ビューの構成
 
@@ -904,7 +919,7 @@ public actor JSONLineChannel {
 - JSON のファイルは、最上位に `formatVersion` を持つ。JSON Lines のファイルは、1 行目を版を含む見出し行にする。読めない版のファイルは消さずに退避し、既定の状態で開く。
 - 書き込みは一時ファイルに書いてから置き換える（アトミック）。ウィンドウの状態は、変更をまとめて保存し、閉じるときと終了時にも保存する。
 - 保存先のルート（上の図の `MiketaReviewer/`）は、パッケージが決めずに引数で受け取る（7.2）。アプリは `~/Library/Application Support/MiketaReviewer/`、UI テストは DEBUG の起動引数 `-MiketaStateDirectory` の一時ディレクトリ、ユニットテストのホストは使い捨ての一時ディレクトリを渡す（10.2）。
-- 最近のフォルダは `NSDocumentController` が管理する（2.2）。設定は UserDefaults に置く。パッケージは UserDefaults を直接読まず、設定値を引数で受け取る。
+- 最近のフォルダは `NSDocumentController` が管理する。読み書きは `RecentFolderStore` で包む（2.2）。設定は UserDefaults に置く。パッケージは UserDefaults を直接読まず、設定値を引数で受け取る。
 - リポジトリの中には何も置かない。例外はスナップショットの隠し参照と、記録中の一時インデックスである（7.10）。
 - 状態はパスに結び付くので、フォルダが移動されると、移動先は新しいワークスペースとして扱われる。WS-11 では移動・削除を検知してウィンドウを閉じるよう案内するだけにし、状態の引き継ぎはしない。元のパスに戻せば状態も戻る。
 
@@ -1320,7 +1335,7 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 
 - Xcode のテストターゲットとして、`MiketaReviewerTests`（ユニット）と `MiketaReviewerUITests`（UI）を置く。ユニットテストの対象は、ウィンドウ管理（WS-02）、メニューの有効・無効、モデルとビューの接続である。
 - UI テストの対象フローは NFR-16 である。テスト用のリポジトリは setUp で作る。起動引数でそのフォルダを開き、信頼確認を済ませた扱いにする。この起動引数は DEBUG ビルドでだけ受け付ける。
-- テストがユーザーの状態を読み書きしないよう、同じく DEBUG ビルドでだけ受け付ける起動引数で、次を切り替えられるようにする: 状態の保存先（Application Support の代わりの一時ディレクトリ。信頼の記録を含む）、UserDefaults の保存先、最近のフォルダへの記録の有無。
+- テストがユーザーの状態を読み書きしないよう、同じく DEBUG ビルドでだけ受け付ける起動引数で、次を切り替えられるようにする: 状態の保存先（Application Support の代わりの一時ディレクトリ。信頼の記録を含む）、UserDefaults の保存先、最近のフォルダの読み書き先（ユーザーの最近使った項目の代わりのファイル。指定するとユーザーの最近使った項目には記録しない）。
 - DEBUG の起動引数は、アプリの `DebugLaunchOptions` の 1 か所で解釈する。形式は UserDefaults の引数ドメインと同じ `-名前 値` の組にし（真偽値は `YES` / `NO`）、名前は `-Miketa` で始める。Release ビルドでは読まない。引数を足すタスクは、`DebugLaunchOptions` のプロパティと解釈の 1 行を足し、次の表に行を足す。
 
 | 引数 | 値 | 意味 | 足したタスク |
@@ -1330,10 +1345,11 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 | `-MiketaStateDirectory` | 絶対パス（ディレクトリ） | 状態の保存先のルート（7.1、7.2）を Application Support の代わりにそのディレクトリにする。信頼の記録（T05）も含む | T03 |
 | `-MiketaResolveShellEnvironment` | `YES` / `NO`（既定 `YES`） | `NO` ならログインシェルを実行せず、アプリの環境をシェル環境として使う（4.2 の `init(fixed:)`）。UI テストはユーザーの rc を実行しないよう `NO` を渡す | T23 |
 | `-MiketaTrustWorkspaces` | `YES` / `NO` | `YES` なら、開くフォルダをすべて信頼済みとして扱う（2.2 の `.assumeTrusted`）。確認を出さず、信頼の記録を読み書きしない | T05 |
+| `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダ（2.2）を、ユーザーの最近使った項目（`NSDocumentController`）でなく、そのファイルに読み書きする。中身はフォルダの絶対パスの JSON の配列（新しい順）。ファイルがなければ空の一覧 | T04 |
 
 - `UITestLaunch` は既定で `-MiketaTrustWorkspaces YES` を付け、信頼確認で止まらないようにする。信頼確認を確かめる UI テストだけが外す。
-- UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。また、ユーザーのログインシェルと rc を実行しないよう `-MiketaResolveShellEnvironment NO` を渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。
-- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。信頼の扱い（`WorkspaceTrustPolicy`、2.2）には、`.assumeTrusted` か、テストごとの一時ディレクトリの `WorkspaceTrustStore` と画面に出さない偽の確認を渡す（確認のシートを出さない）。
+- UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。また、ユーザーのログインシェルと rc を実行しないよう `-MiketaResolveShellEnvironment NO` を渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。`UITestLaunch` は `-MiketaRecentFoldersFile` を常に渡し、ユーザーの最近使った項目に記録させない。最近のフォルダから開くテストは、このファイルに一覧を書いてから起動する。
+- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、最近のフォルダはメモリの上だけに置き（2.2）、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。信頼の扱い（`WorkspaceTrustPolicy`、2.2）には、`.assumeTrusted` か、テストごとの一時ディレクトリの `WorkspaceTrustStore` と画面に出さない偽の確認を渡す（確認のシートを出さない）。
 
 ### 10.3 性能
 
@@ -1366,7 +1382,6 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | バンドル ID とチーム ID | 現在は仮の値 | 公開配布の前に正式な値へ変える。ログのサブシステム、TCC の許可、Sparkle が依存する |
 | 並列表示の長い行 | 横スクロールを左右で同期するか、独立させるか、折り返すか | 未決 |
 | 差分ビューアの文字選択 | macOS 27 の `NSTextSelectionManager` が使えるか | 未検証 |
-| 最近のフォルダ | NSDocument なしで `noteNewRecentDocumentURL(_:)` にフォルダを記録できるか | 要確認（実装時に確かめる） |
 | Observation の自動追跡 | 確かめたのは `layout()`、`draw(_:)`、`viewWillLayout()` の 3 つ | `updateConstraints()` などほかのメソッドと、公式文書の記述は未確認 |
 | TCC（NFR-17） | 子プロセスが保護フォルダに触れたときのプロンプト | 用途説明は NFR-17 のとおり Info.plist に用意する。プロンプトが実際にどう出るかは要確認 |
 | スナップショット | reftable 形式での挙動、改行が混在するファイルの復元、LFS の実体の保持、インデックスを 2 つ目の親として記録する案 | 未確認 |
