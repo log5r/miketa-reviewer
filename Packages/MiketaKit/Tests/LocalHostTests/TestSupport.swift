@@ -115,3 +115,10 @@ func runShell(_ command: String, in directory: String) throws {
     process.waitUntilExit()
     precondition(process.terminationStatus == 0, "コマンドが失敗した: \(command)")
 }
+
+/// テストがゴミ箱に移した項目を消す。対象は `LocalWorkspaceHost.moveToTrash(at:)` が返した URL だけにする
+/// （ゴミ箱に同じ名前のユーザーの項目があっても、名前を推測して消さないため）
+func removeFromTrash(_ trashed: URL) throws {
+    precondition(trashed.pathComponents.contains(".Trash"), "ゴミ箱の外の項目は消さない")
+    try FileManager.default.removeItem(at: trashed)
+}

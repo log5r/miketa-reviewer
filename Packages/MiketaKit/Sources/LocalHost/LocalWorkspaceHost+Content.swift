@@ -33,6 +33,24 @@ extension LocalWorkspaceHost {
 
     @concurrent
     public func writeFile(_ data: Data, to path: WorkspacePath, precondition: WritePrecondition) async throws -> FileStamp {
+        try writeFile(data, to: path, precondition: precondition, temporaryLocation: .replacementDirectory)
+    }
+
+    /// 一時ファイルを置く場所（設計 3.5）
+    enum TemporaryLocation {
+        /// 置き換え先と同じボリュームの置き換え用ディレクトリ（ワークスペースの外）。作れなければ `.sameDirectory` に退避する
+        case replacementDirectory
+        /// 置き換え先と同じディレクトリ（退避の経路）
+        case sameDirectory
+    }
+
+    /// 書き込みの本体。退避の経路をテストできるように、一時ファイルの場所を選べる
+    func writeFile(
+        _ data: Data,
+        to path: WorkspacePath,
+        precondition: WritePrecondition,
+        temporaryLocation: TemporaryLocation
+    ) throws -> FileStamp {
         guard !path.isRoot else { throw WorkspaceError.notARegularFile(path) }
         try Task.checkCancellation()
 
@@ -59,14 +77,25 @@ extension LocalWorkspaceHost {
         }
         try check(precondition, current: original, path: path)
 
-        // 同じディレクトリの一時ファイルに書く
-        let directory = (target as NSString).deletingLastPathComponent
-        let temporary = directory + "/." + (target as NSString).lastPathComponent + ".miketa-" + UUID().uuidString + ".tmp"
+        // 一時ファイルの場所を決める
+        let targetName = (target as NSString).lastPathComponent
+        let targetDirectory = (target as NSString).deletingLastPathComponent
+        var replacementDirectory: String?
+        if temporaryLocation == .replacementDirectory {
+            replacementDirectory = Self.makeReplacementDirectory(for: target)
+        }
+        defer {
+            if let replacementDirectory { Self.removeReplacementDirectory(replacementDirectory) }
+        }
+        let temporary =
+            if let replacementDirectory { replacementDirectory + "/" + targetName }
+            else { targetDirectory + "/." + targetName + ".miketa-" + UUID().uuidString + ".tmp" }
+
         let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
         guard fd >= 0 else { throw POSIXSupport.error(errno, path: path) }
-        var renamed = false
+        var removesTemporary = true
         defer {
-            if !renamed { unlink(temporary) }
+            if removesTemporary { unlink(temporary) }
         }
         let stamp: FileStamp
         do {
@@ -86,9 +115,40 @@ extension LocalWorkspaceHost {
         let result: Int32 =
             if precondition == .absent { renamex_np(temporary, target, UInt32(RENAME_EXCL)) }
             else { rename(temporary, target) }
-        guard result == 0 else { throw POSIXSupport.error(errno, path: path) }
-        renamed = true
+        guard result == 0 else {
+            let code = errno
+            if code == EXDEV, replacementDirectory != nil {
+                // 置き換え用ディレクトリが別のボリュームだった。同じディレクトリの一時ファイルでやり直す
+                Self.logger.info("置き換え用ディレクトリが別のボリュームだったので退避する: \(path.description)")
+                // ここの一時ファイルと置き換え用ディレクトリは、戻るときに消える
+                return try writeFile(data, to: path, precondition: precondition, temporaryLocation: .sameDirectory)
+            }
+            throw POSIXSupport.error(code, path: path)
+        }
+        removesTemporary = false
         return stamp
+    }
+
+    /// 置き換え先と同じボリュームの置き換え用ディレクトリを作る。作れなければ nil
+    static func makeReplacementDirectory(for target: String) -> String? {
+        do {
+            let url = try FileManager.default.url(
+                for: .itemReplacementDirectory,
+                in: .userDomainMask,
+                appropriateFor: URL(filePath: target),
+                create: true
+            )
+            return url.path(percentEncoded: false)
+        } catch {
+            logger.info("置き換え用ディレクトリを作れなかったので、同じディレクトリに一時ファイルを置く: \(String(describing: error))")
+            return nil
+        }
+    }
+
+    static func removeReplacementDirectory(_ directory: String) {
+        if rmdir(directory) != 0 {
+            try? FileManager.default.removeItem(atPath: directory)
+        }
     }
 
     @concurrent

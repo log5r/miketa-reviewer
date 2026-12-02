@@ -23,14 +23,14 @@ struct LocalWorkspaceHostWatchTests {
         #expect(try await eventually { collector.paths.contains(path("modified.txt")) })
         _ = try await host.writeFile(Data("changed".utf8), to: path("created.txt"), precondition: .unchanged(stamp))
 
-        // 名前変更（元と先の両方のパスが届く）
-        _ = try await host.moveItem(at: path("modified.txt"), to: path("renamed.txt"))
-        #expect(try await eventually { collector.paths.contains(path("renamed.txt")) })
+        // 名前変更（元と先の両方のパスが届く）。ゴミ箱に入れるので名前はテストごとに一意にする
+        let renamed = path("renamed-\(UUID().uuidString).txt")
+        _ = try await host.moveItem(at: path("modified.txt"), to: renamed)
+        #expect(try await eventually { collector.paths.contains(renamed) })
 
-        // 削除（ゴミ箱）
-        try await host.trashItem(at: path("renamed.txt"))
-        let trashed = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash/renamed.txt")
-        try? FileManager.default.removeItem(at: trashed)
+        // 削除（ゴミ箱）。後片付けは、ゴミ箱に実際に入った項目（返った URL）だけを消す
+        let trashed = try await host.moveToTrash(at: renamed)
+        try removeFromTrash(trashed)
 
         // ディレクトリの作成と、その名前変更は配下の見直しとして届く
         try await host.createDirectory(at: path("dir"))
@@ -40,6 +40,26 @@ struct LocalWorkspaceHostWatchTests {
         #expect(try await eventually {
             collector.elements.joined().contains(FileSystemEvent(path: path("dir2"), scope: .subtree))
         })
+    }
+
+    /// 保存の一時ファイルはワークスペースの外に作るので、監視には置き換え先のパスだけが届く
+    @Test func savingDeliversOnlyTargetPaths() async throws {
+        let dir = try TemporaryDirectory()
+        dir.write("existing.txt", "old")
+        let host = try dir.makeHost()
+        let collector = Collector(try await host.watchChanges(excluding: []))
+        defer { collector.stop() }
+
+        let stamp = try #require(try await host.stamp(at: path("existing.txt")))
+        _ = try await host.writeFile(Data("new".utf8), to: path("existing.txt"), precondition: .unchanged(stamp))
+        _ = try await host.writeFile(Data("created".utf8), to: path("created.txt"), precondition: .absent)
+        dir.write("marker.txt")
+        #expect(try await eventually {
+            collector.paths.isSuperset(of: [path("existing.txt"), path("created.txt"), path("marker.txt")])
+        })
+        try await Task.sleep(for: .milliseconds(300))   // 遅れて届くものも含めて確かめる
+        let allowed: Set<WorkspacePath> = [.root, path("existing.txt"), path("created.txt"), path("marker.txt")]
+        #expect(collector.paths.isSubset(of: allowed), "一時ファイルのイベント: \(collector.paths.subtracting(allowed))")
     }
 
     @Test func deliversChangesFromOtherProcesses() async throws {

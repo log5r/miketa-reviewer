@@ -35,9 +35,21 @@ extension LocalWorkspaceHost {
 
     @concurrent
     public func trashItem(at path: WorkspacePath) async throws {
+        _ = try await moveToTrash(at: path)
+    }
+
+    /// ゴミ箱に移し、ゴミ箱の中の移動先の URL を返す（プロトコルの外の入口。設計 3.5）。
+    /// ゴミ箱に同じ名前があると別の名前で入るので、移動先はこの戻り値でだけ知ることができる
+    @concurrent
+    public func moveToTrash(at path: WorkspacePath) async throws -> URL {
         guard !path.isRoot else { throw WorkspaceError.permissionDenied(path) }
         do {
-            try FileManager.default.trashItem(at: fileURL(for: path), resultingItemURL: nil)
+            var resulting: NSURL?
+            try FileManager.default.trashItem(at: fileURL(for: path), resultingItemURL: &resulting)
+            guard let resulting else { throw WorkspaceError.trashUnavailable(path) }
+            return resulting as URL
+        } catch let error as WorkspaceError {
+            throw error
         } catch let error as CocoaError where error.code == .featureUnsupported {
             throw WorkspaceError.trashUnavailable(path)
         } catch {

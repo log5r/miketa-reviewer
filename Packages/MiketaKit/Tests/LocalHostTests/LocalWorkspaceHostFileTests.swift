@@ -223,7 +223,8 @@ struct LocalWorkspaceHostFileTests {
     }
 
     /// 修正 2: 拡張属性、ACL、アクセス権を引き継ぎ、スタンプは書いた内容のもの
-    @Test func preservesExtendedAttributesAndACLOnAtomicWrite() async throws {
+    @Test(arguments: allLocations)
+    func preservesExtendedAttributesAndACLOnAtomicWrite(location: LocalWorkspaceHost.TemporaryLocation) async throws {
         let dir = try TemporaryDirectory()
         dir.write("tagged.txt", "old")
         let file = dir.path + "/tagged.txt"
@@ -247,7 +248,8 @@ struct LocalWorkspaceHostFileTests {
         let host = try dir.makeHost()
         let before = try #require(try await host.stamp(at: path("tagged.txt")))
 
-        let stamp = try await host.writeFile(Data("new contents".utf8), to: path("tagged.txt"), precondition: .unchanged(before))
+        let stamp = try host.writeFile(Data("new contents".utf8), to: path("tagged.txt"), precondition: .unchanged(before), temporaryLocation: location)
+        #expect(dir.storedNames() == ["tagged.txt"])
 
         for ((name, _), original) in zip(attributes, originals) {
             #expect(extendedAttribute(file, name) == original, "拡張属性 \(name)")
@@ -262,17 +264,84 @@ struct LocalWorkspaceHostFileTests {
         #expect(try await host.readFile(at: path("tagged.txt"), maxSize: 100).stamp == stamp)
     }
 
+    // MARK: - 一時ファイルの場所
+
+    /// 置き換え用ディレクトリは、置き換え先と同じボリュームにでき、ワークスペースの外にある
+    @Test func replacementDirectoryIsOnSameVolumeOutsideWorkspace() throws {
+        let dir = try TemporaryDirectory()
+        dir.write("a.txt")
+        let host = try dir.makeHost()
+        let target = host.rootPath + "/a.txt"
+        let replacement = try #require(LocalWorkspaceHost.makeReplacementDirectory(for: target))
+        defer { LocalWorkspaceHost.removeReplacementDirectory(replacement) }
+        var targetInfo = stat(), replacementInfo = stat()
+        stat(target, &targetInfo)
+        stat(replacement, &replacementInfo)
+        #expect(targetInfo.st_dev == replacementInfo.st_dev)
+        #expect(!(LocalWorkspaceHost.realPath(replacement) ?? replacement).hasPrefix(host.rootPath + "/"))
+        // 置き換え先がまだないとき（新規ファイル）も得られる
+        let forNew = try #require(LocalWorkspaceHost.makeReplacementDirectory(for: host.rootPath + "/new.txt"))
+        LocalWorkspaceHost.removeReplacementDirectory(forNew)
+        #expect(!FileManager.default.fileExists(atPath: forNew))
+    }
+
+    /// 書き込みの後に置き換え用ディレクトリが残らない。ワークスペースにも一時ファイルが残らない
+    @Test(arguments: allLocations)
+    func leavesNoTemporaryItems(location: LocalWorkspaceHost.TemporaryLocation) async throws {
+        let dir = try TemporaryDirectory()
+        dir.write("existing.txt", "old")
+        let host = try dir.makeHost()
+        let before = replacementDirectories()
+
+        _ = try host.writeFile(Data("new".utf8), to: path("existing.txt"), precondition: .none, temporaryLocation: location)
+        _ = try host.writeFile(Data("created".utf8), to: path("created.txt"), precondition: .absent, temporaryLocation: location)
+        #expect(throws: WorkspaceError.itemExists(path("created.txt"))) {
+            try host.writeFile(Data(), to: path("created.txt"), precondition: .absent, temporaryLocation: location)
+        }
+        #expect(throws: WorkspaceError.modifiedOnDisk(path("existing.txt"))) {
+            try host.writeFile(Data(), to: path("existing.txt"), precondition: .unchanged(FileStamp(modificationSeconds: 1, modificationNanoseconds: 0, size: 0)), temporaryLocation: location)
+        }
+
+        #expect(dir.storedNames().sorted() == ["created.txt", "existing.txt"])
+        #expect(dir.contents("existing.txt") == "new")
+        // 並行するほかのテストの置き換え用ディレクトリは一時的にあるだけなので、消えるのを待つ
+        #expect(try await eventually(timeout: .seconds(5)) { replacementDirectories().isSubset(of: before) })
+    }
+
+    /// `.absent` は排他的で、同時に作ろうとしても 1 つだけが成功する
+    @Test(arguments: allLocations)
+    func absentWriteIsExclusive(location: LocalWorkspaceHost.TemporaryLocation) async throws {
+        let dir = try TemporaryDirectory()
+        let host = try dir.makeHost()
+        let results = await withTaskGroup(of: Bool.self) { group in
+            for index in 0..<16 {
+                group.addTask {
+                    do {
+                        _ = try host.writeFile(Data("\(index)".utf8), to: path("race.txt"), precondition: .absent, temporaryLocation: location)
+                        return true
+                    } catch {
+                        return false
+                    }
+                }
+            }
+            return await group.reduce(into: [Bool]()) { $0.append($1) }
+        }
+        #expect(results.filter { $0 }.count == 1)
+        #expect(dir.storedNames() == ["race.txt"])
+    }
+
     // MARK: - 名前の形（修正 1）
 
     /// ホストが新しく作る名前は、どの操作でも fileSystemRepresentation（NFD）の形になる
-    @Test func createsNewNamesInFileSystemRepresentation() async throws {
+    @Test(arguments: allLocations)
+    func createsNewNamesInFileSystemRepresentation(location: LocalWorkspaceHost.TemporaryLocation) async throws {
         let dir = try TemporaryDirectory()
         dir.write("source.txt", "s")
         let host = try dir.makeHost()
         let expected = scalars(nfdName)
 
-        _ = try await host.writeFile(Data("w".utf8), to: path("w-" + nfcName), precondition: .absent)
-        _ = try await host.writeFile(Data("n".utf8), to: path("n-" + nfcName), precondition: .none)
+        _ = try host.writeFile(Data("w".utf8), to: path("w-" + nfcName), precondition: .absent, temporaryLocation: location)
+        _ = try host.writeFile(Data("n".utf8), to: path("n-" + nfcName), precondition: .none, temporaryLocation: location)
         try await host.createDirectory(at: path("d-" + nfcName))
         try await host.copyItem(at: path("source.txt"), to: path("c-" + nfcName))
         dir.write("moving.txt")
@@ -286,15 +355,16 @@ struct LocalWorkspaceHostFileTests {
     }
 
     /// 既存のファイルを置き換えても、保存されていた名前の形は変わらない
-    @Test func atomicReplacementKeepsStoredNameForm() async throws {
+    @Test(arguments: allLocations)
+    func atomicReplacementKeepsStoredNameForm(location: LocalWorkspaceHost.TemporaryLocation) async throws {
         let dir = try TemporaryDirectory()
         dir.write(nfcName, "old")   // POSIX なので NFC のまま保存される
         let host = try dir.makeHost()
         #expect(dir.storedNames().map(scalars) == [scalars(nfcName)])
 
-        _ = try await host.writeFile(Data("by NFD path".utf8), to: path(nfdName), precondition: .none)
+        _ = try host.writeFile(Data("by NFD path".utf8), to: path(nfdName), precondition: .none, temporaryLocation: location)
         #expect(dir.storedNames().map(scalars) == [scalars(nfcName)])
-        _ = try await host.writeFile(Data("by NFC path".utf8), to: path(nfcName), precondition: .none)
+        _ = try host.writeFile(Data("by NFC path".utf8), to: path(nfcName), precondition: .none, temporaryLocation: location)
         #expect(dir.storedNames().map(scalars) == [scalars(nfcName)])
         #expect(dir.contents(nfcName) == "by NFC path")
     }
@@ -371,13 +441,14 @@ struct LocalWorkspaceHostFileTests {
         dir.write(name, "t")
         let host = try dir.makeHost()
 
-        try await host.trashItem(at: path(name))
+        let trashed = try await host.moveToTrash(at: path(name))
         #expect(!dir.exists(name))
-        // 後片付け: ゴミ箱に入ったものを消す
-        let trashed = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash/\(name)")
         #expect(FileManager.default.fileExists(atPath: trashed.path(percentEncoded: false)))
-        try? FileManager.default.removeItem(at: trashed)
+        #expect(FileManager.default.contents(atPath: trashed.path(percentEncoded: false)) == Data("t".utf8))
+        // 後片付け: ゴミ箱に実際に入った項目（返った URL）だけを消す
+        try removeFromTrash(trashed)
 
+        // プロトコルの入口（移動先を返さない）は、失敗の経路で確かめる
         await #expect(throws: WorkspaceError.itemNotFound(path("missing"))) {
             try await host.trashItem(at: path("missing"))
         }
@@ -422,6 +493,15 @@ struct LocalWorkspaceHostFileTests {
 }
 
 // MARK: - 補助
+
+private let allLocations: [LocalWorkspaceHost.TemporaryLocation] = [.replacementDirectory, .sameDirectory]
+
+/// `$TMPDIR/TemporaryItems` の下の置き換え用ディレクトリ
+private func replacementDirectories() -> Set<String> {
+    let parent = NSTemporaryDirectory() + "TemporaryItems"
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? []
+    return Set(names.filter { $0.hasPrefix("NSIRD_") })
+}
 
 private func diskStamp(_ absolute: String) -> FileStamp {
     var info = stat()
