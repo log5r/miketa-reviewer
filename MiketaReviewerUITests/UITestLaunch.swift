@@ -7,6 +7,7 @@ import XCTest
 /// アプリは DEBUG ビルドでだけ受け付ける起動引数で、そのフォルダを開き、ユーザーの状態の代わりにそこを使う。
 /// 前回のウィンドウの状態は `-ApplePersistenceIgnoreState YES` で読まない（AppKit は既存の状態に触れず、
 /// 新しい状態を一時的な場所に書く。設計書 10.2）。
+/// ログインシェルは `-MiketaResolveShellEnvironment NO` で実行しない。
 /// テストの終わりに、アプリを終了して一時ディレクトリを消す。
 ///
 /// 一時ディレクトリは UI テストのランナーの一時ディレクトリに作る。ランナーはサンドボックスの中で動くので、
@@ -55,6 +56,8 @@ final class UITestLaunch {
             "-ApplePersistenceIgnoreState", "YES",
             "-MiketaUserDefaultsPath", userDefaultsFile.path(percentEncoded: false),
             "-MiketaStateDirectory", stateDirectory.path(percentEncoded: false),
+            // ユーザーのログインシェルと rc を実行しない
+            "-MiketaResolveShellEnvironment", "NO",
         ]
         for folder in folders ?? [workspaceFolder.path(percentEncoded: false)] {
             arguments += ["-MiketaOpenFolder", folder]

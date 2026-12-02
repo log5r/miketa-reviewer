@@ -1,4 +1,5 @@
 import AppKit
+import ProcessKit
 import WorkspaceKit
 
 /// アプリのライフサイクル（設計書 2.1、2.2）。
@@ -22,7 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     init(configuration: AppLaunchConfiguration) {
         self.configuration = configuration
-        services = AppServices(userDefaults: configuration.makeUserDefaults())
+        services = AppServices(
+            userDefaults: configuration.makeUserDefaults(),
+            shellEnvironment: configuration.makeShellEnvironment()
+        )
         stateStorage = configuration.makeStateStorage()
         windowManager = WorkspaceWindowManager(stateStorage: stateStorage)
         super.init()
@@ -31,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - NSApplicationDelegate
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // ログインシェルからの環境の取得を、できるだけ早く始める。バックグラウンドで動き、起動は待たない（設計書 4.2）
+        services.shellEnvironment.start()
         MainMenuBuilder().install(in: NSApplication.shared)
     }
 

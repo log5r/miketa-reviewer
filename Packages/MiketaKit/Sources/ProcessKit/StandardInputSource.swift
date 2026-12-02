@@ -17,17 +17,8 @@ enum StandardInputSource {
             return FileDescriptor(rawValue: fd)
         }
 
-        var template = Array(
-            URL(filePath: NSTemporaryDirectory()).appending(path: "MiketaStandardInput.XXXXXX")
-                .path(percentEncoded: false).utf8CString
-        )
-        let fd = template.withUnsafeMutableBufferPointer { mkostemp($0.baseAddress!, O_CLOEXEC) }
-        guard fd >= 0 else { throw .ioFailed(errno: errno) }
-        let descriptor = FileDescriptor(rawValue: fd)
-        // 名前を先に消す。内容は記述子からだけ読める（mkostemp は 0600 で作る）
-        let unlinkResult = template.withUnsafeBufferPointer { unlink($0.baseAddress!) }
+        let descriptor = try UnlinkedTemporaryFile.open(prefix: "MiketaStandardInput")
         do {
-            guard unlinkResult == 0 else { throw Errno(rawValue: errno) }
             _ = try descriptor.writeAll(contents)
             _ = try descriptor.seek(offset: 0, from: .start)
         } catch {

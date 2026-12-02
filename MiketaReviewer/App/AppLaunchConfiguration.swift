@@ -1,4 +1,5 @@
 import Foundation
+import ProcessKit
 import WorkspaceKit
 
 /// 起動のしかたによって変わる設定。通常の起動、ユニットテストのホストとしての起動、
@@ -66,6 +67,19 @@ struct AppLaunchConfiguration {
     /// 通常の起動での状態の保存先のルート。バンドル ID は仮の値なので、フォルダ名はアプリ名で固定する
     static var applicationSupportStateDirectory: URL {
         URL.applicationSupportDirectory.appending(path: "MiketaReviewer", directoryHint: .isDirectory)
+    }
+
+    /// 解決済みのシェル環境（設計書 2.2、4.2）。
+    ///
+    /// - テストのホスト、`-MiketaResolveShellEnvironment NO`: ログインシェルを実行せず、アプリの環境で固定する
+    /// - それ以外: ログインシェルから取得する。取得は `AppDelegate` が起動直後に始める
+    func makeShellEnvironment(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> ShellEnvironment {
+        if isUnitTestHost || !debugOptions.resolvesShellEnvironment {
+            return ShellEnvironment(fixed: ProcessEnvironment(environment))
+        }
+        return ShellEnvironment(configuration: .current())
     }
 
     /// `file` に保存する UserDefaults。

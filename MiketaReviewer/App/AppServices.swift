@@ -1,4 +1,5 @@
 import Foundation
+import ProcessKit
 
 /// アプリ全体で 1 つだけ共有するサービス（設計書 2.2）。
 ///
@@ -11,9 +12,13 @@ final class AppServices {
     let userDefaults: UserDefaults
     /// 設定（T10 でエディタの項目を足した。自動保存は T13、外観と設定ウィンドウは T21）
     let settings: AppSettings
+    /// 解決済みのシェル環境（設計書 4.2）。子プロセスを起動する部品（フェーズ 2 の git、フェーズ 3 のエージェントの CLI）は
+    /// これを受け取り、起動のたびに `resolved()` を await する。取得は `AppDelegate` が起動直後に始める
+    let shellEnvironment: ShellEnvironment
 
-    init(userDefaults: UserDefaults) {
+    init(userDefaults: UserDefaults, shellEnvironment: ShellEnvironment) {
         self.userDefaults = userDefaults
         settings = AppSettings(userDefaults: userDefaults)
+        self.shellEnvironment = shellEnvironment
     }
 }

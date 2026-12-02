@@ -14,6 +14,7 @@ import os
 /// | `-MiketaOpenFolder` | 絶対パス | 起動時にそのフォルダを開く。複数回指定でき、指定した順に開く |
 /// | `-MiketaUserDefaultsPath` | 絶対パス（`.plist`） | 設定を `UserDefaults.standard` でなく、そのファイルに保存する |
 /// | `-MiketaStateDirectory` | 絶対パス（ディレクトリ） | 状態の保存先のルートを Application Support の代わりにそのディレクトリにする |
+/// | `-MiketaResolveShellEnvironment` | `YES` / `NO`（既定 `YES`） | `NO` ならログインシェルを実行せず、アプリの環境をシェル環境として使う |
 struct DebugLaunchOptions: Equatable {
     /// `-MiketaOpenFolder`: 起動時に開くフォルダ（指定した順）
     var foldersToOpen: [URL] = []
@@ -21,6 +22,9 @@ struct DebugLaunchOptions: Equatable {
     var userDefaultsFile: URL?
     /// `-MiketaStateDirectory`: 状態の保存先のルート（設計書 7.1、7.2）
     var stateDirectory: URL?
+    /// `-MiketaResolveShellEnvironment`: ログインシェルからシェル環境を取得するか。UI テストはユーザーの rc を
+    /// 実行しないよう `NO` を渡す（設計書 4.2、10.2）
+    var resolvesShellEnvironment = true
 
     /// すべて既定値（何も指定しない）の起動引数。
     init() {}
@@ -69,7 +73,21 @@ struct DebugLaunchOptions: Equatable {
             options.stateDirectory = url
             return true
         },
+        "-MiketaResolveShellEnvironment": { options, value in
+            guard let flag = boolean(value) else { return false }
+            options.resolvesShellEnvironment = flag
+            return true
+        },
     ]
+
+    /// 真偽値は `YES` か `NO` だけを受け付ける（UserDefaults の引数ドメインと同じ書き方）。
+    private static func boolean(_ value: String) -> Bool? {
+        switch value {
+        case "YES": true
+        case "NO": false
+        default: nil
+        }
+    }
 
     /// 絶対パスだけを受け付ける。相対パスは作業ディレクトリに依存するので受け付けない。
     private static func absoluteFileURL(_ path: String, isDirectory: Bool) -> URL? {

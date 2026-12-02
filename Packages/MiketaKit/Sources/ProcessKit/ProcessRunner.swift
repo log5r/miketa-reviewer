@@ -23,6 +23,25 @@ public struct ProcessRunner: ProcessRunning {
     public func run(_ spec: CommandSpec, limits: OutputLimits, timeout: Duration?) async throws -> CommandResult {
         try await Self.execute(spec, limits: limits, timeout: timeout, gracePeriod: terminationGracePeriod)
     }
+
+    /// 標準の 3 つのほかに記述子を子プロセスへ渡して実行する（シェル環境の取得の結果を受ける記述子。設計書 4.2）。
+    ///
+    /// - Parameter descriptors: 子プロセスでの番号（3 以上）から、親の記述子への対応。親の記述子は
+    ///   実行が終わるまで呼び出し側が開いておく
+    func run(
+        _ spec: CommandSpec,
+        limits: OutputLimits,
+        timeout: Duration?,
+        passing descriptors: [CInt: FileDescriptor]
+    ) async throws -> CommandResult {
+        try await Self.execute(
+            spec,
+            limits: limits,
+            timeout: timeout,
+            gracePeriod: terminationGracePeriod,
+            passing: descriptors
+        )
+    }
 }
 
 // MARK: - 実行
@@ -39,7 +58,8 @@ extension ProcessRunner {
         _ spec: CommandSpec,
         limits: OutputLimits,
         timeout: Duration?,
-        gracePeriod: Duration
+        gracePeriod: Duration,
+        passing descriptors: [CInt: FileDescriptor] = [:]
     ) async throws -> CommandResult {
         try Task.checkCancellation()
 
@@ -51,6 +71,9 @@ extension ProcessRunner {
         platformOptions.teardownSequence = [
             .gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: gracePeriod),
         ]
+        if !descriptors.isEmpty {
+            platformOptions.preSpawnProcessConfigurator = Self.descriptorPassingConfigurator(descriptors)
+        }
         let configuration = Configuration(
             executable: .path(FilePath(spec.executable.path(percentEncoded: false))),
             arguments: Arguments(spec.arguments),
@@ -120,6 +143,29 @@ extension ProcessRunner {
         case .readFailed(let code):
             logger.error("Failed to read output of process \(pid, privacy: .public): errno \(code ?? 0, privacy: .public)")
             throw ProcessError.ioFailed(errno: code)
+        }
+    }
+
+    /// 記述子を子プロセスへ渡す file action を足す（設計書 4.2 の「記述子の渡し方」）。
+    ///
+    /// swift-subprocess は `POSIX_SPAWN_CLOEXEC_DEFAULT` で起動するので、file action で指定した記述子だけが
+    /// 子プロセスに渡る。元と先の番号が同じとき、`adddup2` では close-on-exec が外れずに渡らない（実機）ので、
+    /// `addinherit_np` を使う。swift-subprocess は標準の 3 つの dup2 を先に足しているので、ここで 3 以上の
+    /// 番号を上書きしても、標準の 3 つには影響しない。
+    private static func descriptorPassingConfigurator(
+        _ descriptors: [CInt: FileDescriptor]
+    ) -> @Sendable (inout posix_spawnattr_t?, inout posix_spawn_file_actions_t?) throws -> Void {
+        let pairs = descriptors.map { (target: $0.key, source: $0.value.rawValue) }
+        return { _, fileActions in
+            for pair in pairs {
+                precondition(pair.target > STDERR_FILENO, "Standard descriptors are set by swift-subprocess")
+                let result = if pair.source == pair.target {
+                    posix_spawn_file_actions_addinherit_np(&fileActions, pair.source)
+                } else {
+                    posix_spawn_file_actions_adddup2(&fileActions, pair.source, pair.target)
+                }
+                guard result == 0 else { throw Errno(rawValue: result) }
+            }
         }
     }
 

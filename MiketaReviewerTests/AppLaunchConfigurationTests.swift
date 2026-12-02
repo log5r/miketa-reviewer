@@ -1,5 +1,6 @@
 import Foundation
 @testable import MiketaReviewer
+import ProcessKit
 import Testing
 import WorkspaceKit
 
@@ -14,6 +15,7 @@ struct AppLaunchConfigurationTests {
         #expect(options.foldersToOpen.isEmpty)
         #expect(options.userDefaultsFile == nil)
         #expect(options.stateDirectory == nil)
+        #expect(options.resolvesShellEnvironment)
     }
 
     @Test func openFolderCanBeRepeatedAndKeepsOrder() {
@@ -62,6 +64,13 @@ struct AppLaunchConfigurationTests {
         #expect(options.foldersToOpen.map(\.lastPathComponent) == ["A"])
     }
 
+    @Test func resolveShellEnvironmentAcceptsOnlyYesOrNo() {
+        #expect(!DebugLaunchOptions(arguments: ["app", "-MiketaResolveShellEnvironment", "NO"]).resolvesShellEnvironment)
+        #expect(DebugLaunchOptions(arguments: ["app", "-MiketaResolveShellEnvironment", "YES"]).resolvesShellEnvironment)
+        #expect(DebugLaunchOptions(arguments: ["app", "-MiketaResolveShellEnvironment", "no"]).resolvesShellEnvironment)
+        #expect(DebugLaunchOptions(arguments: ["app", "-MiketaResolveShellEnvironment", "0"]).resolvesShellEnvironment)
+    }
+
     // MARK: - 起動のしかた
 
     @Test func detectsUnitTestHostFromEnvironment() {
@@ -78,6 +87,30 @@ struct AppLaunchConfigurationTests {
 
         #expect(host.foldersToOpenAtLaunch.isEmpty)
         #expect(normal.foldersToOpenAtLaunch == options.foldersToOpen)
+    }
+
+    /// テストのホストと `-MiketaResolveShellEnvironment NO` では、ログインシェルを実行せず、渡した環境で固定する
+    @Test func shellEnvironmentIsFixedForTests() async throws {
+        var options = DebugLaunchOptions()
+        options.resolvesShellEnvironment = false
+        let environment = ["PATH": "/fixed/bin", "HOME": "/fixed/home"]
+
+        for configuration in [
+            AppLaunchConfiguration(isUnitTestHost: true, debugOptions: DebugLaunchOptions()),
+            AppLaunchConfiguration(isUnitTestHost: false, debugOptions: options),
+        ] {
+            let shellEnvironment = configuration.makeShellEnvironment(environment: environment)
+            #expect(shellEnvironment.latest?.source == .fixed)
+            let resolved = try await shellEnvironment.resolved()
+            #expect(resolved.environment.variables == environment)
+        }
+    }
+
+    /// 通常の起動では、ログインシェルから取得する。作っただけでは取得を始めない（始めるのは AppDelegate）
+    @Test func normalLaunchResolvesFromTheLoginShell() {
+        let configuration = AppLaunchConfiguration(isUnitTestHost: false, debugOptions: DebugLaunchOptions())
+        let shellEnvironment = configuration.makeShellEnvironment()
+        #expect(shellEnvironment.latest == nil)
     }
 
     @Test func normalLaunchUsesStandardUserDefaults() {

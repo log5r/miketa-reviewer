@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import LocalHost
 @testable import MiketaReviewer
+import ProcessKit
 import Testing
 import WorkspaceKit
 
@@ -58,5 +59,15 @@ struct MiketaReviewerTests {
         #expect(!restored)
         #expect(delegate.windowManager.windowControllers.isEmpty)
         #expect(NSApplication.shared.delegate?.applicationSupportsSecureRestorableState?(NSApplication.shared) == true)
+    }
+
+    /// テストのホストでは、ユーザーのログインシェルを実行せず、アプリの環境を解決済みのシェル環境にする（設計書 4.2、10.2）。
+    @Test func hostDoesNotRunTheLoginShell() async throws {
+        let delegate = try #require(NSApplication.shared.delegate as? AppDelegate)
+        let shellEnvironment = delegate.services.shellEnvironment
+        #expect(shellEnvironment.latest?.source == .fixed)
+        let resolved = try await shellEnvironment.resolved()
+        #expect(resolved.source == .fixed)
+        #expect(resolved.environment["XCTestConfigurationFilePath"] != nil)
     }
 }
