@@ -1355,8 +1355,8 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 | CSS（`css`） | `css` | | nvim | 後 |
 
 - 流儀の「先」は `.firstPatternWins`、「後」は `.lastPatternWins`。
-- `.h` は C、C++、Objective-C のどれもありうる。内容で判定しないので、C の文法を含む Objective-C にする。`.mm`（Objective-C++）の文法はないので、Objective-C で読む（C++ の構文の部分は塗れないことがある）。暫定の扱いで、計画 8.3 の G17 で確認する。
-- Markdown の段落の中（強調、コードのスパン、リンク）は、tree-sitter-markdown では別の文法（markdown_inline）を埋め込みで使う。埋め込みを扱わないので、塗らない（見出し、リスト、引用、コードブロック、リンクの定義は塗る）。暫定の扱いで、計画 8.3 の G16 で確認する。
+- `.h` は C、C++、Objective-C のどれもありうる。内容で判定しないので、C の文法を含む Objective-C にする。`.mm`（Objective-C++）の文法はないので、Objective-C で読む（C++ の構文の部分は塗れないことがある）。暫定の扱いで、計画 8.3 の G18 で確認する。
+- Markdown の段落の中（強調、コードのスパン、リンク）は、tree-sitter-markdown では別の文法（markdown_inline）を埋め込みで使う。埋め込みを扱わないので、塗らない（見出し、リスト、引用、コードブロック、リンクの定義は塗る）。暫定の扱いで、計画 8.3 の G17 で確認する。
 
 ---
 
