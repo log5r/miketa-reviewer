@@ -27,6 +27,28 @@ final class FakeTextBuffer: TextBuffer {
             changeInLength: inserted - range.count
         )
     }
+
+    /// `breakUndoCoalescing()` が呼ばれた回数
+    private(set) var undoCoalescingBreaks = 0
+
+    func breakUndoCoalescing() {
+        undoCoalescingBreaks += 1
+    }
+
+    /// NSTextView の編集を模す: 文書の UndoManager に逆の操作を積んでから置き換える（アンドゥで戻り、リドゥでやり直せる）。
+    /// `grouped` なら最上位のグループで包む（UndoManager の `groupsByEvent` は切ってから使う）
+    func undoableReplace(_ range: Range<Int>, with string: String, grouped: Bool = true) {
+        guard let undoManager = document?.undoManager else { return }
+        undoManager.groupsByEvent = false
+        if grouped { undoManager.beginUndoGrouping() }
+        let old = substring(in: range)
+        let newRange = range.lowerBound..<(range.lowerBound + (string as NSString).length)
+        undoManager.registerUndo(withTarget: self) { buffer in
+            buffer.undoableReplace(newRange, with: old, grouped: false)
+        }
+        replaceCharacters(in: range, with: string)
+        if grouped { undoManager.endUndoGrouping() }
+    }
 }
 
 @MainActor

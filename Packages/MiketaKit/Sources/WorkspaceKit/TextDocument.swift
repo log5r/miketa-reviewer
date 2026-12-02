@@ -17,6 +17,14 @@ public protocol TextBuffer: AnyObject {
     func substring(in range: Range<Int>) -> String
     /// UTF-16 範囲を置き換える
     func replaceCharacters(in range: Range<Int>, with string: String)
+    /// 続けて入力した文字を 1 つのアンドゥの単位にまとめるのを、ここで切る（T12）。
+    /// 保存の写しを取る直前に `TextDocument` が呼ぶ。まとめを切らないと、保存の後に打った文字が保存の前の単位に入り、
+    /// 未保存の変更として数えられない（設計書 8.1）。既定の実装は何もしない
+    func breakUndoCoalescing()
+}
+
+extension TextBuffer {
+    public func breakUndoCoalescing() {}
 }
 
 /// テキスト文書のモデル（設計書 8.1）。エンコーディング、BOM、改行コード、インデントの種類、
@@ -24,11 +32,29 @@ public protocol TextBuffer: AnyObject {
 ///
 /// ファイルを開く流れ: ホストが読んだ `Data` を `TextFileDecoder.decode(_:)` で判定・復号し、
 /// アプリが `DecodedText.text` でバッファを作ってから、この型を作る。
+///
+/// 未保存の状態（T12。設計書 8.1）: 文書ごとの `undoManager` の通知から変更の回数を数え（最上位のグループが閉じたら +1、
+/// アンドゥで −1、リドゥで +1）、保存が成功したときの回数（保存時点）と比べる。アンドゥで保存時点に戻ると未保存が消える。
+/// アンドゥに積まれずにバッファが変わったときは、次に回数が動くまで未保存として扱う。
 @MainActor
 @Observable
 public final class TextDocument {
     /// 本文のバッファ
     @ObservationIgnored public let buffer: any TextBuffer
+    /// 文書ごとのアンドゥの履歴（T12）。エディタが `NSTextViewDelegate.undoManager(for:)` で返す
+    @ObservationIgnored public let undoManager = UndoManager()
+    /// 未保存の変更があるか（T12）。値が変わったときだけ書く
+    public private(set) var hasUnsavedChanges = false
+    /// 変更の回数。最上位のアンドゥのグループが閉じたら +1、アンドゥで −1、リドゥで +1
+    @ObservationIgnored public private(set) var changeCount = 0
+    /// 保存時点の変更の回数。nil なら保存時点にはもう戻れない（保存するまで未保存）
+    @ObservationIgnored private var savedChangeCount: Int? = 0
+    /// アンドゥに積まれずにバッファが変わった（次に回数が動くか、保存が成功するまで未保存として扱う）
+    @ObservationIgnored private var hasUncountedEdits = false
+    /// バッファが変わるたびに増える。保存の写しの後に変わったかを見る
+    @ObservationIgnored private var contentRevision: UInt64 = 0
+    /// UndoManager の通知の購読
+    @ObservationIgnored private var undoObservers: [any NSObjectProtocol] = []
     /// 保存に使うエンコーディングと BOM の有無。変えるのは `changeFormat(to:)` だけ
     public private(set) var format: TextFormat
     /// 開いた（直前に読み込んだ）内容を `format` で書き戻すと、元のバイト列にそのまま戻るか（`DecodedText`）。
@@ -63,6 +89,13 @@ public final class TextDocument {
         self.diskFingerprint = diskFingerprint
         lineIndex = decoded.lineIndex
         preservation = Self.preservation(for: decoded)
+        observeUndoManager()
+    }
+
+    isolated deinit {
+        for observer in undoObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     private static func preservation(for decoded: DecodedText) -> LinePreservation? {
@@ -89,6 +122,56 @@ public final class TextDocument {
         let replacement = lineIndex.applyReplacement(oldRange, units: inserted)
         preservation?.apply(replacement)
         assert(lineIndex.utf16Length == buffer.length, "行頭の表がバッファと食い違った")
+        contentRevision &+= 1
+        // アンドゥのグループの外で、アンドゥ・リドゥでもない変化は、回数に入らない（まとめている入力の続き、IME の変換中の
+        // 文字列、アンドゥに積まない書き換え）。次に回数が動くまで未保存として扱う
+        if undoManager.groupingLevel == 0, !undoManager.isUndoing, !undoManager.isRedoing {
+            hasUncountedEdits = true
+            updateHasUnsavedChanges()
+        }
+    }
+
+    // MARK: - 未保存の状態（T12。設計書 8.1）
+
+    private func observeUndoManager() {
+        let center = NotificationCenter.default
+        let handlers: [(Notification.Name, @MainActor (TextDocument) -> Void)] = [
+            (.NSUndoManagerDidCloseUndoGroup, { $0.undoGroupDidClose() }),
+            (.NSUndoManagerDidUndoChange, { $0.recordChange(by: -1) }),
+            (.NSUndoManagerDidRedoChange, { $0.recordChange(by: 1) }),
+        ]
+        undoObservers = handlers.map { name, handler in
+            // UndoManager はメインアクターの型で、通知は送った（メインの）スレッドで同期に届く
+            center.addObserver(forName: name, object: undoManager, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    handler(self)
+                }
+            }
+        }
+    }
+
+    /// グループが閉じた。入れ子のグループは、最上位が閉じたときだけ数える
+    private func undoGroupDidClose() {
+        guard undoManager.groupingLevel == 0 else { return }
+        recordChange(by: 1)
+    }
+
+    private func recordChange(by delta: Int) {
+        // 保存時点より前に戻ってから新しく積むと、保存時点の状態のグループは積み替わり、もう戻れない
+        if delta > 0, !undoManager.isRedoing, let saved = savedChangeCount, changeCount < saved {
+            savedChangeCount = nil
+        }
+        changeCount += delta
+        hasUncountedEdits = false
+        updateHasUnsavedChanges()
+    }
+
+    private func updateHasUnsavedChanges() {
+        let value = hasUncountedEdits || changeCount != savedChangeCount
+        if hasUnsavedChanges != value {
+            hasUnsavedChanges = value
+        }
     }
 
     // MARK: - 保存（設計書 8.1）
@@ -100,13 +183,17 @@ public final class TextDocument {
     /// - Precondition: 前の写しの結果を知らせ終えていること
     public func makeSaveSnapshot() -> TextSaveSnapshot {
         precondition(pendingSave == nil, "前の保存の結果を知らせていない")
+        // 写しの後に打った文字が、写しの前のアンドゥの単位に入らないようにする（未保存として数えるため）
+        buffer.breakUndoCoalescing()
         lastSnapshotID += 1
         let snapshot = TextSaveSnapshot(
             text: buffer.string,
             format: format,
             id: lastSnapshotID,
             lineIndex: lineIndex,
-            preservation: preservation
+            preservation: preservation,
+            changeCount: changeCount,
+            contentRevision: contentRevision
         )
         assert(snapshot.text.utf16.count == lineIndex.utf16Length, "写しが行頭の表と食い違った")
         pendingSave = PendingSave(id: lastSnapshotID, previousPreservation: preservation)
@@ -119,6 +206,7 @@ public final class TextDocument {
 
     /// 写しから作ったバイト列を書けたことを知らせる。指紋を記録し直し、書いたバイト列を新しい基準にする
     /// （写しの時点の全行が触れていない状態になる。写しの後に触れた行は触れたまま）。
+    /// 写しを取ったときの変更の回数を保存時点にする。写しの後に変わっていれば、未保存のまま残る。
     ///
     /// - Parameters:
     ///   - writtenContents: `snapshot.encode()` が返したバイト列（書いたもの）
@@ -130,6 +218,11 @@ public final class TextDocument {
         pendingSave = nil
         diskFingerprint = DiskFingerprint(contents: writtenContents, stamp: stamp)
         preservation?.base = writtenContents
+        savedChangeCount = snapshot.changeCount
+        // 写しの後の変化は、回数に入っていても入っていなくても未保存。回数に入っていれば回数で、
+        // まだ入っていなければ（グループが閉じる前、まとめている入力）この印で未保存になる
+        hasUncountedEdits = contentRevision != snapshot.contentRevision
+        updateHasUnsavedChanges()
     }
 
     /// 写しから作ったバイト列を書かなかった（表せない文字があった、キャンセルした）か、書けなかったことを知らせる。
@@ -146,7 +239,7 @@ public final class TextDocument {
     }
 
     /// 保存の形式を変える（表せない文字があったときの「UTF-8 で保存」）。以後は全体を新しい形式で符号化し、
-    /// 行の追跡をやめる。
+    /// 行の追跡をやめる。ディスクの形式と違うので、保存が成功するまで未保存にする（保存時点には戻れない）。
     ///
     /// - Precondition: 保存の途中（写しを取ってから結果を知らせるまで）でないこと
     public func changeFormat(to format: TextFormat) {
@@ -154,10 +247,13 @@ public final class TextDocument {
         self.format = format
         roundTripsExactly = true
         preservation = nil
+        savedChangeCount = nil
+        updateHasUnsavedChanges()
     }
 
     /// ディスクの内容を読み込み直した後で、形式、指紋、行頭の表、行の追跡を読み込んだ内容で初期化する（T13）。
-    /// バッファは先に `decoded.text` にしておく（アンドゥできる編集として置き換えてよい）。
+    /// バッファは先に `decoded.text` にしておく（アンドゥできる編集として置き換えてよい。その場合は、置き換えの
+    /// アンドゥのグループを閉じてから呼ぶ）。今の変更の回数を保存時点にし、未保存でなくなる。
     ///
     /// - Precondition: バッファの本文が `decoded.text` と同じで、保存の途中でないこと
     public func resetToDisk(decoded: DecodedText, diskFingerprint: DiskFingerprint) {
@@ -169,5 +265,8 @@ public final class TextDocument {
         self.diskFingerprint = diskFingerprint
         lineIndex = decoded.lineIndex
         preservation = Self.preservation(for: decoded)
+        savedChangeCount = changeCount
+        hasUncountedEdits = false
+        updateHasUnsavedChanges()
     }
 }

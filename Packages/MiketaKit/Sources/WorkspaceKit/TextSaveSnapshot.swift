@@ -62,6 +62,10 @@ public struct TextSaveSnapshot: Sendable {
     let id: UInt64
     let lineIndex: LineIndex
     let preservation: LinePreservation?
+    /// 写しを取ったときの変更の回数（保存が成功したら保存時点になる）
+    let changeCount: Int
+    /// 写しを取ったときのバッファの変化の通し番号
+    let contentRevision: UInt64
 
     /// 保存のバイト列を作る。投げるのは `CancellationError` だけ。
     ///

@@ -29,13 +29,15 @@ public final class OpenDocuments: FileOpenRequestHandling {
     /// UI が購読し、`serial` が新しくなったら、そのタブのエディタを最初の応答者にする
     public private(set) var editorFocusRequest: EditorFocusRequest?
 
-    @ObservationIgnored private let content: any FileContentAccessing
+    @ObservationIgnored let content: any FileContentAccessing
     @ObservationIgnored private let maximumFileSize: Int64
     @ObservationIgnored private let makeTextDocument: TextDocumentFactory
     /// 読み込みの Task（文書ごと）。`waitForPendingLoads()` が待つ
     @ObservationIgnored private var loadTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// 保存の列の最後の Task（文書ごと。T12）。次の保存はこれを待ってから始める
+    @ObservationIgnored var saveTasks: [ObjectIdentifier: Task<DocumentSaveResult, Never>] = [:]
 
-    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.documents")
+    static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.documents")
 
     /// - Parameters:
     ///   - content: ファイルを読むホスト
@@ -81,7 +83,12 @@ public final class OpenDocuments: FileOpenRequestHandling {
             return existing
         }
         let document = OpenDocument(path: path, isPreview: presentation == .preview)
-        if presentation == .preview, let old = preview, let index = documents.firstIndex(where: { $0 === old }) {
+        if presentation == .preview, let old = preview, old.hasUnsavedChanges || old.isSaving {
+            // 規則の外の守り（T12）: 未保存の変更があるプレビューは置き換えずに固定にし、新しいプレビュータブを作る
+            old.isPreview = false
+            let index = documents.firstIndex { $0 === old }.map { $0 + 1 }
+            documents.insert(document, at: index ?? documents.endIndex)
+        } else if presentation == .preview, let old = preview, let index = documents.firstIndex(where: { $0 === old }) {
             // プレビューは未編集（編集すれば固定になる）なので、置き換えて破棄してよい
             documents[index] = document
             discard(old)
@@ -327,6 +334,8 @@ public final class OpenDocument {
     public internal(set) var content: OpenDocumentContent = .notLoaded
     /// カーソルとスクロールの位置。エディタが記録し、状態の保存（WS-05）に使う
     public internal(set) var viewState: TextViewState?
+    /// 保存の途中か、待っている保存がある（T12）
+    public internal(set) var isSaving = false
 
     /// 一覧から外した
     @ObservationIgnored var isClosed = false
@@ -346,6 +355,11 @@ public final class OpenDocument {
     /// テキストとして読めた文書。ほかの中身なら nil
     public var textDocument: TextDocument? {
         if case .text(let document) = content { document } else { nil }
+    }
+
+    /// 未保存の変更があるか（T12）。テキストでない文書は常に false
+    public var hasUnsavedChanges: Bool {
+        textDocument?.hasUnsavedChanges ?? false
     }
 
     /// カーソルとスクロールの位置を記録する。同じ値なら何もしない（保存の予約を増やさない）

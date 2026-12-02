@@ -2,13 +2,23 @@ import Foundation
 import Synchronization
 import WorkspaceKit
 
-/// テスト用のメモリ上のファイルの内容（`FileContentAccessing`）。開いている文書の一覧のテストで使う。
+/// テスト用のメモリ上のファイルの内容（`FileContentAccessing`）。開いている文書の一覧と保存のテストで使う。
 ///
 /// 読み込みを記録し、指定したパスの読み込みを止めておける（`hold(_:)`、`release(_:)`）。
-/// 偽物は呼び出し元の実行場所で動く（設計 3.5）。
+/// 書き込みは前提（`WritePrecondition`）を確かめてから中身とスタンプを変え、記録する。書き込みも止めておける
+/// （`holdWrites(_:)`、`releaseWrites(_:)`）。偽物は呼び出し元の実行場所で動く（設計 3.5）。
 final class FakeFileContents: FileContentAccessing {
     private struct State {
         var files: [WorkspacePath: Data] = [:]
+        /// ファイルごとの更新時刻（秒）。スタンプは（この秒、0、サイズ）
+        var modificationSeconds: [WorkspacePath: Int64] = [:]
+        var writeFailures: [WorkspacePath: WorkspaceError] = [:]
+        var writes: [Write] = []
+        var heldWrites: Set<WorkspacePath> = []
+        var writeWaiters: [WorkspacePath: [CheckedContinuation<Void, Never>]] = [:]
+        var writeArrivalWaiters: [(path: WorkspacePath, continuation: CheckedContinuation<Void, Never>)] = []
+        /// 次に書くときの更新時刻（秒）
+        var nextWriteSeconds: Int64 = 100
         var failures: [WorkspacePath: WorkspaceError] = [:]
         var stampFailures: [WorkspacePath: WorkspaceError] = [:]
         var reads: [WorkspacePath] = []
@@ -18,20 +28,84 @@ final class FakeFileContents: FileContentAccessing {
         var arrivalWaiters: [(path: WorkspacePath, continuation: CheckedContinuation<Void, Never>)] = []
     }
 
+    /// 書き込みの記録
+    struct Write: Equatable {
+        var path: WorkspacePath
+        var data: Data
+        var precondition: WritePrecondition
+    }
+
     private let state = Mutex(State())
 
     static let stamp = FileStamp(modificationSeconds: 1, modificationNanoseconds: 0, size: 0)
 
-    func setFile(_ path: String, _ contents: String) {
-        setFile(path, bytes: Array(contents.utf8))
+    /// ファイルを置く。スタンプは（`modificationSeconds`、0、サイズ）
+    func setFile(_ path: String, _ contents: String, modificationSeconds: Int64 = 1) {
+        setFile(path, bytes: Array(contents.utf8), modificationSeconds: modificationSeconds)
     }
 
-    func setFile(_ path: String, bytes: [UInt8]) {
-        state.withLock { $0.files[WorkspacePath(path)!] = Data(bytes) }
+    func setFile(_ path: String, bytes: [UInt8], modificationSeconds: Int64 = 1) {
+        let path = WorkspacePath(path)!
+        state.withLock { state in
+            state.files[path] = Data(bytes)
+            state.modificationSeconds[path] = modificationSeconds
+        }
     }
 
     func remove(_ path: String) {
         state.withLock { $0.files[WorkspacePath(path)!] = nil }
+    }
+
+    /// ファイルの今の中身。なければ nil
+    func data(at path: String) -> Data? {
+        state.withLock { $0.files[WorkspacePath(path)!] }
+    }
+
+    /// ファイルの今のスタンプ。なければ nil
+    func currentStamp(of path: String) -> FileStamp? {
+        state.withLock { state in Self.stamp(of: WorkspacePath(path)!, in: state) }
+    }
+
+    private static func stamp(of path: WorkspacePath, in state: State) -> FileStamp? {
+        state.files[path].map {
+            FileStamp(modificationSeconds: state.modificationSeconds[path] ?? 1, modificationNanoseconds: 0, size: Int64($0.count))
+        }
+    }
+
+    /// 書き込みを失敗させる（前提の確認より後、書く前に投げる）
+    func setWriteFailure(_ error: WorkspaceError?, for path: String) {
+        state.withLock { $0.writeFailures[WorkspacePath(path)!] = error }
+    }
+
+    /// 書き込み（呼ばれた順。失敗したものを除く）
+    var writes: [Write] { state.withLock { $0.writes } }
+
+    /// `path` の書き込みを、`releaseWrites(_:)` まで止める（前提を確かめる前に止まる）
+    func holdWrites(_ path: String) {
+        _ = state.withLock { $0.heldWrites.insert(WorkspacePath(path)!) }
+    }
+
+    /// 止めていた書き込みを進め、以後は止めない
+    func releaseWrites(_ path: String) {
+        let path = WorkspacePath(path)!
+        let waiters = state.withLock { state in
+            state.heldWrites.remove(path)
+            return state.writeWaiters.removeValue(forKey: path) ?? []
+        }
+        waiters.forEach { $0.resume() }
+    }
+
+    /// 止めている `path` の書き込みに呼び出しが届くまで待つ
+    func waitUntilWriteHeld(_ path: String) async {
+        let path = WorkspacePath(path)!
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let ready = state.withLock { state in
+                if state.writeWaiters[path]?.isEmpty == false { return true }
+                state.writeArrivalWaiters.append((path, continuation))
+                return false
+            }
+            if ready { continuation.resume() }
+        }
     }
 
     /// 読み込みを失敗させる
@@ -100,30 +174,59 @@ final class FakeFileContents: FileContentAccessing {
             }
         }
         // 止めている間に中身が変わったら、変わった後の中身を返す。キャンセルは呼び出し側が確かめる
-        let result: Result<Data, WorkspaceError> = state.withLock { state in
+        let result: Result<FileContents, WorkspaceError> = state.withLock { state in
             if let failure = state.failures[path] { return .failure(failure) }
-            guard let data = state.files[path] else { return .failure(.itemNotFound(path)) }
-            return .success(data)
+            guard let data = state.files[path], let stamp = Self.stamp(of: path, in: state) else { return .failure(.itemNotFound(path)) }
+            return .success(FileContents(data: data, stamp: stamp))
         }
-        let data = try result.get()
-        guard Int64(data.count) <= maxSize else { throw WorkspaceError.fileTooLarge(path, size: Int64(data.count)) }
-        return FileContents(
-            data: data,
-            stamp: FileStamp(modificationSeconds: 1, modificationNanoseconds: 0, size: Int64(data.count))
-        )
+        let contents = try result.get()
+        guard Int64(contents.data.count) <= maxSize else { throw WorkspaceError.fileTooLarge(path, size: Int64(contents.data.count)) }
+        return contents
     }
 
     func writeFile(_ data: Data, to path: WorkspacePath, precondition: WritePrecondition) async throws -> FileStamp {
-        throw WorkspaceError.permissionDenied(path)
+        let mustWait = state.withLock { $0.heldWrites.contains(path) }
+        if mustWait {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let (proceed, arrived) = state.withLock { state in
+                    let arrived = state.writeArrivalWaiters.filter { $0.path == path }
+                    state.writeArrivalWaiters.removeAll { $0.path == path }
+                    if state.heldWrites.contains(path) {
+                        state.writeWaiters[path, default: []].append(continuation)
+                        return (false, arrived)
+                    }
+                    return (true, arrived)
+                }
+                arrived.forEach { $0.continuation.resume() }
+                if proceed { continuation.resume() }
+            }
+        }
+        let result: Result<FileStamp, WorkspaceError> = state.withLock { state in
+            let current = Self.stamp(of: path, in: state)
+            switch precondition {
+            case .none:
+                break
+            case .absent:
+                if current != nil { return .failure(.itemExists(path)) }
+            case .unchanged(let expected):
+                guard let current else { return .failure(.itemNotFound(path)) }
+                if current != expected { return .failure(.modifiedOnDisk(path)) }
+            }
+            if let failure = state.writeFailures[path] { return .failure(failure) }
+            state.files[path] = data
+            state.modificationSeconds[path] = state.nextWriteSeconds
+            state.nextWriteSeconds += 1
+            state.writes.append(Write(path: path, data: data, precondition: precondition))
+            return .success(Self.stamp(of: path, in: state)!)
+        }
+        return try result.get()
     }
 
     func stamp(at path: WorkspacePath) async throws -> FileStamp? {
         let result: Result<FileStamp?, WorkspaceError> = state.withLock { state in
             state.stamps.append(path)
             if let failure = state.stampFailures[path] { return .failure(failure) }
-            return .success(state.files[path].map {
-                FileStamp(modificationSeconds: 1, modificationNanoseconds: 0, size: Int64($0.count))
-            })
+            return .success(Self.stamp(of: path, in: state))
         }
         return try result.get()
     }
