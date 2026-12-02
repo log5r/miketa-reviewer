@@ -68,3 +68,7 @@ playground.xcworkspace
 buildServer.json
 iOSInjectionProject/
 .claude/settings.local.json
+
+# ===== その他 =====
+local/
+tmp/
