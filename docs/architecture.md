@@ -465,12 +465,12 @@ public struct CommandSpec: Sendable {   // 実行ファイル、引数、環境�
     public var workingDirectory: URL; public var standardInput: Data?
 }
 public protocol ProcessRunning: Sendable {
-    /// 短命な実行。出力の上限とタイムアウトを持ち、キャンセルでプロセスグループを終了する
-    func run(_ spec: CommandSpec, limits: OutputLimits, timeout: Duration) async throws -> CommandResult
-    /// 長命な実行。標準入力への書き込みと、行単位の読み取り
+    /// 短命な実行。出力の上限とタイムアウトを持ち、キャンセルでプロセスグループを終了する。timeout が nil なら時間では止めない
+    func run(_ spec: CommandSpec, limits: OutputLimits, timeout: Duration?) async throws -> CommandResult
+    /// 長命な実行。標準入力への書き込みと、行単位の読み取り（フェーズ 3 で足す）
     func launch(_ spec: CommandSpec) async throws -> any LongRunningProcess
 }
-public protocol LongRunningProcess: Sendable {
+public protocol LongRunningProcess: Sendable {   // フェーズ 3 で足す
     var stdoutLines: AsyncThrowingStream<Data, any Error> { get }
     var stderrLines: AsyncThrowingStream<Data, any Error> { get }
     func write(_ data: Data) async throws
@@ -480,8 +480,56 @@ public protocol LongRunningProcess: Sendable {
 
 改行区切り JSON の送受信は `ProcessKit` に置かず、`AgentKit` の `JSONLineChannel`（6.3）に置く。`LongRunningProcess` を `LineTransport` として包む役は、macOS 側（`AgentClaudeCode`、`AgentCodex`）が持つ。
 
+短命な実行の型（T22）:
+
+```swift
+public struct ProcessEnvironment: Sendable, Hashable {   // 子プロセスに渡す環境の全体
+    public init(_ variables: [String: String])
+    public var variables: [String: String] { get }
+    public subscript(name: String) -> String? { get set }   // nil の代入で除く
+    public mutating func removeValues(where shouldRemove: (String) -> Bool)   // 名前で選んで除く
+}
+public struct OutputLimits: Sendable, Hashable {
+    public var standardOutput: Int   // 超えたら ProcessError.outputLimitExceeded
+    public var standardError: Int    // 末尾のこの長さだけを残す
+    public static let standard: OutputLimits   // どちらも 64 MiB
+}
+public enum TerminationStatus: Sendable, Hashable { case exited(Int32), signaled(Int32) }
+public struct CommandResult: Sendable {
+    public var status: TerminationStatus
+    public var standardOutput: Data
+    public var standardError: Data              // 末尾。上限を超えた分は先頭から捨てる
+    public var isStandardErrorTruncated: Bool
+    public var isSuccess: Bool { get }          // status == .exited(0)
+}
+public enum ProcessError: Error, Sendable, Hashable {
+    case executableNotFound(URL)
+    case executableNotRunnable(URL)         // 実行権限がない、ディレクトリなど
+    case workingDirectoryUnavailable(URL)   // ない、ディレクトリでない、入れない
+    case launchFailed(errno: Int32?)        // そのほかの起動の失敗
+    case timedOut(Duration)
+    case outputLimitExceeded(limit: Int)    // 標準出力
+    case ioFailed(errno: Int32?)            // 入出力、プロセスの監視、標準入力の一時ファイル
+}
+public struct ProcessRunner: ProcessRunning {   // swift-subprocess による実装
+    public init(terminationGracePeriod: Duration = .seconds(2))
+}
+extension ProcessRunning {
+    func run(_ spec: CommandSpec) async throws -> CommandResult   // OutputLimits.standard、60 秒
+}
+```
+
 - 実装は swift-subprocess 1.0.2 を使う。どちらの実行でも、`PlatformOptions` で `createSession = true`（端末から切り離す）にし、`teardownSequence` に `.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep:)` を指定する。
-- 短命な実行の既定値は、出力の上限が 64 MiB、タイムアウトが 60 秒にする。fetch / pull / push だけは、タイムアウトの代わりにユーザーのキャンセルで止める。
+- 短命な実行の既定値は、出力の上限が 64 MiB、タイムアウトが 60 秒にする。fetch / pull / push だけは、タイムアウトの代わりにユーザーのキャンセルで止める（`timeout` に nil を渡す）。
+- フェーズ 1 の `ProcessRunning` は `run` だけを持つ。`launch` と `LongRunningProcess` はフェーズ 3 で足す。
+- 環境: `CommandSpec.environment` が子プロセスの環境の全体で、アプリの環境は継承しない（swift-subprocess の `.custom` で渡す）。`ProcessEnvironment` は解決済みのシェル環境（4.2）から作り、git の共通の環境変数（4.4）は `removeValues(where:)` と添字で足し引きする。アプリの環境（`ProcessInfo`）から作るのは、シェル環境の取得とその退避（4.2）に限る。`description` は変数の数だけを返し、値をログやエラーに出さない。
+- 終了の表し方: 終了コードが 0 以外でも投げずに `CommandResult` で返す（git には 0 以外を正常な結果として返すコマンドがある）。0 以外をエラーにするかは呼び出し側が決める（`GitCLI` の `GitError.commandFailed`）。シグナルで終わったときも `.signaled` で返す。こちらが止めたときは投げる: タイムアウトは `ProcessError.timedOut`、Task のキャンセルは `CancellationError`、出力の上限は `ProcessError.outputLimitExceeded`。
+- 出力の上限: 標準出力は解析に使うので、切り詰めた結果を返さない。上限を超えたらプロセスグループを終了して投げる。標準エラーは人が読む診断なので終わりまで読み、末尾だけを残して `isStandardErrorTruncated` を立てる（4.5 の末尾 64 KiB の記録と GIT-08 の表示は、この末尾を使う）。読むのを止めると、子プロセスが書き込みで止まるか SIGPIPE で終わり、たとえば出力の多いフックでコミットが途中で止まるためである。
+- 終了の手順（タイムアウト、キャンセル、出力の上限）: TERM をプロセスグループへ送り、猶予（既定 2 秒）のうちにグループのすべてのプロセスが終わらなければ、グループへ KILL を送る。swift-subprocess の `teardownSequence` は、グループの長（直接の子プロセス）が終わった時点で手順を打ち切るので、TERM を無視する孫プロセスには KILL が届かない（ソース）。そこで、長を回収（reap）する前に、グループに残ったプロセスを `proc_listpgrppids` で確かめ、猶予を過ぎても残っていれば KILL を送る。長を回収する前なので、グループ ID がほかのプロセスに再利用されることはない。正常に終わったときは孫プロセスに触れない。
+- 標準入力: 内容を一時ファイル（作った直後に削除する）に書いて渡す。パイプにすると、子プロセスが読まずに終わったときに、アプリ側の書き込みで SIGPIPE が起きてアプリが終了する（swift-subprocess は SIGPIPE を抑止しない。実機）。フェーズ 3 の長命な実行で標準入力に書くときは、パイプの書き込み側に `F_SETNOSIGPIPE` を付ける。
+- 起動の失敗: swift-subprocess は、実行ファイルがないときも実行権限がないときも `executableNotFound` を返す（ソース）。失敗した後にファイルの有無と実行権限を確かめて、`executableNotFound` と `executableNotRunnable` に分ける。作業ディレクトリに移れないときは `workingDirectoryUnavailable` にする。
+- `run` の処理は `@concurrent` の関数で行い、メインアクターから呼んでもメインスレッドを塞がない（3.1）。
+- ログのカテゴリは `ProcessKit.exec` にする。起動、終了の状態、所要時間、タイムアウト、キャンセルを記録する。実行ファイルのパスは既定の private のままにし、引数、環境変数、標準入力、出力は記録しない。
 
 ### 4.2 シェル環境の取得（`ShellEnvironment`、アプリ全体で 1 つ）
 
