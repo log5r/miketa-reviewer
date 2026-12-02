@@ -503,7 +503,7 @@ public struct TextViewState: Codable, Sendable, Hashable {
 - T12（保存、アンドゥ、閉じる）: 未保存の状態は `TextDocument` に変更の回数として足し、`OpenDocument` から読めるようにする。文書ごとの UndoManager は `OpenDocument` に持たせ、エディタの画面が `NSTextViewDelegate.undoManager(for:)` で返す（8.1）。⌘W はアプリのコマンドとして、未保存なら確かめてから `close(_:)` を呼ぶ。「プレビュータブは未編集」の規則は変えない。保存はパスでホストに書く。
 - T13（外部変更）: `OpenDocuments` が `WorkspaceChangeReceiving` になり、セッションがファイルツリーの次に変化を渡す（`addChangeReceiver`）。`WorkspaceChangeSet.scope(affecting:)` で各文書のパスにかかる変化を見つけ、`TextDocument.diskFingerprint` と照合する。「ディスク上にない」などの状態は `OpenDocument` に項目として足し、タブのタイトルとエディタの上のバナー（8.1 の「エディタの画面」）に出す。`.notLoaded` の文書は、選ばれたときに読むので照合しない。
 - T14・T15（名前変更・移動）: `relocate(for move: PathMove)` を足し、`move.relocated(_:)` が値を返す文書（フォルダの名前変更では配下すべて）の `path` を付け替える。同じオブジェクトのまま `path` が変わるので、タブ、エディタ、未保存の状態はそのまま残り、タブのタイトルは購読で変わる。
-- T17（ハイライト）: 言語は `OpenDocument.path` から `SyntaxKit` の言語の登録で決める。`path` が変わったら決め直す。塗る先は文書の textStorage で、エディタの画面が表示範囲を先に塗る（8.1）。
+- T17（ハイライト）: 言語は `OpenDocument.path` から `SyntaxKit` の言語の登録で決める。`path` が変わったら決め直す。塗る先は文書の textStorage で、エディタの画面が表示範囲を先に塗る（8.1 の「シンタックスハイライトの適用」）。
 - T19（検索、行へ移動）: 検索は最初の応答者の `CodeTextView` に標準のセレクタで届く。フォーカスがエディタの外にあるときの検索と行へ移動（2.3）は、ウィンドウのコントローラが選択中のタブのエディタ（`EditorTabsViewController.selectedDocumentViewController`）へ渡す。プレビューでの置換は `didChangeText` を通るので固定になる。
 - T20（クイックオープン）: 下の「ファイル名の索引とクイックオープン」で作った。`session.requestOpen(_:)` で開き、エディタへのフォーカスは `FileOpenRequest.movesFocusToEditor` で求める。
 - 差分のタブ（フェーズ 2、仕様 3.1）: 中央のタブにはエディタと差分ビューアが並ぶ。差分のタブをこの一覧に入れるか（項目に種類を足す）、タブの並びを別の型に持ち上げるかは、フェーズ 2 で決める。
@@ -1539,7 +1539,7 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 - `CodeTextView` はサブクラスなので、NSTextStorage、NSLayoutManager、NSTextContainer を組んで `init(frame:textContainer:)` で作る（`NSTextView(usingTextLayoutManager: false)` と同じ TextKit 1 の構成）。
 - 文書を開くときは `TextStorageBuffer.makeDocument(decoded:diskFingerprint:)` でバッファと `TextDocument` を作って結び付ける。バッファは textStorage の delegate になり、文字の変化だけを `bufferDidChange` に渡す。
 - 文書ごとの UndoManager（T12）は、`CodeTextView.delegate`（`NSTextViewDelegate`）の `undoManager(for:)` で返す。`CodeTextView` 自身は `delegate` を使わない。`undoManager` プロパティの上書きでは、メニューの「取り消す」（レスポンダチェーンの `undo:`）がウィンドウの UndoManager に向かってしまう（実機）。
-- `TextEngineAdapter` の `applyHighlights(_:in:theme:)` は、引数の型ができる T17 で足す。textStorage の文字色を範囲で当てる下回り（`TextKit1EngineAdapter.applyForegroundColors(_:in:)`）は T10 で用意する。
+- `TextEngineAdapter` の `applyHighlights(_:in:theme:)` は T17 で足した。textStorage の文字色を範囲で当てる下回り（`TextKit1EngineAdapter.applyForegroundColors(_:in:)`）は T10 で用意した。
 - ガターと現在行の強調は、表示範囲にかかる行だけの矩形を求める。`lineFragmentRect(forGlyphAt:effectiveRange:withoutAdditionalLayout:)` に true を渡す問い合わせは、レイアウトが無効になった後の古い矩形を返すことがあるので使わない（実機）。表示範囲の行に限ってレイアウトを許す。
 
 エディタの画面（T11。アプリターゲットの `MiketaReviewer/EditorTabs/`）:
@@ -1554,6 +1554,39 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 - 読めないテキスト（`.undecodable`、8.3 の G1 の暫定）: バイナリの案内と同じ画面で、文言だけを「このファイルは対応していないテキストエンコーディングで書かれているため、表示できません。」にする。編集はさせない。ボタンはバイナリと同じ。見せ方が決まったら `DocumentPresentation` の分岐だけを変える。
 - 開けなかったとき（`.failed`）: 同じ画面に、`ErrorPresenter` がエラーから作った文言（「“名前”を開けませんでした。」と理由）を出す。アラートは出さない（矢印キーでプレビューを移すたびにシートが出るのを避ける）。ボタンは置かない（もう一度開く要求で読み直す。2.5）。
 - テキストビューのアクセシビリティのラベルは、文書のファイル名にする（2.3）。
+
+シンタックスハイライトの適用（T17。アプリターゲットの `MiketaReviewer/Editor/`。仕様 ED-02、NFR-04、NFR-09）:
+
+```swift
+@MainActor protocol TextStorageEditObserving: AnyObject {    // TextStorageBuffer が文字の変化を渡す相手
+    func textStorageDidEditCharacters(in editedRange: NSRange, changeInLength delta: Int)
+}
+@MainActor final class SyntaxHighlightController: TextStorageEditObserving {
+    init(textView: CodeTextView, document: TextDocument, language: LanguageID?,
+         highlighter: any SyntaxHighlighting = SyntaxHighlighter(), theme: SyntaxTheme = .standard)
+    private(set) var language: LanguageID?
+    private(set) var tree: SyntaxTree?          // 今の本文と一致するときの木（差分ビューアが共有できる。8.3）
+    func setLanguage(_ language: LanguageID?)  // 変わったときだけ、木を捨てて全体を塗り直す。nil なら色を外す
+    func rehighlightAll()                       // 木を捨てて、全体をパースし直して塗り直す（T13 の再読み込みの後）
+    func selectionDidChange()                   // 入力の色を挿入位置に合わせる（下記）
+    func markedTextDidEnd()                     // IME の変換が終わった。保留した塗りを再開する
+    func stop()                                 // 作業を止め、以後は何もしない（タブを閉じたとき）
+    func waitUntilIdle() async                  // 作業が終わるまで待つ（テスト用）
+}
+```
+
+- 持ち主と寿命: `DocumentViewController` が、文書を `attach` したときに 1 つ作って持つ（文書のエディタ 1 つに 1 つ）。持つのは木（`SyntaxTree`）、まだ塗っていない範囲、作業の Task である。色は文書の textStorage に残る。タブを切り替えてもビューコントローラは残る（2.3）ので、木と色はそのまま保たれる。タブを閉じたら、`EditorTabsViewController` が項目を外すときに `DocumentViewController.stopBackgroundWork()` から `stop()` を呼び、作業を止める（解放の時期に頼らない）。ビューコントローラが作り直されたときは、新しい制御が全体を塗り直す。
+- 言語: `LanguageRegistry.language(forFileName: document.name)`。対応しない言語（nil）は塗らない。`DocumentViewController.applyModelChanges`（文書の名前を購読している）で毎回 `setLanguage` を呼ぶ。名前変更（T14）で言語が変わったときだけ、木を捨てて全体を塗り直す。nil に変わったら、塗った色を本文の色に戻す（同じ分割で）。
+- 編集から `TextEdit` を作る場所: `TextStorageBuffer` は textStorage の delegate として文字の変化を受け、`document.bufferDidChange` の後に `editObserver`（弱い参照。1 つだけ）へ `editedRange` と `changeInLength` をそのまま渡す。属性だけの変化では呼ばない。制御はそれを `TextEdit(editedRange:changeInLength:)`（UTF-16。8.3）にする。この呼び出しは NSTextStorage の `processEditing` の中なので、記録と作業の予約だけを行い、textStorage には触れない。
+- 版: 文字の変化ごとに文書の版を 1 つ進める。木はパースに使った写しの版を持つ。木より後の編集は、`TextEdit.followed(by:)` で 1 つにまとめて持つ（8.3）。
+- 作業は文書ごとに 1 本の Task にする。編集、言語の変更、塗り直しの要求のたびに前の Task をキャンセルして新しく始める（NFR-04）。Task は、(1) 木がなければ本文の写しを取って `parse`、木の版が今の版と違えば写しを取って、まとめた編集で `reparse` する（どちらも `@concurrent`。メインアクターでは写しを取るだけ）。戻ったら、キャンセルされておらず、版が写しを取ったときと同じときだけ木を差し替える。違えば結果を捨てる（新しい編集の Task が、まとめた編集で続きを行う）。(2) 塗る（下記）。
+- まだ塗っていない範囲: 今の本文の位置の `IndexSet` で持つ。開いたとき、言語が変わったとき、`rehighlightAll()` では全体。編集では、編集の前の範囲を除いて後ろをずらし、編集後の範囲を含む行の全体を加える（同じ行のトークンの種別が変わりうるため）。増分パースが返す構文の変わった範囲（`SyntaxTree.changedRanges`。8.3）も加える（`/*` の入力で後ろがすべてコメントになる場合など）。
+- 塗る順序と分割: 毎回、表示範囲（`visibleCharacterRange()` を行の境界に広げたもの）に塗っていない範囲があればそれを、なければ表示範囲より後ろの最初のものを、なければ文書の先頭から最初のものを選ぶ。1 回に塗る長さは 16,384 UTF-16 単位までにし、区切りは行頭に合わせる（1 行がそれより長ければ、その行の終わりまで）。範囲ごとに `highlights(tree, in:)` をメインアクターの外で待ち、戻ったら版を確かめてから `applyHighlights` で塗り、塗っていない範囲から除く。範囲ごとにメインアクターを手放すので、塗っている間も入力とスクロールを受け付ける。スクロールした先は、次に選ぶ範囲で先に塗られる。順序の選び方は、ビューに依存しない関数（`HighlightSchedule`）にしてテストする。
+- 塗り方: `applyHighlights` は範囲を `beginEditing`／`endEditing` でまとめ、範囲の前景色を本文の色（`NSColor.textColor`）に戻してから区間を塗る（`applyForegroundColors`）。前景色以外の属性は変えない。temporary attributes と rendering attributes は使わない。属性だけの変化なので、`bufferDidChange`、`documentWasEdited`（`didChangeText` を通らない）、アンドゥの履歴、選択は変わらない。表示範囲の外を塗っても、表示中の行の位置は動かない（非連続レイアウト。実機）。
+- IME の変換中（`hasMarkedText()` が真）は、textStorage の属性を変えない。パースは続け、塗る段で止めて範囲を塗っていないまま残す。変換の確定（文字の変化）か、`CodeTextView.unmarkText` からの `markedTextDidEnd()` で作業を再開する。変換中の文字列は入力の色（下記）で出る。
+- 入力の色（typing attributes）: プレーンテキストの NSTextView は、入力の属性を直前の文字から引き継がない（実機）。そのままでは、入力した文字は塗り直されるまで本文の色になり、文字列やコメントの中の入力が一瞬だけ別の色になる。挿入位置が動いたとき（`textViewDidChangeSelection`）と塗った範囲が挿入位置にかかるときに、typing attributes の前景色を挿入位置の直前の文字の色（先頭なら本文の色）にする。選択があるとき、変換中は変えない。続けて入力したトークンは塗り直しを待たずに同じ色になり、種別が変わった分だけ塗り直しで直る。
+- 外観: `SyntaxTheme` の色は外観で解決される動的な色（8.3）なので、textStorage に入れた色は描くときにビューの外観で解決される。ライト／ダークと「コントラストを上げる」の切り替えでは塗り直さない。システムが外観の変わったビューを描き直し、開いているすべての文書（選ばれていないタブを含む）が次に描かれるときに新しい色になる。全体の塗り直しは 10 万行で 0.1 秒を超え、色が変わらない範囲まで属性を書き換えることになるためである。テーマそのものを差し替えるとき（いまは設定がない）は `rehighlightAll()` を呼ぶ。
+- 後続のつなぎ口: 再読み込み（T13）でバッファを書き換えると、文字の変化として通常の経路で増分パースされる。全体を置き換えたときなど、木を作り直したいときは `DocumentViewController.highlightController?.rehighlightAll()` を呼ぶ。名前変更（T14）は上の「言語」のとおり、購読している名前の変化で付け替わる。差分ビューア（フェーズ 2）は `SyntaxTheme` をそのまま使い、同じファイルをエディタで開いていれば `tree` を共有できる。
 
 ### 8.2 差分ビューア
 
@@ -1604,6 +1637,7 @@ public struct SyntaxTree: Sendable {          // 値は変わらない。複数�
     public let language: LanguageID
     public let text: String                   // パースした文書
     public let utf16Length: Int
+    public let changedRanges: [Range<Int>]    // 前の木から構文が変わった範囲（T17。下記）
 }
 public struct TextEdit: Sendable, Hashable {
     public var range: Range<Int>              // 置き換える前の文書での範囲
@@ -1630,7 +1664,7 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 ```
 
 - エディタ、差分ビューア、会話のコードブロックで共有する。差分の旧側は 1 回パースした木を保持し、表示する行の範囲にだけクエリをかける。新側が作業ツリーで、同じファイルをエディタで開いていれば、その木を使う。
-- トークン種別から色への対応（`SyntaxTheme`）はアプリが持ち、ライト／ダークとコントラストの設定に追従する。
+- トークン種別から色への対応（`SyntaxTheme`）はアプリが持ち、ライト／ダークとコントラストの設定に追従する（下の「テーマ」）。
 - `highlights` は初版の骨子では同期の関数だったが、`@concurrent` の async にした。文書全体へのクエリは 10 万行で約 0.4 秒かかり（仕様 10.6）、メインアクターから同期で呼べる重い API を作らない規則（3.2）に反するためである。範囲を絞ったクエリは 60 行で 0.3 ミリ秒程度なので、呼び出しの切り替えの費用は問題にならない。
 - 結果の `HighlightRun` は位置の順で重ならず、`range` の外を含まない（キャプチャは `range` に切り詰める）。隣り合う同じ種別の区間はつなげ、塗らない部分は含めない。利用側は範囲の色をいったん既定に戻してから、結果を塗る。
 - 範囲を指定したクエリの結果は、文書全体の結果をその範囲に切り詰めたものと一致する。重なりの決め方に、切り詰める前の長さを使うためである。
@@ -1638,6 +1672,7 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 編集とパース:
 
 - `reparse` は、`tree` の文書に `edit` を行った結果が `newText` であることを前提にする。長さが合わなければ `SyntaxError.editOutOfBounds` を投げる。前のパースを待つ間に編集が重なったら、`TextEdit.followed(by:)` でまとめて 1 回で渡す。
+- `changedRanges` は、`reparse` で作った木では、編集を当てた前の木と新しい木の間で tree-sitter が構文の変わった範囲として返すもの（`ts_tree_get_changed_ranges`）を、新しい文書の UTF-16 の範囲にしたもの。位置の順で重ならない。構文が変わらない編集（識別子の中の入力など）では空になりうるので、編集した範囲そのものは利用側が加える（8.1）。`parse` で作った木では文書全体（空の文書では空）。
 - tree-sitter には UTF-16LE で渡す。バイト位置は UTF-16 単位の 2 倍である。行と列（`TSPoint`）は、tree-sitter の数え方に合わせて LF だけで行を数え（CR だけの改行は行を変えない）、列はその行の先頭からのバイト数にする。そのための LF の位置の表を `SyntaxTree` が持ち、編集ごとに差分で更新する。
 
 並行性（3.2）:
@@ -1683,6 +1718,24 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 - 流儀の「先」は `.firstPatternWins`、「後」は `.lastPatternWins`。
 - `.h` は C、C++、Objective-C のどれもありうる。内容で判定しないので、C の文法を含む Objective-C にする。`.mm`（Objective-C++）の文法はないので、Objective-C で読む（C++ の構文の部分は塗れないことがある）。暫定の扱いで、計画 8.3 の G18 で確認する。
 - Markdown の段落の中（強調、コードのスパン、リンク）は、tree-sitter-markdown では別の文法（markdown_inline）を埋め込みで使う。埋め込みを扱わないので、塗らない（見出し、リスト、引用、コードブロック、リンクの定義は塗る）。暫定の扱いで、計画 8.3 の G17 で確認する。
+
+テーマ（`SyntaxTheme`。T17。アプリターゲットの `MiketaReviewer/Syntax/`）:
+
+```swift
+struct SyntaxTheme {
+    enum Variant: CaseIterable { case light, dark, lightIncreasedContrast, darkIncreasedContrast
+        init(appearance: NSAppearance, increasesContrast: Bool) }
+    static let standard: SyntaxTheme
+    func color(for kind: TokenKind) -> NSColor?          // 外観で解決される動的な色。nil は本文の色（textColor）
+    func rgb(for kind: TokenKind, in variant: Variant) -> UInt32?   // 0xRRGGBB（テストとコントラストの確認）
+}
+```
+
+- エディタに依存しない（`TokenKind` から `NSColor` へ）。差分ビューアと会話のコードブロックも同じテーマを使う。
+- 色はコードの 1 つの表（`SyntaxTheme.standard` の定義）に置く。種別をいくつかの色の組にまとめ、組ごとにライト、ダーク、それぞれの「コントラストを上げる」の 4 つの値を持つ。配色は Xcode の既定のテーマ（Default (Light)／(Dark)）に近づける。変数、演算子、句読点は本文の色のまま塗らない。テーマの選択と設定は作らない。
+- `color(for:)` は `NSColor(name:dynamicProvider:)` で作り、描くときの外観から `Variant` を決める。ダークかどうかは `bestMatch(from: [.aqua, .darkAqua])`、コントラストは外観が high contrast の名前に当たるか `NSWorkspace.accessibilityDisplayShouldIncreaseContrast` が真か（システムの設定が切れているとき、high contrast の名前で作った外観は通常の外観に置き換わる。実機、macOS 27.2）。
+- コントラスト: 本文の背景（`NSColor.textBackgroundColor`。ライトは白、ダークは #1E1E1E）に対する WCAG のコントラスト比を、通常は 4.5:1 以上、「コントラストを上げる」は 7:1 以上にする。すべての種別と 4 つの値について、テストで数値を確かめる。
+- 色だけで意味を伝えない（仕様 NFR-09）: ハイライトは本文の文字に色を足すだけで、文字は変えない。色の違いだけが伝える情報はない。
 
 ---
 
