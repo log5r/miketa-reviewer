@@ -572,6 +572,7 @@ extension ProcessRunning {
 - 環境: `CommandSpec.environment` が子プロセスの環境の全体で、アプリの環境は継承しない（swift-subprocess の `.custom` で渡す）。`ProcessEnvironment` は解決済みのシェル環境（4.2）から作り、git の共通の環境変数（4.4）は `removeValues(where:)` と添字で足し引きする。アプリの環境（`ProcessInfo`）から作るのは、シェル環境の取得とその退避（4.2）に限る。`description` は変数の数だけを返し、値をログやエラーに出さない。
 - 終了の表し方: 終了コードが 0 以外でも投げずに `CommandResult` で返す（git には 0 以外を正常な結果として返すコマンドがある）。0 以外をエラーにするかは呼び出し側が決める（`GitCLI` の `GitError.commandFailed`）。シグナルで終わったときも `.signaled` で返す。こちらが止めたときは投げる: タイムアウトは `ProcessError.timedOut`、Task のキャンセルは `CancellationError`、出力の上限は `ProcessError.outputLimitExceeded`。
 - 出力の上限: 標準出力は解析に使うので、切り詰めた結果を返さない。上限を超えたらプロセスグループを終了して投げる。標準エラーは人が読む診断なので終わりまで読み、末尾だけを残して `isStandardErrorTruncated` を立てる（4.5 の末尾 64 KiB の記録と GIT-08 の表示は、この末尾を使う）。読むのを止めると、子プロセスが書き込みで止まるか SIGPIPE で終わり、たとえば出力の多いフックでコミットが途中で止まるためである。
+- 子プロセス（グループの長）が終わったときの出力（実機、swift-subprocess 1.0.2 のソース）: swift-subprocess は、長が終わると出力の読み取りを打ち切り、パイプに残った分を読み切ってから返す。そのため、長が起動した常駐プロセスがパイプを持ち続けても `run` は待たず、長が書いた出力は欠けない。一方、長が終わった後に子孫が書いた出力は受け取らず、こちらがパイプを閉じた後に書いた子孫は SIGPIPE で終わる。
 - 終了の手順（タイムアウト、キャンセル、出力の上限）: TERM をプロセスグループへ送り、猶予（既定 2 秒）のうちにグループのすべてのプロセスが終わらなければ、グループへ KILL を送る。swift-subprocess の `teardownSequence` は、グループの長（直接の子プロセス）が終わった時点で手順を打ち切るので、TERM を無視する孫プロセスには KILL が届かない（ソース）。そこで、長を回収（reap）する前に、グループに残ったプロセスを `proc_listpgrppids` で確かめ、猶予を過ぎても残っていれば KILL を送る。長を回収する前なので、グループ ID がほかのプロセスに再利用されることはない。正常に終わったときは孫プロセスに触れない。
 - 標準入力: 内容を一時ファイル（作った直後に削除する）に書いて渡す。パイプにすると、子プロセスが読まずに終わったときに、アプリ側の書き込みで SIGPIPE が起きてアプリが終了する（swift-subprocess は SIGPIPE を抑止しない。実機）。フェーズ 3 の長命な実行で標準入力に書くときは、パイプの書き込み側に `F_SETNOSIGPIPE` を付ける。
 - 起動の失敗: swift-subprocess は、実行ファイルがないときも実行権限がないときも `executableNotFound` を返す（ソース）。失敗した後にファイルの有無と実行権限を確かめて、`executableNotFound` と `executableNotRunnable` に分ける。作業ディレクトリに移れないときは `workingDirectoryUnavailable` にする。
@@ -580,7 +581,7 @@ extension ProcessRunning {
 
 ### 4.2 シェル環境の取得（`ShellEnvironment`、アプリ全体で 1 つ）
 
-1. シェルは passwd の値（`getpwuid`）を優先し、なければ `$SHELL` を使う。アプリの起動直後にバックグラウンドで `-l -i -c '/usr/bin/env -0 >/dev/fd/63'` を実行し、結果を専用の記述子（63 番。下記）で受ける。標準入力は `/dev/null`、stdout と stderr はログへ回し、`DISABLE_AUTO_UPDATE=true` と識別用の変数を足す。fish には `-i` を付けず、nu と csh はそれぞれに合う引数を使う（下の表）。
+1. シェルは passwd の値（`getpwuid`）を優先し、なければ `$SHELL` を使う。アプリの起動直後にバックグラウンドで `-l -i -c '/usr/bin/env -0 >/dev/fd/63'` を実行し、結果を専用の記述子（63 番。下記）で受ける。標準入力は `/dev/null`、stdout と stderr は `/dev/null` に向け（下記。csh を除く）、`DISABLE_AUTO_UPDATE=true` と識別用の変数を足す。fish には `-i` を付けず、nu と csh はそれぞれに合う引数を使う（下の表）。
 2. タイムアウトは 10 秒とし、超えたらプロセスグループごと終了する。終了コードが 0 以外でも、NUL 区切りの結果を取り出せれば成功とみなす。得た環境から `SHLVL`、`PWD`、`_` を除く。
 
 シェルごとの引数と結果の受け方。シェルの種類は実行ファイルの名前で決める。
@@ -592,9 +593,11 @@ extension ProcessRunning {
 | nu | `-l -e "^/bin/sh -c '/usr/bin/env -0 >/dev/fd/63'; exit"` | 記述子 63。nu の構文で番号を指定して出力を向けられるかを確かめていないので、sh を介す。`-e` は実行の後に対話に入るので `exit` で抜ける |
 | csh、tcsh | `-i -c '/usr/bin/printf %s 印; /usr/bin/env -0; /usr/bin/printf %s 印'` | 標準出力のうち、起動ごとに作る乱数の印に挟まれた部分（暫定） |
 
-- 記述子の渡し方（実機で確認。計画 8 章 C4）: 名前を消した一時ファイルを開き、swift-subprocess の `PlatformOptions.preSpawnProcessConfigurator` で `posix_spawn_file_actions_adddup2(その記述子, 63)` を足す。swift-subprocess は `POSIX_SPAWN_CLOEXEC_DEFAULT` で起動するので、file action で指定した記述子だけが子プロセスに渡る。元の記述子が渡す先と同じ番号のときは、`adddup2(n, n)` では close-on-exec が外れずに子プロセスに渡らない（実機）ので、`posix_spawn_file_actions_addinherit_np` を使う。シェルが終わってから一時ファイルを先頭から読む。パイプにしないのは、rc が起動した常駐プロセスが記述子を持ち続けても、読み終わりを待たずに済むためである。
+- 記述子の渡し方（実機で確認。計画 8 章 C4）: 名前を消した一時ファイルを開き、swift-subprocess の `PlatformOptions.preSpawnProcessConfigurator` で `posix_spawn_file_actions_adddup2(その記述子, 63)` を足す。swift-subprocess は `POSIX_SPAWN_CLOEXEC_DEFAULT` で起動するので、file action で指定した記述子だけが子プロセスに渡る。元の記述子が渡す先と同じ番号のときは、`adddup2(n, n)` では close-on-exec が外れずに子プロセスに渡らない（実機）ので、`posix_spawn_file_actions_addinherit_np` を使う。シェルが終わってから一時ファイルを先頭から読む。パイプにしないのは、rc が起動した常駐プロセスが記述子を引き継ぐと読み終わり（EOF）が来ないので、シェルの終了で打ち切る処理を自分で書くことになるためである。一時ファイルなら、シェルが終わった後にまとめて読める。
 - 3 番でなく 63 番にする理由（実機）: macOS の `/bin/bash` と `/bin/sh`（bash 3.2）は、対話的なログインシェルとして起動すると 3〜19 番の記述子に close-on-exec を付ける（bash の `CLOSE_FDS_AT_LOGIN`）。そのため `-l -i` では 3 番が `env` に届かず、結果が空になる。20 番以上なら、bash、sh、zsh、ksh、dash のどれでも届いた。番号の書き方は `>&63` でなく `>/dev/fd/63` にする。zsh と dash のリダイレクトは 1 桁の番号しか書けないためである。
 - csh と tcsh は、子プロセスを起動するときに 3 以上の記述子をすべて閉じる（実機、`/bin/tcsh`。`/bin/csh` は同じ実行ファイル。3 番、25 番、63 番のどれも届かない）。そのため記述子では受けられない。暫定で、標準出力に結果を乱数の印で挟んで出させ、印の間だけを取り出す。rc が標準出力に出す雑音は印の外に出るので、結果に混ざらない（11 章）。
+- 標準出力と標準エラー: 結果を記述子で受ける種類（csh 以外）では、どちらも `/dev/null` に向け、パイプにしない。rc が出力を向け直さずに常駐プロセス（`some-daemon &` など）を起動すると、常駐プロセスはシェルの標準出力と標準エラーを引き継ぐ。パイプにすると、シェルが終わってこちらがパイプを閉じた後に常駐プロセスが書いた時点で、SIGPIPE で終わってしまう（4.1。実機で確認）。`/dev/null` なら書いても止まらない。標準エラーは rc の誤りの手がかりになるが、名前を消した一時ファイルに向けると、書き続ける常駐プロセスがディスクを使い続けるので、ログに残すのをやめた。ログには終了の状態だけを残す。csh は結果を標準出力で受けるのでパイプのままにする（11 章）。
+- シェルが正常に終わった後に残った子孫のプロセス（rc が起動した常駐プロセス）は終了させない。ターミナルでログインしたときと同じ扱いにするためである。rc が起動した `ssh-agent` や `gpg-agent` のように、得た環境（`SSH_AUTH_SOCK` など）が指す先のプロセスもあり、終了させると取得した環境が使えなくなる。取得のたび（起動時と再取得）に rc が起動するので、常駐プロセスが重複しうるのは、ターミナルを開くたびに起動されるのと同じである。タイムアウトでは、これまでどおりプロセスグループごと終了する。
 3. 結果はメモリにだけキャッシュし、子プロセスの起動は解決を await する。設定画面（SET-06）から再取得できるようにする。
 4. 失敗したときは、`/usr/libexec/path_helper -s` → 既知のディレクトリ（`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` など）→ 手動指定の順に退避し、失敗の理由を設定画面に出す。
 
@@ -645,9 +648,9 @@ public enum ShellEnvironmentError: Error, Sendable, Hashable {
 - `resolved()` と `refresh()` が投げるのは `CancellationError` だけで、待っている側の Task のキャンセルで投げる。取得そのものは止めず、ほかに待っている呼び出しと後の呼び出しが結果を受け取る。取得の失敗は投げずに、退避した環境を `Source.fallback` として返す。
 - 取得の本体は `@concurrent` の関数で動く。`start()` は同期で呼べ、メインアクターを待たせない。
 - 環境: シェルに渡す環境は `baseEnvironment` に `DISABLE_AUTO_UPDATE=true` と識別用の `MIKETA_RESOLVING_SHELL_ENVIRONMENT=1` を足したもの。結果からは `SHLVL`、`PWD`、`_`、識別用の変数を除き、`DISABLE_AUTO_UPDATE` は `baseEnvironment` になかったときだけ除く。
-- 出力の上限は標準出力 16 MiB（csh の結果を含む）、標準エラーの末尾 64 KiB。記述子で受ける結果も 16 MiB までしか読まない。結果は NUL で区切った `名前=値` で、`=` のない項目と名前の空の項目は捨てる。
+- 出力の上限は、csh の標準出力 16 MiB、標準エラーの末尾 64 KiB（csh 以外は出力を読まない）。記述子で受ける結果は 16 MiB までしか読まない。結果は NUL で区切った `名前=値` で、`=` のない項目と名前の空の項目は捨てる。
 - 退避の環境: `baseEnvironment` を基に、PATH を「`path_helper -s` の PATH（失敗すれば `baseEnvironment` の PATH）→ `knownDirectories` のうち存在するもの」の順に並べ、重複は前のほうを残す。`SHLVL`、`PWD`、`_` は退避の環境からも除く。既知のディレクトリは `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` の 3 つにする。退避でも見つからない実行ファイルは、手動指定（4.3）で補う。
-- ログはカテゴリ `ProcessKit.environment` に書く。取得の開始（シェルの種類）、結果（変数の数、終了の状態、かかった時間）、退避（理由と PATH の項目数）を記録し、結果の行は notice にする（Console.app で既定のまま見える）。シェルのパスは private、標準エラーの末尾は private で debug にする。環境変数の名前と値、標準出力は記録しない。
+- ログはカテゴリ `ProcessKit.environment` に書く。取得の開始（シェルの種類）、結果（変数の数、終了の状態、かかった時間）、退避（理由と PATH の項目数）を記録し、結果の行は notice にする（Console.app で既定のまま見える）。シェルのパスは private にする。csh では標準エラーの末尾を private で debug に記録する。環境変数の名前と値、標準出力は記録しない。
 
 ### 4.3 実行ファイルの探索と版（AG-14、AG-22、SET-05、SET-06）
 
@@ -1373,7 +1376,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
 | 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。判定はモデルにあり、開き方は T11 で決める |
-| csh のシェル環境（4.2） | csh と tcsh は子プロセスに 3 以上の記述子を渡さない（実機）ので、仕様 10.8 の「専用の fd で受ける」が使えない | 暫定で標準出力を乱数の印で挟んで受ける（開発者に確認）。案はほかに、名前付きの一時ファイルへ書かせる、csh では取得せずに退避する |
+| csh のシェル環境（4.2） | csh と tcsh は子プロセスに 3 以上の記述子を渡さない（実機）ので、仕様 10.8 の「専用の fd で受ける」が使えない | 暫定で標準出力を乱数の印で挟んで受ける（開発者に確認）。案はほかに、名前付きの一時ファイルへ書かせる、csh では取得せずに退避する。暫定の方法では標準出力と標準エラーがパイプなので、rc が出力を向け直さずに起動した常駐プロセスは、シェルが終わった後に書くと SIGPIPE で終わる（4.2。ほかのシェルでは `/dev/null` に向けて避けている） |
 | nu と fish のシェル環境（4.2） | 開発機に nu と fish がなく、表の引数で実際に取得できるかを確かめていない。nu の `-e` と標準入力が `/dev/null` の組み合わせ、nu と fish から起動した子プロセスに記述子 63 が渡るか | 未確認。自動のテストは偽のシェルで引数だけを確かめる |
 | `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 は「`LANG` などを補う」とするが、値と範囲が決まっていない | 未決（開発者に確認）。いまは補わない。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する |
 
