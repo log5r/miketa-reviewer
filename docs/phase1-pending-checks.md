@@ -63,3 +63,11 @@ T03 のテストにも未検証の前提がある: 終了と再起動をまた�
 
 - [ ] ヘルプ > 「謝辞」でライセンス表記のウィンドウが開き、全文を読める
 - [ ] 表記のウィンドウのライト／ダーク、⌘W で閉じる
+
+### T23 ProcessKit: シェル環境と実行ファイルの探索
+
+- [ ] 自分のログインシェルで環境を取得でき、かかった時間をログで確かめる
+  1. ターミナルで `log stream --info --predicate 'category == "ProcessKit.environment"'` を実行する（Console.app なら、ストリーミングを開始して検索欄に `category:ProcessKit.environment`）
+  2. Xcode から Debug でアプリを起動する
+  3. 成功なら `Resolved the shell environment from the … login shell with N variables in X seconds` の行が出る。失敗なら `Could not resolve …` と `Using the fallback shell environment …` の行が出る
+- [ ] fish か nu をログインシェルにしている環境での取得（開発機になく、未確認）
