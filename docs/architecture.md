@@ -35,7 +35,16 @@
 
 第三者のライセンス表記（仕様 NFR-18）は、リポジトリにファイルとして置いてアプリに同梱し、「MiketaReviewer について」かヘルプメニューから表示する。依存（文法とクエリを含む）を足す変更では、同じ変更の中で表記を足す。
 
-tree-sitter の文法は、別のローカルパッケージ `Packages/MiketaGrammars` に取り込む。言語ごとに C ターゲット（`parser.c`、`scanner.c`）とクエリのリソースを持たせ、取り込み元のリビジョンは `scripts/update-grammars.sh` とその固定ファイルで管理する。クエリは各文法に同梱されたものを基本にし、不十分な言語は nvim-treesitter のクエリを、nvim 固有の述語とキャプチャ名を自前の対応表に合わせて直して取り込む。埋め込み言語は P0 では扱わない（仕様 10.6）。
+- 表記のファイルは `MiketaReviewer/ThirdPartyNotices.txt`（アプリの同期フォルダにあるので、そのままリソースとして同梱される）。`scripts/update-third-party-notices.sh` が、`Packages/MiketaKit/Package.resolved` のすべての依存と、文法の固定ファイルのすべての文法について、取得した実物のライセンスのファイルの全文を並べて作る。手で編集しない。
+- 各項目の見出しは、区切りの行の次の 1 行に「名前 版」（SwiftPM の依存は `Package.resolved` の identity と version、文法はリポジトリ名と固定ファイルの ref）を書く。アプリのユニットテストが、同梱したファイルに、2 つの `Package.resolved` のすべての依存と固定ファイルのすべての文法の項目が、同じ版で載っていることを確かめる。
+- 表示はヘルプメニューの「謝辞」（Acknowledgments）で、読み取り専用のテキストを入れたウィンドウを 1 つ開く。標準の「MiketaReviewer について」のパネルは変えない。パネルのクレジットの欄は狭く、Apache-2.0 の全文などを並べると読みにくいためである。
+
+tree-sitter の文法は、別のローカルパッケージ `Packages/MiketaGrammars` に取り込む。言語ごとに C ターゲット（`parser.c`、`scanner.c`）とクエリのリソースを持たせ、取り込み元のリビジョンは `scripts/update-grammars.sh` とその固定ファイル（`scripts/grammars.lock`）で管理する。クエリは各文法に同梱されたものを基本にし、不十分な言語は nvim-treesitter のクエリを、nvim 固有の述語とキャプチャ名を自前の対応表に合わせて直して取り込む。埋め込み言語は P0 では扱わない（仕様 10.6）。
+
+- `Packages/MiketaGrammars` は、文法ごとの C ターゲット（`TreeSitterSwift` など。`src/` に `parser.c`、`scanner.c`、`tree_sitter/*.h`、`include/` に `tree_sitter_<id>` を宣言するヘッダ、`LICENSE`）と、Swift のターゲット `MiketaGrammars`（クエリのリソース `Queries/<id>/*.scm` と、文法の一覧 `Grammar`）からなる。C ターゲットとクエリはスクリプトが作り、手で編集しない。`Package.swift` のターゲットは手で足す。
+- 固定ファイルは 1 行 1 文法で、id、C ターゲット名、リポジトリ、ref、リビジョン（40 桁）、ライセンス、リポジトリ内の文法のディレクトリ、取り込むクエリを並べる。スクリプトはリビジョンのコミットだけを取得し、文法の ABI が 13〜15（tree-sitter 0.25 が読める範囲）であることを確かめる。同じ固定ファイルで実行し直しても差分が出ない。
+- nvim-treesitter のクエリを直して取り込むとき（T18）は、元のクエリのリビジョンも固定ファイルに記録する。記録の形は T18 で決める。
+- 取り込んだ C のコードは警告を出さない（確認済み）。将来の文法が警告を出したら、その文法のターゲットに限って抑える。
 
 ### 1.2 ターゲットを作る時期
 
@@ -890,16 +899,86 @@ public struct DiffRowBuilder: Sendable {   // DiffLayout は .sideBySide / .inli
 
 ### 8.3 ハイライタの共有
 
+`SyntaxKit` の公開 API の骨子は次のとおり。位置と範囲は、すべて UTF-16 単位の `Int` と `Range<Int>` にする（8.1 と同じ）。
+
 ```swift
 public protocol SyntaxHighlighting: Sendable {
     @concurrent func parse(_ text: String, language: LanguageID) async throws -> SyntaxTree
     @concurrent func reparse(_ tree: SyntaxTree, edit: TextEdit, newText: String) async throws -> SyntaxTree
-    func highlights(_ tree: SyntaxTree, in range: Range<Int>) -> [HighlightRun]   // UTF-16 範囲とトークン種別
+    @concurrent func highlights(_ tree: SyntaxTree, in range: Range<Int>) async throws -> [HighlightRun]
 }
+public struct SyntaxHighlighter: SyntaxHighlighting { public init() }      // tree-sitter による実装。状態を持たない
+
+public struct LanguageID: RawRepresentable, Sendable, Hashable, Codable {   // 値は固定ファイルの id（"swift"、"json"）
+    public static let swift: LanguageID; public static let json: LanguageID
+}
+public enum LanguageRegistry {
+    public static var languages: [LanguageID] { get }
+    public static func language(forFileName fileName: String) -> LanguageID?
+    public static func validateHighlightQuery(for id: LanguageID) throws -> HighlightQueryReport
+}
+public struct HighlightQueryReport: Sendable, Hashable {   // LanguageRegistry の入れ子の型
+    public var unknownCaptureNames: [String]; public var unsupportedPredicates: [String]; public var isClean: Bool { get }
+}
+public struct SyntaxTree: Sendable {          // 値は変わらない。複数のタスクから同時に使ってよい
+    public let language: LanguageID
+    public let text: String                   // パースした文書
+    public let utf16Length: Int
+}
+public struct TextEdit: Sendable, Hashable {
+    public var range: Range<Int>              // 置き換える前の文書での範囲
+    public var replacementLength: Int         // 置き換えた後の長さ
+    public init(range: Range<Int>, replacementLength: Int)
+    public init(editedRange: Range<Int>, changeInLength: Int)   // NSTextStorage の通知から
+    public var newRange: Range<Int> { get }
+    public var changeInLength: Int { get }
+    public func followed(by next: TextEdit) -> TextEdit         // 続けて行った 2 つの編集を 1 つにまとめる
+}
+public struct HighlightRun: Sendable, Hashable { public var range: Range<Int>; public var kind: TokenKind }
+public enum TokenKind: String, Sendable, Hashable, CaseIterable, Codable {
+    case comment, documentationComment, keyword, preprocessor, string, character, stringEscape, regex, url
+    case number, constant, type, function, attribute, variable, builtinVariable, property, namespace, label
+    case `operator`, punctuation, tag, tagAttribute
+    case markupHeading, markupStrong, markupEmphasis, markupLink, markupRaw, markupList, markupQuote
+}
+public enum CaptureNameMapping {
+    public enum Resolution: Sendable, Hashable { case token(TokenKind), ignored, unknown }
+    public static func resolve(_ captureName: String) -> Resolution
+}
+public enum HighlightPrecedence: Sendable, Hashable { case firstPatternWins, lastPatternWins }
+public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUnavailable(LanguageID), editOutOfBounds }
 ```
 
 - エディタ、差分ビューア、会話のコードブロックで共有する。差分の旧側は 1 回パースした木を保持し、表示する行の範囲にだけクエリをかける。新側が作業ツリーで、同じファイルをエディタで開いていれば、その木を使う。
 - トークン種別から色への対応（`SyntaxTheme`）はアプリが持ち、ライト／ダークとコントラストの設定に追従する。
+- `highlights` は初版の骨子では同期の関数だったが、`@concurrent` の async にした。文書全体へのクエリは 10 万行で約 0.4 秒かかり（仕様 10.6）、メインアクターから同期で呼べる重い API を作らない規則（3.2）に反するためである。範囲を絞ったクエリは 60 行で 0.3 ミリ秒程度なので、呼び出しの切り替えの費用は問題にならない。
+- 結果の `HighlightRun` は位置の順で重ならず、`range` の外を含まない（キャプチャは `range` に切り詰める）。隣り合う同じ種別の区間はつなげ、塗らない部分は含めない。利用側は範囲の色をいったん既定に戻してから、結果を塗る。
+- 範囲を指定したクエリの結果は、文書全体の結果をその範囲に切り詰めたものと一致する。重なりの決め方に、切り詰める前の長さを使うためである。
+
+編集とパース:
+
+- `reparse` は、`tree` の文書に `edit` を行った結果が `newText` であることを前提にする。長さが合わなければ `SyntaxError.editOutOfBounds` を投げる。前のパースを待つ間に編集が重なったら、`TextEdit.followed(by:)` でまとめて 1 回で渡す。
+- tree-sitter には UTF-16LE で渡す。バイト位置は UTF-16 単位の 2 倍である。行と列（`TSPoint`）は、tree-sitter の数え方に合わせて LF だけで行を数え（CR だけの改行は行を変えない）、列はその行の先頭からのバイト数にする。そのための LF の位置の表を `SyntaxTree` が持ち、編集ごとに差分で更新する。
+
+並行性（3.2）:
+
+- パーサは呼び出しごとに作り、共有しない。
+- tree-sitter の木は同時に複数のスレッドから使えない。`SyntaxTree` の中の木は作った後に変えず、クエリと増分パースのたびに `ts_tree_copy`（参照の数を増やすだけ）で複製し、複製はその 1 回の処理の中だけで使う。編集（`ts_tree_edit`）も複製に対して行う。
+- 言語の文法とコンパイル済みのクエリは、最初に使うときに読み込み、`Mutex` で守った表に入れてプロセスの中で共有する。tree-sitter のクエリは実行中に変わらないので、複数のクエリのカーソルから同時に使ってよい。
+- swift-tree-sitter の `Tree`、`Query`、`Language` は、ライブラリの側で `Sendable` と宣言されている。`SyntaxKit` には `@unchecked Sendable` を置かない。
+- キャンセル: パースは tree-sitter のタイムアウトで 5 ミリ秒ごとに止め、キャンセルを確かめてから同じ引数で再開する（tree-sitter 0.25 で、止めたパースは同じ引数で呼ぶと続きから進む）。tree-sitter 0.25 ではタイムアウトは非推奨で、0.26 で進捗のコールバックに置き換わるので、tree-sitter を上げるときに書き換える。クエリは一定の件数ごとに `Task.checkCancellation()` を呼ぶ。
+
+トークン種別とキャプチャ名の対応表:
+
+- トークン種別は、Xcode の配色の区分に近い粒度にする（Xcode の区分のうち、宣言と参照の区別や、プロジェクト内とシステムの区別は tree-sitter のクエリでは分けられないので持たない）。マークアップの種別は Markdown と HTML（T18）のために先に置く。テーマは複数の種別に同じ色を割り当ててよい。
+- 対応表（`CaptureNameMapping`）は、キャプチャ名から種別への 1 つの表で、文法に同梱のクエリ（tree-sitter の標準の名前）と nvim-treesitter のクエリの名前の両方を載せる。キャプチャ名をそのまま探し、なければ末尾の `.` 区切りの要素を 1 つずつ外して探す（`keyword.conditional.ternary` → `keyword.conditional` → `keyword`）。知っているが塗らない名前（`spell` など）は `.ignored`、`_` で始まる名前（述語のための内部のキャプチャ）も `.ignored`、どこにもない名前は `.unknown` にする。
+- 評価する述語は `eq?`、`not-eq?`、`match?`、`not-match?`、`any-of?`、`not-any-of?`（swift-tree-sitter が評価するもの）。`validateHighlightQuery` は、取り込んだクエリに `.unknown` のキャプチャ名と、それ以外の述語や指示（`#set!`、`#is-not?`、nvim 固有の `#lua-match?` など）が残っていないかを調べる。クエリを取り込んだら（T18）、すべての言語でこれが空であることをテストで確かめる。
+- 重なりの決め方は、内側（短い）のキャプチャが外側に勝ち、同じ範囲のときはパターンの順で決める。その順はクエリの流儀によって逆なので、言語ごとに `HighlightPrecedence` で登録する。文法に同梱のクエリでも流儀は揃っていない（tree-sitter-json は先に書いたパターンが勝つ tree-sitter の流儀、tree-sitter-swift は後に書いたパターンが勝つ nvim の流儀）。nvim-treesitter から取り込んだクエリは `.lastPatternWins` にする。
+
+言語の登録:
+
+- 言語ごとに、ID、文法、拡張子、ファイル名、`HighlightPrecedence` を `LanguageRegistry` の表に 1 行で登録する（内部の型）。判定は、ファイル名そのもの（大文字と小文字を区別）を先に見て、次に拡張子（区別しない）を長いものから見る（`a.d.ts` は `d.ts`、`ts` の順）。内容（シバンなど）による判定はしない。
+- T16 で登録するのは Swift（`swift`）と JSON（`json`、`jsonc`、`xcstrings`、ファイル名 `Package.resolved`）。
 
 ---
 
@@ -943,6 +1022,7 @@ public protocol SyntaxHighlighting: Sendable {
 
 - Swift Testing には計測の API がない（Testing のインターフェースで確認）。性能テストは別のテストターゲット `PerformanceTests` にし、`ContinuousClock` で測って上限と比べる。`-c release` で、環境変数 `MIKETA_PERF=1` のときだけ動かす（`.enabled(if:)`）。
 - 対象は、差分（1 万行と 10 万行、最悪ケースを含む。NFR-02）、行モデルの組み立て、パース、スナップショットの記録である。
+- 上限は、仕様の計測値があるものはその 3 倍にし、ミリ秒を下回るものは 2 ミリ秒より小さくしない（計測する機械と文書の中身で揺れるため）。各計測は 5 回の中央値で比べ、計測値を標準出力に書く。パースとハイライトのクエリ（`SyntaxPerformanceTests`）は、仕様 10.6 の 4 つの値（全体のパース、全体へのクエリ、60 行の範囲へのクエリ、1 文字の編集後の増分パース）を、1 万行と 10 万行の Swift の文書で測る。
 
 ### 10.4 実行コマンド
 
