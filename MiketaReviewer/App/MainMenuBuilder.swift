@@ -146,6 +146,13 @@ struct MainMenuBuilder {
 
     private func makeViewMenu() -> NSMenu {
         let menu = NSMenu(title: String(localized: "View", comment: "Menu title"))
+        // 受け手は WorkspaceSplitViewController。項目の名前（表示／非表示）と有効・無効は NSSplitViewController の標準の検証が変える。
+        // インスペクタの項目（toggleInspector(_:)）は、インスペクタの中身ができるフェーズ 3 で足す
+        menu.addItem(
+            title: String(localized: "Show Sidebar", comment: "View menu item. AppKit changes it to Hide Sidebar while the sidebar is shown"),
+            action: #selector(NSSplitViewController.toggleSidebar(_:)), key: "s", modifiers: [.command, .control]
+        )
+        menu.addItem(.separator())
         // 明示的に置くと、AppKit は同じ項目を足さず、タイトル（フルスクリーンにする／解除する）を状態に合わせて変える
         menu.addItem(
             title: String(localized: "Enter Full Screen", comment: "View menu item"),

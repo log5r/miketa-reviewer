@@ -89,6 +89,17 @@
         }
       }
     },
+    "Editor" : {
+      "comment" : "Accessibility label of the center area of the window",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エディタ"
+          }
+        }
+      }
+    },
     "Enter Full Screen" : {
       "comment" : "View menu item",
       "localizations" : {
@@ -102,6 +113,17 @@
     },
     "File" : {
       "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル"
+          }
+        }
+      }
+    },
+    "Files" : {
+      "comment" : "Name of the navigator that shows the file tree",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -151,6 +173,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "しまう"
+          }
+        }
+      }
+    },
+    "Navigator" : {
+      "comment" : "Accessibility label of the left sidebar area",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ナビゲータ"
+          }
+        }
+      }
+    },
+    "No File Open" : {
+      "comment" : "Shown in the center of the window when no file is open",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開いているファイルはありません"
           }
         }
       }
@@ -250,6 +294,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "すべてを表示"
+          }
+        }
+      }
+    },
+    "Show Sidebar" : {
+      "comment" : "View menu item. AppKit changes it to Hide Sidebar while the sidebar is shown",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイドバーを表示"
           }
         }
       }
