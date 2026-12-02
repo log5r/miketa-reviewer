@@ -285,7 +285,7 @@ public struct CoalescingPolicy: Sendable { public var quietPeriod: Duration; pub
 読み書き:
 
 - 読み込みは、ファイルを開いて `fstat` し、末尾まで読んでからもう一度 `fstat` する。2 回の更新時刻かサイズが違えば読み直し、3 回続けて違えば `modifiedOnDisk` を投げる。スタンプは読んだのと同じファイル記述子から取るので、読んでいる間に別のプロセスがアトミックに置き換えても、内容とスタンプが食い違わない。サイズが `maxSize` を超えていれば、読む前に `fileTooLarge` を投げる。
-- 書き込みは次の順に行う。リンクならリンク先に書く（リンクは残す）。同じディレクトリに一時ファイルを `O_EXCL` で作って書く。元のファイルがあれば、`fcopyfile` の `COPYFILE_XATTR | COPYFILE_ACL` で拡張属性（Finder のタグ、`com.apple.quarantine` など）と ACL を一時ファイルに写し、`fchmod` でアクセス権を引き継ぐ（`COPYFILE_STAT` は更新時刻も写すので使わない）。`fsync` して `fstat` する。前提（`WritePrecondition`）を確かめ、`rename(2)` で置き換える（`.absent` は `renamex_np` の `RENAME_EXCL`）。失敗したら一時ファイルを消す。
+- 書き込みは次の順に行う。リンクならリンク先に書く（リンクは残す）。同じディレクトリに一時ファイルを `O_EXCL` で作って書く。元のファイルがあれば、`fcopyfile` の `COPYFILE_XATTR | COPYFILE_ACL` で拡張属性（Finder のタグ、`com.apple.quarantine` など）と ACL を一時ファイルに写し、`fchmod` でアクセス権を引き継ぐ（`COPYFILE_STAT` は更新時刻も写すので使わない）。`fcopyfile` は `com.apple.quarantine` を付け直し、時刻を書き換えてエージェント名を落とす（実機）ので、この属性だけは `fgetxattr` と `fsetxattr` で元の値をそのまま写し直す。`fsync` して `fstat` する。前提（`WritePrecondition`）を確かめ、`rename(2)` で置き換える（`.absent` は `renamex_np` の `RENAME_EXCL`）。失敗したら一時ファイルを消す。
 - 書き込みが返すスタンプは、置き換える前の一時ファイルの `fstat` から取る。拡張属性と ACL の写しと `fchmod` は更新時刻を変えず、`rename(2)` は更新時刻、サイズ、inode を変えないので（実機）、書いた直後に別のプロセスが書いても、自分の書いた内容のスタンプを取り違えない。これが 8.1 の「書き込んだ直後の指紋」の材料になる。
 - 前提の確認と置き換えの間に外部のプロセスが割り込むと上書きしうる。窓は狭いので許容する（5.3 と同じ扱い）。ハードリンクはアトミックな置き換えで切れる（既知の限界）。元のファイルの ACL が削除を拒むときは置き換えられない（実機）。
 - 内容のハッシュはホストでなく文書のモデル（`WorkspaceKit`）が、読んだバイト列と書いたバイト列から計算する。モデルは既にバイト列を持っており、リモートのホストに計算させる必要もないためである。外部変更の照合（T13）は、まずスタンプを比べ、違うときだけ読んでハッシュを比べる。
