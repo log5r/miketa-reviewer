@@ -493,13 +493,24 @@ public struct DiskFingerprint: Sendable, Hashable, Codable {
 @MainActor @Observable public final class TextDocument {
     public init(decoded: DecodedText, diskFingerprint: DiskFingerprint, buffer: any TextBuffer)
     public let buffer: any TextBuffer
-    public internal(set) var format: TextFormat
-    public internal(set) var roundTripsExactly: Bool
+    public private(set) var format: TextFormat                  // 変えるのは changeFormat だけ
+    public private(set) var roundTripsExactly: Bool
     public internal(set) var indentation: Indentation?
     public internal(set) var diskFingerprint: DiskFingerprint
     public private(set) var lineIndex: LineIndex
     public var newLineEnding: LineEnding { get }                // 多数派。改行がなければ LF
     public func bufferDidChange(editedRange: Range<Int>, changeInLength: Int)
+    // 保存の入口（T12）。保存のバイト列はここからだけ作る
+    public func makeSaveSnapshot() -> TextSaveSnapshot
+    public func saveDidSucceed(_ snapshot: TextSaveSnapshot, writtenContents: Data, stamp: FileStamp)
+    public func saveDidFail(_ snapshot: TextSaveSnapshot)       // 書かなかった・書けなかった
+    public func changeFormat(to format: TextFormat)             // 「UTF-8 で保存」
+    public func resetToDisk(decoded: DecodedText, diskFingerprint: DiskFingerprint)   // 再読み込みの後（T13）
+}
+public struct TextSaveSnapshot: Sendable {                      // メインアクターで取る写し
+    public let text: String
+    public let format: TextFormat
+    @concurrent public func encode() async throws -> TextEncodingResult
 }
 ```
 
@@ -507,8 +518,13 @@ public struct DiskFingerprint: Sendable, Hashable, Codable {
 - 開く流れ: ホストが読んだ `Data` を `TextFileDecoder.decode` に渡す。`.text` ならアプリが `DecodedText.text` で textStorage を作って `TextBuffer` として包み、同じ `Data` と `FileStamp` から作った指紋とともに `TextDocument` を作る。`.binary` はテキストとして開かない（仕様 ED-06）。行頭オフセットの表は復号と同じ `@concurrent` の処理で作り、メインアクターでは全体を走査し直さない。
 - `TextBuffer` の実装は、文字が変わるたびに（属性だけの変化では呼ばない）NSTextStorage の `editedRange` と `changeInLength` をそのまま `bufferDidChange` に渡す。`TextDocument` が `replaceCharacters` で書き換えたときも同じ経路で `LineIndex` を更新する。文書とバッファが互いを強く参照しないようにする（文書がバッファを持つ）。
 - 判定の順序: (1) 空のファイルは BOM なしの UTF-8。(2) BOM（UTF-8、UTF-16LE、UTF-16BE）があれば、そのエンコーディングとして厳密に復号する。(3) 先頭 8,000 バイトに 0x00 があればバイナリ（git と同じ基準）。ただし、0x00 がすべて奇数番目かすべて偶数番目にあってその数が単位数の 1/4 以上、厳密に復号でき、先頭にタブ、LF、FF、CR 以外の C0 制御文字がなければ BOM なしの UTF-16 とする。UTF-16 で U+0000 を含むもの（UTF-32 を含む）はバイナリになる。(4) 全体が正しい UTF-8 なら UTF-8。(5) Shift_JIS（CP932）と EUC-JP で復号を試し、書き戻して元のバイト列に戻る候補に絞る。2 つ残れば、かな・漢字・全角の記号を +1、半角カナと私用領域を −1 とした点数が高いほう、同点なら Shift_JIS。(6) どれでも復号できなければ `.undecodable`。
-- Shift_JIS と EUC-JP の変換は OS の変換表（`String.Encoding.shiftJIS` は CP932、`.japaneseEUC`）を使う。結果は OS の版で変わりうるので、テストは固定のバイト列で確かめる（10.1）。CP932 で 1 つの文字に複数のバイト列が対応する文字（NEC 特殊文字と JIS の記号の重複、IBM 拡張文字と NEC 選定 IBM 拡張文字の重複）は、元のバイト列に戻らない。このとき `roundTripsExactly` が false になる（扱いは 11 章）。
-- 保存のバイト列は `TextFormat.encode` で作る。改行コードはバッファにディスク上のまま保持しているので変換しない。表せない文字は、OS の変換で欠落なしに符号化できない書記素クラスタとし、その UTF-16 範囲を `.unrepresentable` で返す（隣り合うものはまとめる）。全体を書き戻して元のバイト列に戻る文書では、文字単位の変換なので、編集で触れていない行のバイト列は変わらない。
+- Shift_JIS と EUC-JP の変換は OS の変換表（`String.Encoding.shiftJIS` は CP932、`.japaneseEUC`）を使う。結果は OS の版で変わりうるので、テストは固定のバイト列で確かめる（10.1）。CP932 で 1 つの文字に複数のバイト列が対応する文字（NEC 特殊文字と JIS の記号の重複、IBM 拡張文字と NEC 選定 IBM 拡張文字の重複）は、元のバイト列に戻らない。このとき `roundTripsExactly` が false になり、次の行の追跡で触れていない行のバイト列を保つ（仕様 ED-05）。
+- 保存の流れ: メインアクターで `makeSaveSnapshot()` を呼んで写しを取り、`snapshot.encode()`（`@concurrent`）でバイト列を作り、ホストで書く。書けたら `saveDidSucceed`（指紋の記録もここで行う）、表せない文字で書かなかったときや書けなかったときは `saveDidFail` を呼ぶ。保存のバイト列はこの入口からだけ作り、`TextFormat.encode` を文書の保存に直接使わない。写しを取ってから結果を知らせるまでの間、同じ文書で次の写しを取らない、`changeFormat` と `resetToDisk` を呼ばない。この間の編集は保たれる。
+- 改行コードはバッファにディスク上のまま保持しているので、保存で変換しない。表せない文字は、OS の変換で欠落なしに符号化できない書記素クラスタとし、文書全体での UTF-16 範囲を `.unrepresentable` で返す（隣り合うものはまとめる）。
+- 速い経路と行の追跡: `roundTripsExactly` が true の文書は、全体を `format` で符号化する（文字単位の変換なので、触れていない行のバイト列は変わらない）。追跡は持たない。false の文書（Shift_JIS と EUC-JP だけ）は、基準のバイト列（読み込んだか、直前に保存した内容）と、現在の各行が基準の何行目に当たるか（触れた行は印を付ける）を持つ。読み込んだバイト列は、往復できないときだけ `DecodedText` が持ち、文書を作るときに基準になる。基準のバイト列を CR と LF のバイトで分けた n 行目が、基準の時点の本文の n 行目に当たる（Shift_JIS と EUC-JP では CR と LF のバイトは改行にしか現れない）。保存では、触れていない行は基準のその行のバイト列（改行を含む）をそのまま書き、触れた行だけを連続する範囲ごとに OS の変換で符号化する。表せない文字の検出は触れた行だけが対象になる。
+- 触れた行の規則: 編集の前後で、編集範囲の外にあって内容と改行がそのまま 1 行として残る行だけを触れていない行にする。編集範囲の始まりより前で終わる行は、その行の CR と挿入された LF が CRLF にまとまらない限り触れていない。編集範囲の終わりより後から始まる行は、編集後の本文でその位置（ずれを足した位置）が行頭である限り触れていない。それ以外（行の結合・分割・挿入で生じた行、編集範囲に接する改行の間の空の行を含む）は触れた行にする。空の行は符号化しても同じバイト列になる。アンドゥで文字列が戻っても触れた行のままにする。
+- 保存が成功したら、書いたバイト列を新しい基準にし、写しを取った時点の全行を触れていない状態に戻す（写しの後の編集で触れた行は触れたまま）。失敗したら、写しの前の基準に戻す。`changeFormat` は全体を新しい形式で符号化することにし、追跡をやめる。再読み込みは、バッファを読み込んだ内容にした後で `resetToDisk` を呼び、形式、指紋、行頭の表、追跡を読み込んだ内容で初期化する。
+- 追跡の更新は `LineIndex` の更新と同じ窓の結果から行い、各行の対応の配列を差し替える（行数に比例するが、整数の移動だけ）。
 - 多数派の改行コードは、文書の現在の改行の数から求める。同数のときは LF、CRLF、CR の順に優先する。
 - インデントの判定: 空白だけの行、スペース 1 個だけの行（ブロックコメントの桁揃え）、スペースの後にタブが続く行は数えない。タブで始まる行とスペースで始まる行の多いほう（同数なら判定しない）。スペースの幅は、直前の行より深くなった差のうち 2〜8 の最頻値（同数なら小さいほう）。判定できないときは設定の既定に従う。
 - `LineIndex` は行頭オフセットの配列と各行の改行コードの配列で持つ。行の検索は二分探索、編集は編集範囲に接する改行だけを数え直して差し替え、後ろの行頭をずらす（行数に比例するが整数の加算だけなので、10 万行で 1 回 20 マイクロ秒程度）。
@@ -620,7 +636,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 差分の後処理 | git のインデントヒューリスティックとスライダー処理を、LGPL に当たらない形で書き直す手順 | 法的な確認はしていない |
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
-| 往復できないテキストファイル（8.1） | 書き戻すと元のバイト列に戻らない Shift_JIS・EUC-JP のファイル（`roundTripsExactly` が false。Windows で書かれた IBM 拡張文字の「髙」など）と、対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の扱い | 未決（開発者に確認）。判定はモデルにあり、開き方・保存の扱いは T11・T12 で決める |
+| 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。判定はモデルにあり、開き方は T11 で決める |
 
 ---
 
