@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LocalHost
 @testable import MiketaReviewer
 import Testing
 import WorkspaceKit
@@ -23,9 +24,9 @@ final class WorkspaceWindowLayoutTests {
     /// 画面に出さないワークスペースのウィンドウ。
     private func makeWindowController() throws -> WorkspaceWindowController {
         let folder = try WorkspaceFolder(resolving: temporaryDirectory)
-        let controller = WorkspaceWindowController(
-            session: WorkspaceSession(rootURL: folder.url), folderIdentity: folder.identity
-        )
+        // セッションは始めない（監視も一覧もしない）。ウィンドウの構成だけを確かめる
+        let session = WorkspaceSession(rootURL: folder.url, host: try LocalWorkspaceHost(folder: folder.url))
+        let controller = WorkspaceWindowController(session: session, folderIdentity: folder.identity)
         controllers.append(controller)
         return controller
     }

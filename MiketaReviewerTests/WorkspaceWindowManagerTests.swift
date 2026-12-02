@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LocalHost
 @testable import MiketaReviewer
 import Testing
 import WorkspaceKit
@@ -158,6 +159,44 @@ final class WorkspaceWindowManagerTests {
 
         #expect(first !== second)
         #expect(manager.windowControllers.count == 1)
+    }
+
+    // MARK: - セッション（T07）
+
+    @Test func openingStartsSessionWithLocalHostAndReadsFolder() async throws {
+        defer { closeAll() }
+        let folder = try makeFolder("Project")
+        try Data("x".utf8).write(to: folder.appending(path: "README.md"))
+        try FileManager.default.createDirectory(at: folder.appending(path: ".git"), withIntermediateDirectories: true)
+
+        let session = try manager.openWorkspace(at: folder).session
+        await waitUntil { session.watchStatus != .starting }
+        await session.fileTree.waitForPendingLoads()
+
+        #expect(session.watchStatus == .watching)
+        let host = try #require(session.host as? LocalWorkspaceHost)
+        #expect(host.rootURL.standardizedFileURL == session.rootURL.standardizedFileURL)
+        #expect(session.fileTree.root.children?.map(\.name) == ["README.md"])
+    }
+
+    @Test func closingWindowClosesSession() async throws {
+        let folder = try makeFolder("Project")
+        let controller = try manager.openWorkspace(at: folder)
+        let session = controller.session
+        await waitUntil { session.watchStatus != .starting }
+
+        controller.window?.close()
+
+        #expect(session.watchStatus == .closed)
+        await session.waitUntilClosed()
+    }
+
+    /// 条件が満たされるまで、メインアクターを譲りながら待つ（上限 10 秒）
+    private func waitUntil(_ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     // MARK: - 受け付けない URL

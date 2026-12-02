@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LocalHost
 @testable import MiketaReviewer
 import Testing
 import WorkspaceKit
@@ -9,8 +10,10 @@ import WorkspaceKit
 struct MiketaReviewerTests {
     /// アプリのモジュールと、アプリにリンクしたパッケージのモジュールの両方を読み込める。
     @Test func appModuleAndPackageAreLinked() throws {
-        let session = WorkspaceSession(rootURL: URL(filePath: "/private/tmp", directoryHint: .isDirectory))
+        let root = URL(filePath: "/private/tmp", directoryHint: .isDirectory)
+        let session = WorkspaceSession(rootURL: root, host: try LocalWorkspaceHost(folder: root))
         #expect(session.rootURL.lastPathComponent == "tmp")
+        #expect(session.watchStatus == .idle)
 
         let id = try WorkspaceID(folder: URL(filePath: "/tmp"))
         #expect(id == WorkspaceID(normalizedPath: "/private/tmp"))

@@ -1,4 +1,5 @@
 import AppKit
+import LocalHost
 import WorkspaceKit
 import os
 
@@ -30,15 +31,24 @@ final class WorkspaceWindowManager {
             presentWindow(existing)
             return existing
         }
-        let controller = WorkspaceWindowController(
-            session: WorkspaceSession(rootURL: folder.url),
-            folderIdentity: folder.identity
-        )
+        let host: LocalWorkspaceHost
+        do {
+            host = try LocalWorkspaceHost(folder: folder.url)
+        } catch {
+            // 解決した直後に消えたか、アクセスできなくなった
+            throw .unreachable(url)
+        }
+        let session = WorkspaceSession(rootURL: folder.url, host: host)
+        let controller = WorkspaceWindowController(session: session, folderIdentity: folder.identity)
         controller.onClose = { [weak self] closed in
             self?.windowControllers.removeAll { $0 === closed }
+            // 監視と読み込みを止める（設計 2.5）
+            closed.session.close()
         }
         position(controller.window)
         windowControllers.append(controller)
+        // 監視を始めてからルートを読む
+        session.start()
         logger.info("Opened workspace \(folder.url.path(percentEncoded: false), privacy: .private)")
         presentWindow(controller)
         return controller
