@@ -42,7 +42,9 @@ public enum TextFileDecoder {
             format: format,
             roundTripsExactly: roundTrips,
             lineIndex: lineIndex,
-            indentation: indentation
+            indentation: indentation,
+            // 往復できない文書だけが、触れていない行を書き戻すために元のバイト列を持つ
+            originalContents: roundTrips ? nil : data
         ))
     }
 
@@ -199,10 +201,13 @@ public struct DecodedText: Sendable {
     public let format: TextFormat
     /// `format` で書き戻すと元のバイト列にそのまま戻るか。
     /// false になりうるのは Shift_JIS と EUC-JP で、変換表で 1 つの文字に複数のバイト列が対応する文字
-    /// （CP932 の NEC 選定 IBM 拡張文字と IBM 拡張文字の重複など）を含むとき
+    /// （CP932 の NEC 選定 IBM 拡張文字と IBM 拡張文字の重複など）を含むとき。
+    /// false の文書は、保存で触れていない行の元のバイト列をそのまま書く（`TextDocument`）
     public let roundTripsExactly: Bool
     /// 行頭オフセットの表
     public let lineIndex: LineIndex
     /// インデントの種類。判定できなければ nil
     public let indentation: Indentation?
+    /// 元のバイト列。`roundTripsExactly` が false のときだけ持つ
+    let originalContents: Data?
 }

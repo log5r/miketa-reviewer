@@ -112,6 +112,23 @@ public struct LineIndex: Sendable, Hashable {
     /// 挿入した内容を合わせた窓を走査し直す（CR の直後への LF の挿入で CRLF になる場合や、
     /// CRLF の間への挿入・削除を含む）。窓の外の文字とは CRLF にまとまらないことが、元の表の整合から言える。
     public mutating func replace(_ range: Range<Int>, withUTF16 units: [UInt16]) {
+        applyReplacement(range, units: units)
+    }
+
+    /// 編集で差し替えた行。更新前の行 `firstLine...oldLastLine` が、更新後の行 `firstLine...newLastLine` になった。
+    /// 範囲の外の行は、内容も改行もそのまま（行番号だけがずれる）。
+    struct LineReplacement: Equatable {
+        var firstLine: Int
+        var oldLastLine: Int
+        var newLastLine: Int
+        /// 更新前の `firstLine` 行が、内容と改行をそのまま保って更新後の `firstLine` 行になった
+        var keepsFirstLine: Bool
+        /// 更新前の `oldLastLine` 行が、内容と改行をそのまま保って更新後の `newLastLine` 行になった
+        var keepsLastLine: Bool
+    }
+
+    @discardableResult
+    mutating func applyReplacement(_ range: Range<Int>, units: [UInt16]) -> LineReplacement {
         precondition(range.lowerBound >= 0 && range.upperBound <= utf16Length, "範囲が文書の外にある")
         let editStart = range.lowerBound
         let editEnd = range.upperBound
@@ -160,6 +177,23 @@ public struct LineIndex: Sendable, Hashable {
         for unit in suffix { scanner.consume(unit) }
         scanner.finish()
 
+        // 窓の両端の行がそのまま残ったか。
+        // 先頭の行: 編集範囲より前で終わり、更新後も同じ位置で同じ改行で終わる（CR と挿入した LF がまとまらない）
+        let keepsFirstLine = first < lineEndings.count
+            && lineStarts[first + 1] <= editStart
+            && scanner.ends.first == lineStarts[first + 1]
+            && scanner.kinds.first == lineEndings[first]
+        // 末尾の行: 編集範囲より後から始まり、更新後もその位置が行頭である。改行は窓の外なので変わらない
+        let keepsLastLine = lineStarts[last] >= editEnd
+            && scanner.ends.last == lineStarts[last] + delta
+        let replacement = LineReplacement(
+            firstLine: first,
+            oldLastLine: last,
+            newLastLine: first + scanner.ends.count,
+            keepsFirstLine: keepsFirstLine,
+            keepsLastLine: keepsLastLine
+        )
+
         lineStarts.replaceSubrange((first + 1)..<(last + 1), with: scanner.ends)
         lineEndings.replaceSubrange(first..<last, with: scanner.kinds)
         if delta != 0 {
@@ -173,6 +207,7 @@ public struct LineIndex: Sendable, Hashable {
             lineEndingStatistics.add(ending, scanner.statistics.count(of: ending) - removed.count(of: ending))
         }
         utf16Length += delta
+        return replacement
     }
 
     /// `lineStarts[j] >= offset` となる最小の j（1 以上）。なければ `lineStarts.count`

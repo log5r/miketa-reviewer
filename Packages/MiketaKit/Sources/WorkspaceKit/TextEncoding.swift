@@ -84,7 +84,7 @@ public struct TextFormat: Sendable, Hashable {
 
     /// 表せない文字（書記素クラスタ単位）の UTF-16 範囲。隣り合うものはまとめる。
     /// 文字ごとに変換を試し、同じ文字の結果は使い回す。ASCII はどちらのエンコーディングでも表せる。
-    private static func unrepresentableRanges(
+    static func unrepresentableRanges(
         in text: String, encoding: String.Encoding, checkingCancellation: Bool
     ) throws -> [Range<Int>] {
         var ranges: [Range<Int>] = []
