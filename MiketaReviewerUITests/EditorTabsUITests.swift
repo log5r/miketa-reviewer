@@ -124,7 +124,7 @@ final class EditorTabsUITests: XCTestCase {
     }
 
     /// 終了して再起動すると、タブ、選択中のタブ、カーソルの位置が戻る（WS-05）。
-    /// カーソルは ⌘↓（エディタでは文末へ移動。メニューの「タブで開く」と重なる）で文末に置き、戻った位置に文字を打って確かめる。
+    /// カーソルは ⌘↓（エディタでは文末へ移動。メインメニューのキー等価にはない）で文末に置き、戻った位置に文字を打って確かめる。
     @MainActor
     func testTabsSelectionAndCursorAreRestoredAfterRelaunch() throws {
         let launch = try UITestLaunch(for: self)

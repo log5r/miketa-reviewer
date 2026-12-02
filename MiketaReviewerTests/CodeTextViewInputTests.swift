@@ -216,23 +216,6 @@ struct CodeTextViewInputTests {
         #expect(fixture.document.lineIndex == LineIndex(fixture.text))
     }
 
-    // MARK: - メニューと重なるキー（T11、設計書 2.5）
-
-    /// ⌘↓ は、メインメニューの「タブで開く」より先にエディタが受けて、文末へ移動する
-    @Test func commandDownArrowMovesToTheEndBeforeTheMenuSeesIt() async throws {
-        let fixture = try await EditorTestSupport.makeEditor("one\ntwo\nthree")
-        fixture.textView.setSelectedRange(NSRange(location: 0, length: 0))
-        let event = KeyEvents.downArrow(modifiers: .command, window: fixture.window)
-
-        #expect(fixture.textView.performKeyEquivalent(with: event))
-        #expect(fixture.textView.selectedRange() == NSRange(location: 13, length: 0))
-
-        // ⇧⌘↓ と、最初の応答者でないときはメニューに任せる
-        #expect(!fixture.textView.performKeyEquivalent(with: KeyEvents.downArrow(modifiers: [.command, .shift], window: fixture.window)))
-        fixture.window.makeFirstResponder(nil)
-        #expect(!fixture.textView.performKeyEquivalent(with: event))
-    }
-
     // MARK: - 文書がないとき
 
     @Test func withoutADocumentTheStandardBehaviorIsUsed() {

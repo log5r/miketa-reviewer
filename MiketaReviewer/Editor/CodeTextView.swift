@@ -236,25 +236,6 @@ final class CodeTextView: NSTextView {
         return super.validateUserInterfaceItem(item)
     }
 
-    // MARK: - メニューと重なるキー（設計書 2.5）
-
-    /// ⌘↓ は「文末へ移動」。メインメニューのファイル > タブで開く（⌘↓）はキーをビューの `keyDown` より先に受け、
-    /// 無効な項目でも消費するので、最初の応答者のときはメニューより先に受けて、通常のキー入力として扱う
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self, Self.isMoveToEndOfDocumentKey(event) {
-            keyDown(with: event)
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-
-    /// 修飾キーが ⌘ だけの ↓ か
-    static func isMoveToEndOfDocumentKey(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown else { return false }
-        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        return modifiers == .command && event.charactersIgnoringModifiers == MainMenuBuilder.downArrowKeyEquivalent
-    }
-
     // MARK: - 現在行の強調とガターの更新（ED-02）
 
     override func drawBackground(in rect: NSRect) {

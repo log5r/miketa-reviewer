@@ -299,7 +299,7 @@ final class FileNavigatorViewController: NSViewController {
 
     // MARK: - コマンド（仕様 FT-05、設計書 2.1、2.5）
 
-    /// ファイル > タブで開く（⌘↓）とコンテキストメニュー。ファイルだけを表示順に、固定のタブで開く
+    /// ファイル > タブで開く、コンテキストメニュー、ツリーの ⌘↓（アウトラインのキー入力）。ファイルだけを表示順に、固定のタブで開く
     @objc func openInTab(_ sender: Any?) {
         let files = targetNodes(for: sender).filter(Self.opensAsFile)
         guard !files.isEmpty else { return }

@@ -80,13 +80,12 @@ struct MainMenuBuilderTests {
         #expect(quickLook.keyEquivalentModifierMask == .command)
     }
 
-    /// タブで開く（T11）。ツリーの ⌘↓ と同じセレクタで、Finder に表示の前に置く
+    /// タブで開く（T11）。ツリーの ⌘↓ と同じセレクタで、Finder に表示の前に置く。キー等価は付けない（設計書 2.1）
     @Test func fileMenuHasOpenInTab() throws {
         let fileMenu = try submenu(at: 1)
         let openInTab = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.openInTab(_:))))
         #expect(openInTab.title == FileCommandTitles.openInTab)
-        #expect(openInTab.keyEquivalent == MainMenuBuilder.downArrowKeyEquivalent)
-        #expect(openInTab.keyEquivalentModifierMask == .command)
+        #expect(openInTab.keyEquivalent.isEmpty)
         let index = fileMenu.index(of: openInTab)
         let reveal = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.showInFinder(_:))))
         #expect(index + 1 == fileMenu.index(of: reveal))
@@ -141,6 +140,56 @@ struct MainMenuBuilderTests {
         #expect(mainMenu.helpMenu.items.map(\.action) == [#selector(AppDelegate.showAcknowledgments(_:))])
     }
 
+    /// メインメニューのキー等価は、テキスト編集の標準のキーバインドと重ならない（設計書 2.1）。
+    /// 重なると、メニューがキーをビューより先に受けて、すべてのテキスト入力でその編集のキーが効かなくなる
+    @Test func noKeyEquivalentShadowsTextEditingKeys() {
+        let shadowing = allItems(in: mainMenu.menu).filter(TextEditingKeys.isShadowed(by:))
+        #expect(shadowing.isEmpty, "\(shadowing.map { "\($0.title): \($0.keyEquivalentModifierMask.rawValue)-\($0.keyEquivalent)" })")
+    }
+
+    /// 判定を確かめる見本（キー、修飾キー、重なるか）
+    private struct KeySample: Sendable, CustomTestStringConvertible {
+        let key: String
+        let modifiers: NSEvent.ModifierFlags
+        let shadows: Bool
+
+        init(_ key: String, _ modifiers: NSEvent.ModifierFlags, _ shadows: Bool) {
+            self.key = key
+            self.modifiers = modifiers
+            self.shadows = shadows
+        }
+
+        init(function key: Int, _ modifiers: NSEvent.ModifierFlags, _ shadows: Bool) {
+            self.init(String(UnicodeScalar(UInt16(key))!), modifiers, shadows)
+        }
+
+        var testDescription: String { "\(modifiers.rawValue)-\(key.unicodeScalars.map { String($0.value, radix: 16) })" }
+    }
+
+    private nonisolated static let keySamples: [KeySample] = [
+        KeySample(function: NSDownArrowFunctionKey, .command, true),
+        KeySample(function: NSLeftArrowFunctionKey, [.option, .shift], true),
+        KeySample(function: NSUpArrowFunctionKey, [.command, .shift], true),
+        KeySample(function: NSEndFunctionKey, [], true),
+        KeySample(function: NSDeleteFunctionKey, .control, true),
+        KeySample("\u{8}", .command, true),
+        KeySample("\u{7F}", .option, true),
+        KeySample("e", .control, true),
+        KeySample("K", .control, true),
+        KeySample(function: NSLeftArrowFunctionKey, [.command, .control], false),
+        KeySample("{", .command, false),
+        KeySample("e", [.command, .control], false),
+        KeySample("w", .command, false),
+    ]
+
+    /// 上の判定が、重なるキーを見つけ、重ならないキーを通す
+    @Test(arguments: keySamples)
+    private func textEditingKeyDetection(sample: KeySample) {
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: sample.key)
+        item.keyEquivalentModifierMask = sample.modifiers
+        #expect(TextEditingKeys.isShadowed(by: item) == sample.shadows)
+    }
+
     @Test func everyKeyEquivalentIsUnique() {
         let shortcuts = allItems(in: mainMenu.menu)
             .filter { !$0.keyEquivalent.isEmpty }
@@ -169,5 +218,40 @@ struct MainMenuBuilderTests {
             #expect(installedMenus.contains { $0 === menu })
         }
         #expect(allItems(in: mainMenu).contains { $0.action == #selector(AppDelegate.openFolder(_:)) })
+    }
+}
+
+/// テキスト編集の標準のキーバインド（`NSStandardKeyBindingResponding`、システムの既定のキーバインド）のうち、
+/// メインメニューのキー等価にすると、テキスト入力で効かなくなるもの（設計書 2.1）。
+///
+/// - 矢印、Home、End、Page Up、Page Down: 修飾なし、または ⌘・⌥・⌃ のどれか 1 つ（それぞれ ⇧ 付きを含む）
+/// - ⌫（Delete）と ⌦（Forward Delete）: 同じ
+/// - Emacs 風の ⌃ と文字（⌃A、⌃E、⌃K など）: ⌃ だけ（⇧ 付きを含む）
+@MainActor
+enum TextEditingKeys {
+    private static let navigationKeys: Set<String> = Set([
+        NSUpArrowFunctionKey, NSDownArrowFunctionKey, NSLeftArrowFunctionKey, NSRightArrowFunctionKey,
+        NSHomeFunctionKey, NSEndFunctionKey, NSPageUpFunctionKey, NSPageDownFunctionKey, NSDeleteFunctionKey,
+    ].map { String(UnicodeScalar(UInt16($0))!) } + ["\u{8}", "\u{7F}"])
+
+    /// Emacs 風のキーバインドの文字（macOS の既定）
+    private static let emacsLetters = Set("abdefhklnoptvy".map(String.init))
+
+    static func isShadowed(by item: NSMenuItem) -> Bool {
+        guard !item.keyEquivalent.isEmpty else { return false }
+        var modifiers = item.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift])
+        // 大文字のキー等価は ⇧ を含む
+        if item.keyEquivalent != item.keyEquivalent.lowercased() {
+            modifiers.insert(.shift)
+        }
+        let key = item.keyEquivalent.lowercased()
+        let primary = modifiers.subtracting(.shift)
+        if navigationKeys.contains(key) {
+            return [[], .command, .option, .control].contains(primary)
+        }
+        if emacsLetters.contains(key) {
+            return primary == .control
+        }
+        return false
     }
 }

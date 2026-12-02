@@ -10,6 +10,7 @@ import AppKit
 /// - 「ヘルプ」の検索欄
 ///
 /// 項目はタスクごとに足す。まだ働かない項目（設定、ヘルプ、検索など）は置かない。
+/// キー等価に、テキスト編集の標準のキーバインド（⌘・⌥ と矢印、⌘⌫ など）と重なるものを使わない（設計書 2.1）。
 struct MainMenuBuilder {
     /// 組み立てたメニューと、`NSApplication` に知らせる特別なメニュー。
     struct MainMenu {
@@ -67,9 +68,6 @@ struct MainMenuBuilder {
         )
     }
 
-    /// ↓ キーのキー等価
-    static let downArrowKeyEquivalent = String(Character(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!))
-
     // MARK: - 各メニュー
 
     private func makeAppMenu(servicesMenu: NSMenu) -> NSMenu {
@@ -119,11 +117,11 @@ struct MainMenuBuilder {
             action: #selector(WorkspaceWindowController.trustWorkspace(_:))
         )
         menu.addItem(.separator())
-        // 受け手はファイルツリー（T08）。選択にファイルがなければ無効。⌘↓ は Finder の「開く」と同じ（ツリーでも同じキー）。
-        // エディタでは ⌘↓ は「文末へ移動」なので、CodeTextView がメニューより先に受ける（設計書 2.5）
+        // 受け手はファイルツリー（T08）。選択にファイルがなければ無効。キー等価は付けない。⌘↓ はテキスト編集の
+        // 「文末へ移動」なので、ツリーが最初の応答者のときのキー入力として受ける（Finder と同じ。設計書 2.1、2.5）
         menu.addItem(
             title: FileCommandTitles.openInTab,
-            action: #selector(FileNavigatorViewController.openInTab(_:)), key: Self.downArrowKeyEquivalent
+            action: #selector(FileNavigatorViewController.openInTab(_:))
         )
         // 受け手はファイルツリー（T08）。選択がなければ無効。⌥⌘R は「Finder に表示」の慣習（VS Code の Reveal in Finder）。
         // ⌘R は Finder の「囲んでいるフォルダで表示」と Xcode の実行に当たるので使わない
