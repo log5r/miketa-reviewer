@@ -111,6 +111,14 @@ AppDelegate
 | ツールバー | `NSToolbar`。分割に揃える位置に `NSTrackingSeparatorToolbarItem` を置く |
 | 設定 | 標準の設定ウィンドウの体裁（`NSTabViewController` の `tabStyle = .toolbar`、ウィンドウの `toolbarStyle = .preference`）。各ペインの中身は SwiftUI を `NSHostingController` で載せる（SET-01） |
 
+ワークスペースのウィンドウの組み立て（T02）:
+
+- `WorkspaceWindowController` が `WorkspaceSplitViewController`（ナビゲータ、中央、インスペクタの分割）と `WorkspaceToolbar`（`NSToolbar` の delegate）を持つ。サイドバーとインスペクタの開閉は `NSSplitViewController` の標準のアクション（`toggleSidebar(_:)`、`toggleInspector(_:)`）と標準のツールバー項目に任せ、項目の名前と有効・無効も標準の検証に任せる。
+- ナビゲータの種類は `NavigatorDescriptor.available(for:)` に並べ、中身のビューコントローラはそこで作る（ファイルは `FileNavigatorViewController`。ツリーは T08 で載せる）。上部の切り替え（`NSSegmentedControl`）は種類が 2 つ以上のときだけ出す。種類を足すときは、切り替えのメニュー項目（ショートカットつき）も同じ変更で足す。
+- 中央の領域は `EditorAreaViewController`。`contentViewController` に中身（T11 のタブバーと `NSTabViewController`）を設定し、nil のときはファイルが開かれていないことを示す表示を出す。
+- インスペクタは、中身（エージェントの対話パネル）ができるフェーズ 3 まで分割に加えない。`WorkspaceSplitViewController` に中身を渡すと、分割項目、ツールバーの切り替えと区切りが加わる。表示メニューの「インスペクタを表示」はそのときに足す。
+- ツールバーの状態の表示（制限モード（T05）、フェーズ 2・3 の Git とエージェントの項目）は、`WorkspaceToolbar.statusItemIdentifiers` に足す。可変スペースの後ろ、インスペクタの区切りの前に並ぶ。
+
 会話の表示に SwiftUI や WKWebView を使わない理由は次のとおり。長い会話でも行の仮想化が効くこと、テキストの選択と VoiceOver を標準の挙動で得られること、ハイライタを差分ビューアと共有できることである。
 
 ### 2.4 UI とモデルの接続
