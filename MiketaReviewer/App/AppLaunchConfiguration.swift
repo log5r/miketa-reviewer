@@ -64,6 +64,14 @@ struct AppLaunchConfiguration {
         return StateStorage(rootURL: Self.applicationSupportStateDirectory)
     }
 
+    /// フォルダを開くときの信頼の扱い（WS-07、設計書 2.2）。
+    ///
+    /// DEBUG の起動引数 `-MiketaTrustWorkspaces YES` があるときだけ、確認を出さずにすべて信頼済みとして扱う。
+    /// それ以外（テストのホストを含む）は、記録を読み、記録がなければ確認する。
+    func trustPolicy(store: WorkspaceTrustStore) -> WorkspaceTrustPolicy {
+        debugOptions.trustsAllWorkspaces ? .assumeTrusted : .ask(store: store, prompter: WorkspaceTrustAlert())
+    }
+
     /// 通常の起動での状態の保存先のルート。バンドル ID は仮の値なので、フォルダ名はアプリ名で固定する
     static var applicationSupportStateDirectory: URL {
         URL.applicationSupportDirectory.appending(path: "MiketaReviewer", directoryHint: .isDirectory)

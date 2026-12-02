@@ -12,7 +12,9 @@ final class WorkspaceWindowManagerTests {
     /// `presentWindow` に渡されたウィンドウ（前面に出そうとした順）
     private var presented: [WorkspaceWindowController] = []
     private lazy var manager = WorkspaceWindowManager(
-        stateStorage: StateStorage(rootURL: temporaryDirectory.appending(path: "State", directoryHint: .isDirectory))
+        stateStorage: StateStorage(rootURL: temporaryDirectory.appending(path: "State", directoryHint: .isDirectory)),
+        // 信頼確認は WorkspaceTrustTests で確かめる
+        trustPolicy: .assumeTrusted
     ) { [unowned self] in presented.append($0) }
 
     init() throws {

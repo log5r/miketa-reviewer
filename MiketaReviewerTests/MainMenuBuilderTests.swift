@@ -55,6 +55,13 @@ struct MainMenuBuilderTests {
         #expect(open.target == nil)
     }
 
+    /// 制限モードから信頼済みに切り替える項目（WS-07）。受け手はワークスペースのウィンドウ
+    @Test func fileMenuHasTrustFolderCommand() throws {
+        let trust = try #require(item(in: try submenu(at: 1), action: #selector(WorkspaceWindowController.trustWorkspace(_:))))
+        #expect(trust.title == String(localized: "Trust Folder…"))
+        #expect(trust.target == nil)
+    }
+
     @Test func fileMenuClosesWindowWithCommandW() throws {
         let close = try #require(item(in: try submenu(at: 1), action: #selector(NSWindow.performClose(_:))))
         #expect(close.keyEquivalent == "w")

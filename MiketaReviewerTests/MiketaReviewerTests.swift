@@ -38,6 +38,8 @@ struct MiketaReviewerTests {
         #expect(delegate.windowManager.stateStorage == delegate.stateStorage)
         #expect(stateRoot != AppLaunchConfiguration.applicationSupportStateDirectory)
         #expect(stateRoot.path(percentEncoded: false).hasPrefix(FileManager.default.temporaryDirectory.path(percentEncoded: false)))
+        // 信頼の記録も同じ一時ディレクトリに置く
+        #expect(delegate.services.trustStore.fileURL == delegate.stateStorage.trustFileURL)
     }
 
     /// テストのホストでは、AppKit の復元の要求が来ても何も復元しない。完了ハンドラは呼ぶ。

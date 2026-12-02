@@ -3,6 +3,7 @@ import Foundation
 @testable import MiketaReviewer
 import ProcessKit
 import Testing
+import WorkspaceKit
 
 /// 設定のモデル（設計書 2.2、7.1。仕様 SET-03）。
 @MainActor
@@ -73,7 +74,12 @@ struct AppSettingsTests {
     /// 設定は `AppServices` の UserDefaults に保存される（`UserDefaults.standard` を使わない）
     @Test func appServicesSettingsUseItsUserDefaults() {
         let defaults = EditorTestSupport.makeUserDefaults()
-        let services = AppServices(userDefaults: defaults, shellEnvironment: ShellEnvironment(fixed: ProcessEnvironment()))
+        let services = AppServices(
+            userDefaults: defaults,
+            shellEnvironment: ShellEnvironment(fixed: ProcessEnvironment()),
+            stateStorage: StateStorage(rootURL: FileManager.default.temporaryDirectory
+                .appending(path: "AppSettingsTests-\(UUID().uuidString)", directoryHint: .isDirectory))
+        )
         services.settings.tabWidth = 3
         #expect(defaults.integer(forKey: AppSettings.Key.editorTabWidth) == 3)
     }

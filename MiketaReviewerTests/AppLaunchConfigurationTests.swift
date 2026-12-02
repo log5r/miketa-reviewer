@@ -16,6 +16,7 @@ struct AppLaunchConfigurationTests {
         #expect(options.userDefaultsFile == nil)
         #expect(options.stateDirectory == nil)
         #expect(options.resolvesShellEnvironment)
+        #expect(!options.trustsAllWorkspaces)
     }
 
     @Test func openFolderCanBeRepeatedAndKeepsOrder() {
@@ -38,6 +39,15 @@ struct AppLaunchConfigurationTests {
         let options = DebugLaunchOptions(arguments: ["app", "-MiketaStateDirectory", "/tmp/Test/State"])
         #expect(options.stateDirectory == URL(filePath: "/tmp/Test/State", directoryHint: .isDirectory))
         #expect(options.stateDirectory?.hasDirectoryPath == true)
+    }
+
+    @Test func trustWorkspacesTakesYesOrNo() {
+        #expect(DebugLaunchOptions(arguments: ["app", "-MiketaTrustWorkspaces", "YES"]).trustsAllWorkspaces)
+        #expect(!DebugLaunchOptions(arguments: ["app", "-MiketaTrustWorkspaces", "NO"]).trustsAllWorkspaces)
+        // YES / NO 以外は受け付けない（信頼済みに倒さない）
+        for value in ["yes", "1", "true", ""] {
+            #expect(!DebugLaunchOptions(arguments: ["app", "-MiketaTrustWorkspaces", value]).trustsAllWorkspaces, "\(value)")
+        }
     }
 
     @Test func pathWithSpacesAndNonASCIICharacters() {
@@ -142,6 +152,38 @@ struct AppLaunchConfigurationTests {
         let stored = try #require(NSDictionary(contentsOf: file))
         #expect(stored[key] as? String == "value")
         #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false) + ".plist"))
+    }
+
+    // MARK: - 信頼の扱い（設計書 2.2、10.2）
+
+    private func temporaryTrustStore() -> WorkspaceTrustStore {
+        WorkspaceTrustStore(storage: StateStorage(rootURL: FileManager.default.temporaryDirectory
+            .appending(path: "AppLaunchConfigurationTests-\(UUID().uuidString)", directoryHint: .isDirectory)))
+    }
+
+    /// 通常の起動とテストのホストは、記録を読み、記録がなければ確認する。
+    @Test(arguments: [false, true])
+    func launchAsksForTrustByDefault(isUnitTestHost: Bool) {
+        let configuration = AppLaunchConfiguration(isUnitTestHost: isUnitTestHost, debugOptions: DebugLaunchOptions())
+        let store = temporaryTrustStore()
+
+        guard case .ask(let policyStore, let prompter) = configuration.trustPolicy(store: store) else {
+            Issue.record("Expected to ask for trust")
+            return
+        }
+        #expect(policyStore === store)
+        #expect(prompter is WorkspaceTrustAlert)
+    }
+
+    @Test func trustArgumentAssumesTrust() {
+        var options = DebugLaunchOptions()
+        options.trustsAllWorkspaces = true
+        let configuration = AppLaunchConfiguration(isUnitTestHost: false, debugOptions: options)
+
+        guard case .assumeTrusted = configuration.trustPolicy(store: temporaryTrustStore()) else {
+            Issue.record("Expected to assume trust")
+            return
+        }
     }
 
     // MARK: - 状態の保存先（設計書 7.1、10.2）

@@ -4,7 +4,7 @@ import AppKit
 ///
 /// 項目は左から次の順に並べる。
 /// 1. サイドバーの切り替え（標準の項目）と、サイドバーの区切り（`NSTrackingSeparatorToolbarItem`）
-/// 2. 状態の表示（`statusItemIdentifiers`）。制限モードの表示（T05）、Git とエージェントの項目（フェーズ 2・3）はここに足す
+/// 2. 状態の表示（`statusItemIdentifiers`）。制限モードの表示（T05）。Git とエージェントの項目（フェーズ 2・3）もここに足す
 /// 3. インスペクタの区切りと切り替え（標準の項目）。インスペクタがあるときだけ
 ///
 /// 標準の切り替えの項目は、target を nil にして `toggleSidebar(_:)`／`toggleInspector(_:)` を送る。
@@ -15,13 +15,18 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
     static let toggleSidebarAccessibilityIdentifier = "toolbar-toggle-sidebar"
     /// インスペクタの切り替えのボタンの識別子（NFR-09）
     static let toggleInspectorAccessibilityIdentifier = "toolbar-toggle-inspector"
+    /// 制限モードの表示（仕様 WS-07、設計書 2.2）
+    static let restrictedModeItemIdentifier = NSToolbarItem.Identifier("restrictedMode")
+    /// 制限モードの表示のボタンの識別子（NFR-09）
+    static let restrictedModeAccessibilityIdentifier = "toolbar-restricted-mode"
 
     let toolbar: NSToolbar
     /// インスペクタの切り替えと区切りを置くか
     let hasInspector: Bool
 
-    /// 状態の表示の項目。可変スペースの後ろ（右寄せ）に並ぶ。フェーズ 1 の時点ではまだない
-    let statusItemIdentifiers: [NSToolbarItem.Identifier] = []
+    /// 状態の表示の項目。可変スペースの後ろ（右寄せ）に並ぶ。状態によって出し隠しする項目は、並びから外さずに
+    /// `NSToolbarItem.isHidden` で切り替える（設計書 2.3）
+    let statusItemIdentifiers: [NSToolbarItem.Identifier] = [WorkspaceToolbar.restrictedModeItemIdentifier]
 
     /// ツールバーを作る。区切りが分割の位置に揃うよう、`NSToolbar` は分割ビューと同じウィンドウに付ける。
     /// `NSToolbar` は delegate を弱く参照するので、呼び出し側がこのオブジェクトを保持する。
@@ -63,7 +68,54 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
         itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
-        nil
+        switch itemIdentifier {
+        case Self.restrictedModeItemIdentifier:
+            Self.makeRestrictedModeItem()
+        default:
+            nil
+        }
+    }
+
+    // MARK: - 制限モードの表示（仕様 WS-07）
+
+    /// 制限モードの表示の項目。ツールバーにまだ入っていなければ nil
+    var restrictedModeItem: NSToolbarItem? {
+        toolbar.items.first { $0.itemIdentifier == Self.restrictedModeItemIdentifier }
+    }
+
+    /// 制限モードの表示を出すか隠す。ウィンドウの信頼の状態が変わるたびに呼ぶ
+    func setRestrictedModeIndicatorVisible(_ visible: Bool) {
+        restrictedModeItem?.isHidden = !visible
+    }
+
+    /// 制限モードの表示。盾の記号と「制限モード」の文字のボタンで、色だけに頼らない（NFR-09）。
+    /// 押すと、ファイルメニューの「フォルダを信頼…」と同じセレクタをレスポンダチェーンへ送る（設計書 2.1）。
+    /// 作った時点では隠しておき、ウィンドウが信頼の状態を読んでから出す（ちらつかせない）
+    private static func makeRestrictedModeItem() -> NSToolbarItem {
+        let title = String(localized: "Restricted Mode", comment: "Toolbar item shown while the folder is open in Restricted Mode")
+        let help = String(
+            localized: "This folder is open in Restricted Mode. MiketaReviewer doesn’t run Git, and you can’t start agent sessions. Click to trust the folder.",
+            comment: "Tooltip of the Restricted Mode toolbar item"
+        )
+        let image = NSImage(systemSymbolName: "lock.shield", accessibilityDescription: nil) ?? NSImage()
+        let button = NSButton(title: title, image: image, target: nil, action: #selector(WorkspaceWindowController.trustWorkspace(_:)))
+        button.bezelStyle = .toolbar
+        button.imagePosition = .imageLeading
+        button.toolTip = help
+        button.setAccessibilityLabel(title)
+        button.setAccessibilityHelp(help)
+        button.setAccessibilityIdentifier(restrictedModeAccessibilityIdentifier)
+
+        let item = NSToolbarItem(itemIdentifier: restrictedModeItemIdentifier)
+        item.view = button
+        item.label = title
+        item.paletteLabel = title
+        item.toolTip = help
+        item.visibilityPriority = .high
+        // ツールバーからあふれたときのメニューの項目も、同じセレクタを送る
+        item.menuFormRepresentation = NSMenuItem(title: title, action: #selector(WorkspaceWindowController.trustWorkspace(_:)), keyEquivalent: "")
+        item.isHidden = true
+        return item
     }
 
     /// 標準の切り替えのボタンに識別子を付ける。ボタンに付けた識別子は、アクセシビリティの階層でツールバーの項目の

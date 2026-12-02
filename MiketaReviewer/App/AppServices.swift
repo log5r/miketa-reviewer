@@ -1,5 +1,6 @@
 import Foundation
 import ProcessKit
+import WorkspaceKit
 
 /// アプリ全体で 1 つだけ共有するサービス（設計書 2.2）。
 ///
@@ -15,10 +16,14 @@ final class AppServices {
     /// 解決済みのシェル環境（設計書 4.2）。子プロセスを起動する部品（フェーズ 2 の git、フェーズ 3 のエージェントの CLI）は
     /// これを受け取り、起動のたびに `resolved()` を await する。取得は `AppDelegate` が起動直後に始める
     let shellEnvironment: ShellEnvironment
+    /// 信頼の記録（T05、設計書 7.3）。すべてのウィンドウで共有する
+    let trustStore: WorkspaceTrustStore
 
-    init(userDefaults: UserDefaults, shellEnvironment: ShellEnvironment) {
+    /// - Parameter stateStorage: 状態の保存先。信頼の記録（`trust.json`）もここに置く
+    init(userDefaults: UserDefaults, shellEnvironment: ShellEnvironment, stateStorage: StateStorage) {
         self.userDefaults = userDefaults
         settings = AppSettings(userDefaults: userDefaults)
         self.shellEnvironment = shellEnvironment
+        trustStore = WorkspaceTrustStore(storage: stateStorage)
     }
 }

@@ -9,11 +9,15 @@ import os
 /// 同じフォルダかどうかは、シンボリックリンクを解決したうえで `fileResourceIdentifierKey` で比べる。
 ///
 /// ウィンドウごとに状態の読み書き（`WorkspaceStateKeeper`）を作り、状態を読んでレイアウトを当ててから出す（WS-05）。
+/// 信頼の記録も出す前に読み、記録がなければ出した後に確認する（WS-07。設計書 2.2）。どの入口から開いても
+/// `openWorkspace(at:)` か `restoreWorkspace(at:)` を通るので、確認を省く経路はない。
 final class WorkspaceWindowManager {
     /// 管理しているウィンドウ（開いた順）
     private(set) var windowControllers: [WorkspaceWindowController] = []
     /// 状態の保存先（設計書 7.1、7.2）
     let stateStorage: StateStorage
+    /// 信頼の扱い（WS-07、設計書 2.2）
+    let trustPolicy: WorkspaceTrustPolicy
 
     /// ウィンドウを前面に出す処理。テストでは画面に出さない処理に差し替える
     private let presentWindow: @MainActor (WorkspaceWindowController) -> Void
@@ -25,9 +29,11 @@ final class WorkspaceWindowManager {
 
     init(
         stateStorage: StateStorage,
+        trustPolicy: WorkspaceTrustPolicy,
         presentWindow: @escaping @MainActor (WorkspaceWindowController) -> Void = WorkspaceWindowManager.showWindow
     ) {
         self.stateStorage = stateStorage
+        self.trustPolicy = trustPolicy
         self.presentWindow = presentWindow
     }
 
@@ -35,6 +41,7 @@ final class WorkspaceWindowManager {
     ///
     /// 新しいウィンドウは、状態を読んでレイアウトを当ててから出す。同じフォルダの判定とウィンドウの登録は
     /// 最初の待ちの前に済ませるので、読み込みの間に同じフォルダを開いても、ウィンドウは 1 つのまま。
+    /// 信頼の記録がなければ、出した後に確認をシートで出す（確認中に開き直しても 2 つ目は出さない）。
     ///
     /// - Throws: `WorkspaceFolder.ResolutionError`（フォルダでない、存在しない、ファイル URL でない）
     @discardableResult
@@ -42,14 +49,16 @@ final class WorkspaceWindowManager {
         let controller = try windowController(forOpening: url)
         await controller.prepare()
         presentWindow(controller)
+        controller.requestTrustDecisionIfNeeded()
         return controller
     }
 
     /// AppKit の復元（`WorkspaceWindowRestoration`）から呼ぶ。状態を当てたウィンドウを返し、前面には出さない
-    /// （AppKit が出す。しまってあったウィンドウは出さない）。
+    /// （AppKit が出す。しまってあったウィンドウは出さない）。信頼の記録がなければ、ウィンドウが画面に出たときに確認する。
     func restoreWorkspace(at url: URL) async throws(WorkspaceFolder.ResolutionError) -> WorkspaceWindowController {
         let controller = try windowController(forOpening: url)
         await controller.prepare()
+        controller.requestTrustDecisionIfNeeded()
         return controller
     }
 
@@ -66,11 +75,17 @@ final class WorkspaceWindowManager {
             // 解決した直後に消えたか、アクセスできなくなった
             throw .unreachable(url)
         }
-        let session = WorkspaceSession(rootURL: folder.url, host: host)
+        // 信頼の記録は正規化パス（WorkspaceID）で照合する（設計書 7.3）
+        let trustBinding: WorkspaceTrustBinding? = switch trustPolicy {
+        case .ask(let store, _): WorkspaceTrustBinding(store: store, workspaceID: folder.workspaceID)
+        case .assumeTrusted: nil
+        }
+        let session = WorkspaceSession(rootURL: folder.url, host: host, trust: trustBinding)
         let controller = WorkspaceWindowController(
             session: session,
             folderIdentity: folder.identity,
-            stateKeeper: WorkspaceStateKeeper(storage: stateStorage, workspaceID: folder.workspaceID)
+            stateKeeper: WorkspaceStateKeeper(storage: stateStorage, workspaceID: folder.workspaceID),
+            trustPolicy: trustPolicy
         )
         controller.onClose = { [weak self] closed in
             self?.windowDidClose(closed)

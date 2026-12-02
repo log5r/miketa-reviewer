@@ -1,5 +1,6 @@
 import AppKit
 import WorkspaceKit
+import os
 
 /// 1 つのワークスペース（フォルダ）のウィンドウ（設計書 2.2）。
 ///
@@ -8,6 +9,9 @@ import WorkspaceKit
 ///
 /// ウィンドウの状態（WS-05）は `stateKeeper` が読み書きする。`prepare()` で状態を読んでレイアウトを当ててから、
 /// ウィンドウを出す。AppKit の復元に記録するのはフォルダの正規化パスだけ（`encodeRestorableState(with:)`）。
+///
+/// 信頼の状態（WS-07）も `prepare()` で読み、制限モードの表示を当てる。記録がなければ、ウィンドウが画面に出てから
+/// 確認をシートで出す（`requestTrustDecisionIfNeeded()`。設計書 2.2）。
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     /// UI テストでワークスペースのウィンドウを探すための識別子（NFR-09）
     static let windowAccessibilityIdentifier = "workspace-window"
@@ -27,14 +31,22 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     let splitViewController: WorkspaceSplitViewController
     /// ツールバーの delegate（`NSToolbar` は delegate を弱く参照するので、ここで保持する）
     let toolbar: WorkspaceToolbar
+    /// 信頼の扱い（WS-07）
+    let trustPolicy: WorkspaceTrustPolicy
 
     /// 新しいウィンドウの中身の大きさ
     static let defaultContentSize = NSSize(width: 1100, height: 720)
 
-    init(session: WorkspaceSession, folderIdentity: WorkspaceFolder.Identity, stateKeeper: WorkspaceStateKeeper) {
+    init(
+        session: WorkspaceSession,
+        folderIdentity: WorkspaceFolder.Identity,
+        stateKeeper: WorkspaceStateKeeper,
+        trustPolicy: WorkspaceTrustPolicy
+    ) {
         self.session = session
         self.folderIdentity = folderIdentity
         self.stateKeeper = stateKeeper
+        self.trustPolicy = trustPolicy
         splitViewController = WorkspaceSplitViewController(
             navigator: NavigatorViewController(navigators: NavigatorDescriptor.available(for: session)),
             editorArea: EditorAreaViewController(),
@@ -74,6 +86,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) is not supported")
     }
 
+    isolated deinit {
+        trustObservation?.cancel()
+    }
+
     /// タイトルにフォルダの表示名を、`representedURL` にフォルダを設定する。
     /// `representedURL` によってプロキシアイコン（⌘クリックでパスのメニュー、ドラッグ）が付く（WS-03）。
     private static func applyTitle(of folder: URL, to window: NSWindow) {
@@ -87,14 +103,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private(set) var isPrepared = false
     private var preparation: Task<Void, Never>?
 
-    /// 状態を読み、レイアウトを当てて、以後の変化を保存するようにする。ウィンドウを出す前に呼ぶ。
-    /// 2 回目以降の呼び出しは、最初の準備が終わるのを待つだけ。
+    /// 状態と信頼の記録を読み、レイアウトと制限モードの表示を当てて、以後の変化を保存するようにする。
+    /// ウィンドウを出す前に呼ぶ。2 回目以降の呼び出しは、最初の準備が終わるのを待つだけ。
     func prepare() async {
         if preparation == nil {
             preparation = Task { [weak self, stateKeeper, splitViewController] in
                 await stateKeeper.load()
                 splitViewController.apply(stateKeeper.windowState.layout)
                 splitViewController.onLayoutChange = { [weak self] in self?.recordLayout() }
+                await self?.prepareTrust()
             }
         }
         await preparation?.value
@@ -105,6 +122,101 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private func recordLayout() {
         stateKeeper.update { state in
             splitViewController.captureLayout(into: &state.layout)
+        }
+    }
+
+    // MARK: - 信頼確認と制限モード（WS-07、設計書 2.2）
+
+    /// 確認を出す必要がある（未確認のまま、まだ確認を出していない）
+    private(set) var needsTrustDecision = false
+    /// 確認のシート（初めて開くときか、信頼済みに切り替えるとき）を出している
+    private(set) var isPresentingTrustPrompt = false
+    private var trustObservation: Task<Void, Never>?
+    private static let trustLogger = Logger(subsystem: AppLog.subsystem, category: "App.trust")
+
+    /// 信頼の記録を読む（DEBUG の `.assumeTrusted` では信頼済みにする）。制限モードの表示を当て、以後の変化を購読する
+    private func prepareTrust() async {
+        switch trustPolicy {
+        case .ask:
+            await session.loadTrust()
+        case .assumeTrusted:
+            // 記録の読み書き先を持たないセッションなので、メモリ上だけで変わり、失敗しない
+            try? await session.decideTrust(.trusted)
+        }
+        trustDidChange(session.trust)
+        observeTrust()
+    }
+
+    /// `session.trust` の変化を受けて、制限モードの表示を切り替える（設計書 2.4）。購読はウィンドウを閉じるときに止める
+    private func observeTrust() {
+        guard trustObservation == nil else { return }
+        let session = session
+        trustObservation = Task { [weak self] in
+            for await trust in Observations({ session.trust }) {
+                guard let self else { return }
+                self.trustDidChange(trust)
+            }
+        }
+    }
+
+    private func trustDidChange(_ trust: WorkspaceTrust) {
+        toolbar.setRestrictedModeIndicatorVisible(trust != .trusted)
+        if trust != .undetermined {
+            needsTrustDecision = false
+        }
+    }
+
+    /// 未確認なら、確認をシートで出す。ウィンドウが画面に出ていなければ保留し、出たときに出す。
+    /// `openWorkspace(at:)` はウィンドウを前面に出した後、`restoreWorkspace(at:)` は状態を当てた後に呼ぶ。
+    func requestTrustDecisionIfNeeded() {
+        guard case .ask = trustPolicy, session.trust == .undetermined else { return }
+        needsTrustDecision = true
+        presentPendingTrustPromptIfPossible()
+    }
+
+    /// 保留している確認を、出せるなら出す
+    private func presentPendingTrustPromptIfPossible() {
+        guard needsTrustDecision, !isPresentingTrustPrompt, session.trust == .undetermined,
+              case .ask(_, let prompter) = trustPolicy,
+              let window, prompter.canPresent(on: window)
+        else { return }
+        isPresentingTrustPrompt = true
+        let folderName = window.title
+        Task {
+            let decision = await prompter.askForDecision(folderName: folderName, on: window)
+            isPresentingTrustPrompt = false
+            // ボタンで選ばれなかったら記録しない。未確認のまま、次に開くときにまた確認する
+            guard let decision else { return }
+            needsTrustDecision = false
+            await decide(decision)
+        }
+    }
+
+    /// ツールバーの制限モードの表示と、ファイル > フォルダを信頼… の受け手。確認してから信頼済みにする
+    @objc func trustWorkspace(_ sender: Any?) {
+        guard canSwitchToTrusted, case .ask(_, let prompter) = trustPolicy, let window else { return }
+        isPresentingTrustPrompt = true
+        let folderName = window.title
+        Task {
+            let confirmed = await prompter.confirmTrust(folderName: folderName, on: window)
+            isPresentingTrustPrompt = false
+            guard confirmed else { return }
+            needsTrustDecision = false
+            await decide(.trusted)
+        }
+    }
+
+    /// 信頼済みに切り替えられるか（制限モードか未確認で、確認のシートを出していない）
+    var canSwitchToTrusted: Bool {
+        !session.isTrusted && !isPresentingTrustPrompt
+    }
+
+    /// 判定を記録する。記録に失敗しても、このウィンドウでは選んだとおりにする（ログに残し、知らせない）
+    private func decide(_ decision: TrustDecision) async {
+        do {
+            try await session.decideTrust(decision)
+        } catch {
+            Self.trustLogger.error("Could not record the trust decision: \(String(describing: error), privacy: .private)")
         }
     }
 
@@ -119,8 +231,29 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        trustObservation?.cancel()
+        trustObservation = nil
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
         stateKeeper.saveNow()
         onClose?(self)
+    }
+
+    /// 復元や、しまってあったウィンドウが画面に出たときに、保留している信頼の確認を出す
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        presentPendingTrustPromptIfPossible()
+    }
+
+    func windowDidBecomeMain(_ notification: Notification) {
+        presentPendingTrustPromptIfPossible()
+    }
+}
+
+extension WorkspaceWindowController: NSMenuItemValidation {
+    /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(trustWorkspace(_:)) {
+            return canSwitchToTrusted
+        }
+        return true
     }
 }

@@ -12,7 +12,8 @@ final class WorkspaceStatePersistenceTests {
     private let storage: StateStorage
     /// `presentWindow` に渡されたウィンドウと、そのときのサイドバー
     private var presented: [(controller: WorkspaceWindowController, sidebar: PaneLayout)] = []
-    private lazy var manager = WorkspaceWindowManager(stateStorage: storage) { [unowned self] controller in
+    // 信頼確認は WorkspaceTrustTests で確かめる
+    private lazy var manager = WorkspaceWindowManager(stateStorage: storage, trustPolicy: .assumeTrusted) { [unowned self] controller in
         var layout = WindowLayout()
         controller.splitViewController.captureLayout(into: &layout)
         presented.append((controller, layout.sidebar ?? PaneLayout(isCollapsed: false)))
@@ -54,7 +55,8 @@ final class WorkspaceStatePersistenceTests {
             // セッションは始めない（監視も一覧もしない）
             session: WorkspaceSession(rootURL: folder.url, host: try LocalWorkspaceHost(folder: folder.url)),
             folderIdentity: folder.identity,
-            stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID)
+            stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID),
+            trustPolicy: .assumeTrusted
         )
         looseControllers.append(controller)
         return controller

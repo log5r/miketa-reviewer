@@ -102,6 +102,13 @@ struct MainMenuBuilder {
             action: #selector(AppDelegate.openFolder(_:)), key: "o"
         )
         menu.addItem(.separator())
+        // 受け手はワークスペースのウィンドウ。制限モード（未確認を含む）のときだけ有効（WS-07、設計書 2.2）。
+        // 使う機会が少ないので、ショートカットは付けない
+        menu.addItem(
+            title: String(localized: "Trust Folder…", comment: "File menu item that switches the folder from Restricted Mode to trusted"),
+            action: #selector(WorkspaceWindowController.trustWorkspace(_:))
+        )
+        menu.addItem(.separator())
         // タブができるまでは標準どおりウィンドウを閉じる。⌘W と ⇧⌘W の規則（ED-01）は T12 で入れる
         menu.addItem(
             title: String(localized: "Close", comment: "File menu item"),

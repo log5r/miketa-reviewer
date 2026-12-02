@@ -45,6 +45,17 @@
         }
       }
     },
+    "Cancel" : {
+      "comment" : "Button that closes an alert without doing anything",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャンセル"
+          }
+        }
+      }
+    },
     "Close" : {
       "comment" : "File menu item",
       "localizations" : {
@@ -85,6 +96,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "削除"
+          }
+        }
+      }
+    },
+    "Do you trust the files in “%@”?" : {
+      "comment" : "Title of the alert shown when a folder is opened for the first time. The argument is the folder name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”内のファイルを信頼しますか？"
           }
         }
       }
@@ -177,6 +199,28 @@
         }
       }
     },
+    "If you trust this folder, MiketaReviewer runs Git in it and lets you start coding agent sessions. Files in the folder, such as Git hooks and configuration, agent hooks, and MCP server settings, can then run any command automatically. Even reading the Git status can run them." : {
+      "comment" : "Explanation in the trust alerts of what trusting a folder allows",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダを信頼すると、MiketaReviewer はこのフォルダで Git を実行し、コーディングエージェントのセッションを開始できるようにします。このとき、Git のフックや設定、エージェントのフック、MCP サーバーの設定など、フォルダ内のファイルによって任意のコマンドが自動で実行されることがあります。Git の状態を読み取るだけでも実行されることがあります。"
+          }
+        }
+      }
+    },
+    "In Restricted Mode, you can view and edit files, but MiketaReviewer doesn’t run Git, and you can’t start agent sessions. You can trust the folder later from the toolbar or the File menu." : {
+      "comment" : "Explanation of Restricted Mode in the alert shown when a folder is opened for the first time",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "制限モードでは、ファイルの閲覧と編集はできますが、MiketaReviewer は Git を実行せず、エージェントのセッションも開始できません。あとからツールバーか「ファイル」メニューでフォルダを信頼できます。"
+          }
+        }
+      }
+    },
     "Line Numbers" : {
       "comment" : "Accessibility label of the editor's line number gutter",
       "localizations" : {
@@ -243,6 +287,17 @@
         }
       }
     },
+    "Open in Restricted Mode" : {
+      "comment" : "Default button of the alert shown when a folder is opened for the first time",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "制限モードで開く"
+          }
+        }
+      }
+    },
     "Open…" : {
       "comment" : "File menu item that opens a folder",
       "localizations" : {
@@ -283,6 +338,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "やり直す"
+          }
+        }
+      }
+    },
+    "Restricted Mode" : {
+      "comment" : "Toolbar item shown while the folder is open in Restricted Mode",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "制限モード"
           }
         }
       }
@@ -349,6 +415,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "操作を完了できませんでした。"
+          }
+        }
+      }
+    },
+    "This folder is open in Restricted Mode. MiketaReviewer doesn’t run Git, and you can’t start agent sessions. Click to trust the folder." : {
+      "comment" : "Tooltip of the Restricted Mode toolbar item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダは制限モードで開いています。MiketaReviewer は Git を実行せず、エージェントのセッションも開始できません。クリックするとフォルダを信頼できます。"
+          }
+        }
+      }
+    },
+    "Trust" : {
+      "comment" : "Button in the trust alerts that trusts the folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信頼する"
+          }
+        }
+      }
+    },
+    "Trust Folder…" : {
+      "comment" : "File menu item that switches the folder from Restricted Mode to trusted",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを信頼…"
+          }
+        }
+      }
+    },
+    "Trust “%@”?" : {
+      "comment" : "Title of the alert shown before switching a folder from Restricted Mode to trusted. The argument is the folder name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を信頼しますか？"
           }
         }
       }

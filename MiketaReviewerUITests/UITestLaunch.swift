@@ -8,6 +8,7 @@ import XCTest
 /// 前回のウィンドウの状態は `-ApplePersistenceIgnoreState YES` で読まない（AppKit は既存の状態に触れず、
 /// 新しい状態を一時的な場所に書く。設計書 10.2）。
 /// ログインシェルは `-MiketaResolveShellEnvironment NO` で実行しない。
+/// 信頼確認（WS-07）で止まらないよう、既定で `-MiketaTrustWorkspaces YES` を付ける。信頼確認を確かめるテストだけが外す。
 /// テストの終わりに、アプリを終了して一時ディレクトリを消す。
 ///
 /// 一時ディレクトリは UI テストのランナーの一時ディレクトリに作る。ランナーはサンドボックスの中で動くので、
@@ -50,7 +51,10 @@ final class UITestLaunch {
     }
 
     /// 起動引数を設定したアプリ。`folders` を指定した順に開く（既定は `workspaceFolder` を 1 回）。
-    func makeApplication(opening folders: [String]? = nil) -> XCUIApplication {
+    ///
+    /// - Parameter trustingWorkspaces: 真（既定）なら、開くフォルダをすべて信頼済みとして扱い、信頼確認を出さない。
+    ///   偽なら、通常の起動と同じく記録を読み、記録がなければ確認を出す（記録は `stateDirectory` の `trust.json`）
+    func makeApplication(opening folders: [String]? = nil, trustingWorkspaces: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         var arguments = [
             "-ApplePersistenceIgnoreState", "YES",
@@ -59,12 +63,20 @@ final class UITestLaunch {
             // ユーザーのログインシェルと rc を実行しない
             "-MiketaResolveShellEnvironment", "NO",
         ]
+        if trustingWorkspaces {
+            arguments += ["-MiketaTrustWorkspaces", "YES"]
+        }
         for folder in folders ?? [workspaceFolder.path(percentEncoded: false)] {
             arguments += ["-MiketaOpenFolder", folder]
         }
         app.launchArguments = arguments
         application = app
         return app
+    }
+
+    /// 状態の保存先の信頼の記録（設計書 7.3）
+    var trustRecordsFile: URL {
+        stateDirectory.appending(path: "trust.json", directoryHint: .notDirectory)
     }
 
     /// 状態の保存先に書かれた `window-state.json`（ワークスペースごと）

@@ -23,12 +23,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     init(configuration: AppLaunchConfiguration) {
         self.configuration = configuration
+        stateStorage = configuration.makeStateStorage()
         services = AppServices(
             userDefaults: configuration.makeUserDefaults(),
-            shellEnvironment: configuration.makeShellEnvironment()
+            shellEnvironment: configuration.makeShellEnvironment(),
+            stateStorage: stateStorage
         )
-        stateStorage = configuration.makeStateStorage()
-        windowManager = WorkspaceWindowManager(stateStorage: stateStorage)
+        windowManager = WorkspaceWindowManager(
+            stateStorage: stateStorage,
+            trustPolicy: configuration.trustPolicy(store: services.trustStore)
+        )
         super.init()
     }
 

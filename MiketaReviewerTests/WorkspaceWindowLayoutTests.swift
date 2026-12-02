@@ -29,7 +29,8 @@ final class WorkspaceWindowLayoutTests {
         let storage = StateStorage(rootURL: temporaryDirectory.appending(path: "State", directoryHint: .isDirectory))
         let controller = WorkspaceWindowController(
             session: session, folderIdentity: folder.identity,
-            stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID)
+            stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID),
+            trustPolicy: .assumeTrusted
         )
         controllers.append(controller)
         return controller
@@ -158,7 +159,10 @@ final class WorkspaceWindowLayoutTests {
         #expect(toolbar === controller.toolbar.toolbar)
         #expect(toolbar.delegate === controller.toolbar)
         #expect(window.toolbarStyle == .unified)
-        #expect(toolbar.items.map(\.itemIdentifier) == [.toggleSidebar, .sidebarTrackingSeparator])
+        // 状態の表示（制限モード）は並びに入っているが、信頼済みのウィンドウでは隠れている
+        #expect(toolbar.items.map(\.itemIdentifier) == [
+            .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, WorkspaceToolbar.restrictedModeItemIdentifier,
+        ])
 
         // サイドバーの切り替えは、表示メニューの項目と同じセレクタをレスポンダチェーンへ送る
         let toggle = try #require(toolbar.items.first { $0.itemIdentifier == .toggleSidebar })
@@ -177,9 +181,12 @@ final class WorkspaceWindowLayoutTests {
         let toolbar = WorkspaceToolbar(hasInspector: true)
 
         #expect(toolbar.itemIdentifiers == [
-            .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, .inspectorTrackingSeparator, .toggleInspector,
+            .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, WorkspaceToolbar.restrictedModeItemIdentifier,
+            .inspectorTrackingSeparator, .toggleInspector,
         ])
-        #expect(WorkspaceToolbar(hasInspector: false).itemIdentifiers == [.toggleSidebar, .sidebarTrackingSeparator])
+        #expect(WorkspaceToolbar(hasInspector: false).itemIdentifiers == [
+            .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, WorkspaceToolbar.restrictedModeItemIdentifier,
+        ])
     }
 
     // MARK: - 表示メニュー
