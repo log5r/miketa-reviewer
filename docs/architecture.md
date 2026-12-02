@@ -306,6 +306,57 @@ public enum FileTreeOrdering { public static func areInIncreasingOrder(_ lhs: St
 - `NSOutlineView` のデータソースは、モデルの今の状態でなく、最後に反映した写しの `children(of:)` から答える。購読が値を受け取るまでの間にモデルが変わっても、行の操作とデータソースが食い違わないためである。
 - 差は、写しが持つ子の配列と、各項目が持つ追加・削除・更新の番号から求める。親ごとの配列は写しの間で共有されるので、写しは読み込み済みの階層の数だけの費用で取れ、差は変わった階層の子の数に比例する。1 回の更新で複数の階層が変わっても、親ごとの操作は互いの添字に影響しない。消えた階層の配下は、親の削除に含まれるので個別には出さない。
 
+ファイルツリーの UI（T08、アプリ）:
+
+- `FileNavigatorViewController` が、`NSScrollView` と view-based の `NSOutlineView` のサブクラス `FileTreeOutlineView` を持つ。標準のサイドバーの見た目にする: `style = .sourceList`、`rowSizeStyle = .default`（行の高さとアイコンの大きさはシステム設定のサイドバーのアイコンの大きさに従う）、見出しなし、列は 1 つ、セルは `NSTableCellView`（アイコンと名前。名前は中央を省略）。独自の描画はしない。複数選択を許す（FT-02 の操作と、パスのコピー・Finder に表示・Quick Look の対象）。
+- 項目は `FileTreeNode`。ルートは行にせず、ルートの子を最上位の行にする。データソースは最後に反映した写し（`FileTreeSnapshot`）の `children(of:)` から答え、`isItemExpandable` は `FileTreeNode.isExpandable` を返す。最初の表示だけ `reloadData()` し、写しで展開している項目を浅いものから `expandItem` する。以後は差の反映だけで行を変え、`reloadData()` を使わない。
+- 展開と折りたたみはモデルを通す。ユーザーの操作（三角、→←キー、ダブルクリック）では、`outlineView(_:shouldExpandItem:)`／`shouldCollapseItem` で `false` を返して `fileTree.expand`／`collapse` を呼ぶ。行の展開と折りたたみは、差の `expanded`／`collapsed` を反映するときに行う（反映中は `true` を返す）。こうすると `NSOutlineView` の展開状態が常に反映した写しと一致し、展開した後に読み終えた子が差の挿入として入る。Option クリックによる配下の一括展開はしない（読み込み前の子は展開できないため）。
+- 差を行の操作に写す部分（`FileTreeRowUpdate`）は、`NSOutlineView` に触れない純粋な関数にしてテストする。出力は操作の列（折りたたみ、親ごとの削除・挿入・再読込、展開）で、ルートを親とする操作は親を nil にする。適用は、データソースの写しを新しいものに差し替えてから、折りたたみ、`beginUpdates`、削除・挿入・再読込、`endUpdates`、展開の順に行う。外部の変化が続いても行が揺れないよう、アニメーションは付けない。
+- 選択: 残った項目の選択は、`NSOutlineView` の挿入と削除が保つ。消えた項目は選択から外れる。折りたたんだ階層の中に選択があれば、折りたたんだ項目を選ぶ（Finder と同じ）。プログラムによる選択の変化では、開く要求を出さない。
+- スクロール位置: 反映の前に、見えている行の項目と表示位置を覚える。反映の後に、そのうち最初に残っている項目が同じ表示位置に来るようにスクロールし直す。見ている位置より上で行が増減しても、見ている行が動かない。
+- アイコン: `NSWorkspace.icon(for: UTType)` で、種類（ディレクトリ、拡張子から求めた UTType、壊れたリンク、その他）ごとにキャッシュする。パスを渡す `icon(forFile:)` はディスクを読むので使わない。取るのはセルを作るとき（見えている行）だけ。Finder でフォルダに設定した独自のアイコンは出さない。
+- 開く要求（下記）: シングルクリックはプレビュー、ダブルクリックと ⌘↓（Finder の「開く」）は固定。フォルダのダブルクリックは展開と折りたたみ。キーボードで選択を移したとき（矢印、タイプして選択）は、キーを離して 0.1 秒、選択が変わらなければプレビューの要求を出す（仕様 ED-10、計画 8 章 E1）。キーを離したことは、選択を移してから要求を出すまでの間だけ置くアプリ内のイベントモニタ（`NSEvent.addLocalMonitorForEvents`）で受ける。受け取れなかったとき（キーを押したままほかのアプリに切り替えたなど）は、最後のキー入力から 1 秒で出す。複数選択では出さない。時期の判定は時刻を引数で受け取る値型（`KeyboardSelectionSettling`）にしてテストする。
+- コマンド（2.1）: 受け手は `FileNavigatorViewController`。メインメニューとコンテキストメニューで同じセレクタを使う。対象は、コンテキストメニューからは Finder と同じく「クリックした行が選択に含まれていれば選択全体、含まれていなければクリックした行だけ」、メインメニューからは選択。対象がなければ無効。複数のときは表示順に扱う。
+
+| コマンド | メニュー | ショートカット | セレクタ | 複数のとき |
+|---|---|---|---|---|
+| Finder に表示 | ファイル | ⌥⌘R | `showInFinder(_:)` | すべてを選択した状態で表示（`NSWorkspace.activateFileViewerSelecting`。AppleScript は使わない。仕様 10.8） |
+| クイックルック | ファイル | ⌘Y（ツリーでは Space も） | `toggleQuickLook(_:)` | すべてを並べる |
+| パスをコピー | 編集 | ⌥⌘C | `copyPath(_:)` | 改行で区切る（末尾に改行を付けない） |
+| 相対パスをコピー | 編集 | ⌥⇧⌘C | `copyRelativePath(_:)` | 同上 |
+
+- 絶対パスは、ルートの正規化パス（`LocalWorkspaceHost.rootPath`）と相対パスの文字列をつなぐ（3.5）。相対パスは `WorkspacePath.description`。ペーストボードと Finder に表示の処理は、アプリが `FileCommandEnvironment` として `WorkspaceWindowManager` から渡す。テストは名前つきの専用のペーストボードと、Finder を開かない処理を渡す。
+- 固定で開くコマンドのメニュー項目（ファイル > 「タブで開く」など）とコンテキストメニューの項目は、受け手ができる T11 で足す。T08 では、セレクタ `openInTab(_:)` を `FileNavigatorViewController` に置き、⌘↓ とダブルクリックから呼ぶ。
+- Quick Look: `QLPreviewPanel` の制御は、レスポンダチェーンにいる `FileNavigatorViewController` が受ける（`acceptsPreviewPanelControl(_:)`）。項目は対象のファイル URL。パネルが開いている間の矢印キーはパネルの delegate からアウトラインに渡し、選択が変わったら `reloadData()` する。
+- アクセシビリティ: アウトラインのラベルは「ファイル」、識別子は `file-tree`。行（`NSTableRowView`）の識別子は、項目の相対パスの文字列にする（UI テストが相対パスで行を引けるように）。
+
+ファイルを開く要求（T08）:
+
+```swift
+/// ファイルを開く要求。出す側（ツリー、クイックオープン、検索）は、どのタブに出るかを知らない
+public struct FileOpenRequest: Sendable, Hashable {
+    public enum Presentation: Sendable, Hashable {
+        case preview      // プレビュータブ（ED-10）
+        case pinned       // 固定のタブ
+    }
+    public var path: WorkspacePath
+    public var presentation: Presentation
+    public init(path: WorkspacePath, presentation: Presentation)
+}
+@MainActor public protocol FileOpenRequestHandling: AnyObject {
+    func handleOpenRequest(_ request: FileOpenRequest)
+}
+// WorkspaceSession に足す
+public weak var fileOpenHandler: (any FileOpenRequestHandling)?   // 受け手。1 つだけで、弱く持つ
+public func requestOpen(_ request: FileOpenRequest)              // 受け手に渡す。受け手がいなければ捨てる
+```
+
+- 置き場は `WorkspaceSession` にする。ウィンドウの中の部品はどれもセッションを初期化時に受け取る（2.2）ので、ツリー（T08）、クイックオープン（T20）、検索（NAV-02）は、互いを知らずに同じ口から要求を出せる。受け手（T11 の開いている文書の一覧）もセッションに置くモデル（2.4）なので、要求から文書を開くまでをパッケージのテストで確かめられる。アプリ側（レスポンダチェーンのアクション、ウィンドウのコントローラによる中継）に置かないのは、要求が UI の操作でなくモデルへの指示（パスと開き方）であること、クイックオープンのパネルがワークスペースのウィンドウのレスポンダチェーンにないことのためである。
+- 受け手は弱く持つ。受け手がセッションを持っても循環しない。T11 は、開いている文書の一覧を受け手に設定する。受け手がいない間（T08〜T10）は要求を捨てる。出す側は受け手の有無を見ず、受け手がいなくても UI を変えない。
+- 要求は「どのファイルを、どう開くか」だけを伝える。同じファイルが開いていればそのタブを選ぶ、プレビュータブを置き換える、プレビューを固定にする、といった判断は受け手が行う（ED-10、T11）。シングルクリックとダブルクリックでは、同じファイルにプレビュー、固定の順で要求が届く。
+- 開き方を足すとき（検索の結果から行を指定して開くなど）は、項目を既定値つきで足し、既存の呼び出しを変えない。
+- ツリーが要求を出すのは、通常のファイルとファイルへのリンク（`FileKind.file`、`.symbolicLink` で解決先が `.file`）だけである。ディレクトリ、FIFO などの `other`（読むと止まりうる）、壊れたリンクでは出さない。
+
 性能（仕様 NFR-01）:
 
 - 一覧（ホスト）、表示対象の絞り込み、並べ替えは、`@concurrent` の関数でメインアクターの外で行い、メインアクターでは結果を項目に写すことだけをする。読み直しでは、前回の並びを使い、新しい名前だけを並べ替えて二分探索で差し込む（局所化した比較は 10 万項目の全体の並べ替えで 0.3 秒程度かかるため）。
@@ -1001,7 +1052,11 @@ public struct WorkspaceMetadata: PersistedState {     // workspace.json
 }
 public struct WindowState: PersistedState {           // window-state.json（WS-05）
     public var layout: WindowLayout
-    // T08 がツリーの展開、T11 がタブとカーソル・スクロールの位置を、項目として足す
+    public var fileTree: FileTreeState                // T08
+    // T11 がタブとカーソル・スクロールの位置を、項目として足す
+}
+public struct FileTreeState: Codable, Sendable, Equatable {
+    public var expandedPaths: Set<WorkspacePath>     // FileTree.expandedPaths の写し。ルートは含まない
 }
 public struct WindowLayout: Codable, Sendable, Equatable {
     public var selectedNavigator: String?         // ナビゲータの種類（アプリの NavigatorID の rawValue）。nil は既定
@@ -1044,6 +1099,14 @@ extension CoalescingPolicy {
 - `workspace.json` は `load()` のたびに書く。`originalPath` を正規化パスに、`createdAt` をなければ現在に、`lastOpenedAt` を現在にする。
 - 信頼の記録（T05）は `StateFile<TrustRecords>(url: storage.trustFileURL)` で読み書きする（7.3）。項目の足し方と版の規則は上と同じ。
 - パッケージは UserDefaults を読まない。保存先のルートも時計も、呼び出し側が渡す。
+
+ツリーの展開状態（T08、仕様 WS-05）:
+
+- 形式は `"fileTree": {"expandedPaths": ["Sources", "Sources/Core"]}`。相対パスの文字列の配列で、辞書順に並べる（同じ状態から同じファイルができる）。
+- 読むときは要素ごとに確かめ、相対パスとして不正なもの（空、`.`、`..`、先頭の `/`）、ルート、文字列でないものを捨てる。項目がないか配列でなければ空にする。T03 までのファイル（`fileTree` がない）は、展開なしで開く。版は上げない。
+- 復元: `WorkspaceWindowController.prepare()` が状態を読んだ後に、`fileTree.restoreExpandedPaths(_:)` に渡す。存在しなくなったフォルダ（と、展開できない種類に変わったもの）は、親を読んだ時点でモデルが集合から除く（2.5）。UI は何もしない。除いた後の集合が次の保存で書かれる。祖先が折りたたまれているものは、その祖先を展開するまで集合に残る（折りたたんでも配下の展開状態を消さない規則と同じ）。
+- 保存のきっかけ: 復元の後に、ウィンドウのコントローラが `Observations { fileTree.expandedPaths }` を購読し、変わるたびに `stateKeeper.update` で写す。ユーザーの展開と折りたたみ、復元した後の除去、T14・T15 の付け替えは、どれもこの経路で保存される。まとめて書くのは `WorkspaceStateKeeper`。購読を復元の後に始めるのは、読み込む前の空の集合で保存済みの状態を上書きしないためである。購読の Task はウィンドウのコントローラが持ち、閉じるときに止める。
+- ツリーの選択とスクロール位置は保存しない（WS-05）。
 
 ### 7.3 信頼の記録の API（T05）
 
@@ -1397,6 +1460,7 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 | `-MiketaResolveShellEnvironment` | `YES` / `NO`（既定 `YES`） | `NO` ならログインシェルを実行せず、アプリの環境をシェル環境として使う（4.2 の `init(fixed:)`）。UI テストはユーザーの rc を実行しないよう `NO` を渡す | T23 |
 | `-MiketaTrustWorkspaces` | `YES` / `NO` | `YES` なら、開くフォルダをすべて信頼済みとして扱う（2.2 の `.assumeTrusted`）。確認を出さず、信頼の記録を読み書きしない | T05 |
 | `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダ（2.2）を、ユーザーの最近使った項目（`NSDocumentController`）でなく、そのファイルに読み書きする。中身はフォルダの絶対パスの JSON の配列（新しい順）。ファイルがなければ空の一覧 | T04 |
+| `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピー（FT-05）などで、一般のペーストボードの代わりにその名前のペーストボードに書く。UI テストがユーザーのクリップボードに触れないため | T08 |
 
 - `UITestLaunch` は既定で `-MiketaTrustWorkspaces YES` を付け、信頼確認で止まらないようにする。信頼確認を確かめる UI テストだけが外す。
 - UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。また、ユーザーのログインシェルと rc を実行しないよう `-MiketaResolveShellEnvironment NO` を渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。`UITestLaunch` は `-MiketaRecentFoldersFile` を常に渡し、ユーザーの最近使った項目に記録させない。最近のフォルダから開くテストは、このファイルに一覧を書いてから起動する。
@@ -1441,6 +1505,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 監視を始められないとき | `WatchStatus.unavailable`（2.5）のとき、ツリーは読めるが自動では更新されない。利用者への知らせ方は仕様にない | 未決（開発者に確認）。モデルは状態として持つだけにしている |
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
+| フォルダの一覧の失敗（2.5） | 権限がないなどで一覧を読めなかったフォルダ（`FileTreeNode.loadError`）を、ツリーでどう見せるか | 未決（開発者に確認）。T08 では子のない展開したフォルダとして出すだけにしている |
 | 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。判定はモデルにあり、開き方は T11 で決める |
 | csh のシェル環境（4.2） | csh と tcsh は子プロセスに 3 以上の記述子を渡さない（実機）ので、仕様 10.8 の「専用の fd で受ける」が使えない | 暫定で標準出力を乱数の印で挟んで受ける（開発者に確認）。案はほかに、名前付きの一時ファイルへ書かせる、csh では取得せずに退避する。暫定の方法では標準出力と標準エラーがパイプなので、rc が出力を向け直さずに起動した常駐プロセスは、シェルが終わった後に書くと SIGPIPE で終わる（4.2。ほかのシェルでは `/dev/null` に向けて避けている） |
 | nu と fish のシェル環境（4.2） | 開発機に nu と fish がなく、表の引数で実際に取得できるかを確かめていない。nu の `-e` と標準入力が `/dev/null` の組み合わせ、nu と fish から起動した子プロセスに記述子 63 が渡るか | 未確認。自動のテストは偽のシェルで引数だけを確かめる |
