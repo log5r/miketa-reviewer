@@ -1,0 +1,192 @@
+import AppKit
+
+/// メインメニューをコードで組み立てる（設計書 2.1、NFR-08）。
+///
+/// 項目は target を nil にしてレスポンダチェーンへ送り、有効・無効は受け手の `validateMenuItem(_:)` で決める。
+/// 次の項目は AppKit が自動で足すので、ここでは足さない（重複させない）。
+/// - 「編集」の自動入力、音声入力、絵文字と記号、作文ツール
+/// - 「表示」のタブバーの項目（「フルスクリーンにする」は明示的に置き、AppKit に足させない）
+/// - 「ウインドウ」のウインドウの一覧、タブとタイル表示の項目
+/// - 「ヘルプ」の検索欄
+///
+/// 項目はタスクごとに足す。まだ働かない項目（設定、ヘルプ、検索など）は置かない。
+struct MainMenuBuilder {
+    /// 組み立てたメニューと、`NSApplication` に知らせる特別なメニュー。
+    struct MainMenu {
+        let menu: NSMenu
+        let servicesMenu: NSMenu
+        let windowsMenu: NSMenu
+        let helpMenu: NSMenu
+    }
+
+    /// メニューに出すアプリの名前
+    var appName: String
+
+    init(appName: String = MainMenuBuilder.defaultAppName) {
+        self.appName = appName
+    }
+
+    /// バンドルの表示名。なければプロセス名
+    static var defaultAppName: String {
+        let info = Bundle.main.localizedInfoDictionary ?? Bundle.main.infoDictionary ?? [:]
+        return (info["CFBundleDisplayName"] as? String)
+            ?? (info["CFBundleName"] as? String)
+            ?? ProcessInfo.processInfo.processName
+    }
+
+    /// メニューを組み立てて `app` に設定する。
+    @discardableResult
+    func install(in app: NSApplication) -> MainMenu {
+        let mainMenu = build()
+        app.mainMenu = mainMenu.menu
+        app.servicesMenu = mainMenu.servicesMenu
+        app.windowsMenu = mainMenu.windowsMenu
+        app.helpMenu = mainMenu.helpMenu
+        return mainMenu
+    }
+
+    /// メニューを組み立てる。`NSApplication` には設定しない。
+    func build() -> MainMenu {
+        let servicesMenu = NSMenu(title: String(localized: "Services", comment: "Menu title"))
+        let windowsMenu = makeWindowMenu()
+        let helpMenu = NSMenu(title: String(localized: "Help", comment: "Menu title"))
+
+        let menu = NSMenu(title: "")
+        menu.addSubmenuItem(makeAppMenu(servicesMenu: servicesMenu))
+        menu.addSubmenuItem(makeFileMenu())
+        menu.addSubmenuItem(makeEditMenu())
+        menu.addSubmenuItem(makeViewMenu())
+        menu.addSubmenuItem(windowsMenu)
+        menu.addSubmenuItem(helpMenu)
+        return MainMenu(menu: menu, servicesMenu: servicesMenu, windowsMenu: windowsMenu, helpMenu: helpMenu)
+    }
+
+    // MARK: - 各メニュー
+
+    private func makeAppMenu(servicesMenu: NSMenu) -> NSMenu {
+        // アプリのメニューのタイトルは、メニューバーではアプリ名に置き換わる
+        let menu = NSMenu(title: appName)
+        menu.addItem(
+            title: String(localized: "About \(appName)", comment: "App menu item. The argument is the app name"),
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:))
+        )
+        menu.addItem(.separator())
+        let services = NSMenuItem(title: servicesMenu.title, action: nil, keyEquivalent: "")
+        services.submenu = servicesMenu
+        menu.addItem(services)
+        menu.addItem(.separator())
+        menu.addItem(
+            title: String(localized: "Hide \(appName)", comment: "App menu item. The argument is the app name"),
+            action: #selector(NSApplication.hide(_:)), key: "h"
+        )
+        menu.addItem(
+            title: String(localized: "Hide Others", comment: "App menu item"),
+            action: #selector(NSApplication.hideOtherApplications(_:)), key: "h", modifiers: [.command, .option]
+        )
+        menu.addItem(
+            title: String(localized: "Show All", comment: "App menu item"),
+            action: #selector(NSApplication.unhideAllApplications(_:))
+        )
+        menu.addItem(.separator())
+        menu.addItem(
+            title: String(localized: "Quit \(appName)", comment: "App menu item. The argument is the app name"),
+            action: #selector(NSApplication.terminate(_:)), key: "q"
+        )
+        return menu
+    }
+
+    private func makeFileMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "File", comment: "Menu title"))
+        menu.addItem(
+            title: String(localized: "Open…", comment: "File menu item that opens a folder"),
+            action: #selector(AppDelegate.openFolder(_:)), key: "o"
+        )
+        menu.addItem(.separator())
+        // タブができるまでは標準どおりウィンドウを閉じる。⌘W と ⇧⌘W の規則（ED-01）は T12 で入れる
+        menu.addItem(
+            title: String(localized: "Close", comment: "File menu item"),
+            action: #selector(NSWindow.performClose(_:)), key: "w"
+        )
+        return menu
+    }
+
+    private func makeEditMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "Edit", comment: "Menu title"))
+        menu.addItem(
+            title: String(localized: "Undo", comment: "Edit menu item"),
+            action: Selector(("undo:")), key: "z"
+        )
+        menu.addItem(
+            title: String(localized: "Redo", comment: "Edit menu item"),
+            action: Selector(("redo:")), key: "z", modifiers: [.command, .shift]
+        )
+        menu.addItem(.separator())
+        menu.addItem(
+            title: String(localized: "Cut", comment: "Edit menu item"),
+            action: #selector(NSText.cut(_:)), key: "x"
+        )
+        menu.addItem(
+            title: String(localized: "Copy", comment: "Edit menu item"),
+            action: #selector(NSText.copy(_:)), key: "c"
+        )
+        menu.addItem(
+            title: String(localized: "Paste", comment: "Edit menu item"),
+            action: #selector(NSText.paste(_:)), key: "v"
+        )
+        menu.addItem(
+            title: String(localized: "Delete", comment: "Edit menu item"),
+            action: #selector(NSText.delete(_:))
+        )
+        menu.addItem(
+            title: String(localized: "Select All", comment: "Edit menu item"),
+            action: #selector(NSText.selectAll(_:)), key: "a"
+        )
+        return menu
+    }
+
+    private func makeViewMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "View", comment: "Menu title"))
+        // 明示的に置くと、AppKit は同じ項目を足さず、タイトル（フルスクリーンにする／解除する）を状態に合わせて変える
+        menu.addItem(
+            title: String(localized: "Enter Full Screen", comment: "View menu item"),
+            action: #selector(NSWindow.toggleFullScreen(_:)), key: "f", modifiers: [.command, .control]
+        )
+        return menu
+    }
+
+    private func makeWindowMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "Window", comment: "Menu title"))
+        menu.addItem(
+            title: String(localized: "Minimize", comment: "Window menu item"),
+            action: #selector(NSWindow.performMiniaturize(_:)), key: "m"
+        )
+        menu.addItem(
+            title: String(localized: "Zoom", comment: "Window menu item"),
+            action: #selector(NSWindow.performZoom(_:))
+        )
+        menu.addItem(.separator())
+        menu.addItem(
+            title: String(localized: "Bring All to Front", comment: "Window menu item"),
+            action: #selector(NSApplication.arrangeInFront(_:))
+        )
+        return menu
+    }
+}
+
+private extension NSMenu {
+    /// target を nil にした項目を足す。`key` は小文字で渡し、Shift は `modifiers` で指定する。
+    func addItem(title: String, action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = .command) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        if !key.isEmpty {
+            item.keyEquivalentModifierMask = modifiers
+        }
+        addItem(item)
+    }
+
+    /// `submenu` を開く項目を足す。
+    func addSubmenuItem(_ submenu: NSMenu) {
+        let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        addItem(item)
+    }
+}

@@ -1,16 +1,33 @@
+import AppKit
 import Foundation
 @testable import MiketaReviewer
 import Testing
 import WorkspaceKit
 
-/// プロジェクトの骨組みの配線を確かめるテスト。アプリをホストにして、アプリのモジュールと、
-/// アプリにリンクしたパッケージのモジュールの両方を読み込めることを確かめる。
+/// アプリをホストにしたテストの前提を確かめる。
 @MainActor
 struct MiketaReviewerTests {
+    /// アプリのモジュールと、アプリにリンクしたパッケージのモジュールの両方を読み込める。
     @Test func appModuleAndPackageAreLinked() throws {
-        _ = ContentView()
+        let session = WorkspaceSession(rootURL: URL(filePath: "/private/tmp", directoryHint: .isDirectory))
+        #expect(session.rootURL.lastPathComponent == "tmp")
 
         let id = try WorkspaceID(folder: URL(filePath: "/tmp"))
         #expect(id == WorkspaceID(normalizedPath: "/private/tmp"))
+    }
+
+    /// ホストのアプリは AppKit のライフサイクル（`AppMain` と `AppDelegate`）で動いている。
+    @Test func hostUsesAppDelegate() throws {
+        let delegate = try #require(NSApplication.shared.delegate as? AppDelegate)
+        #expect(delegate.configuration.isUnitTestHost)
+    }
+
+    /// テストのホストでは、起動時にワークスペースのウィンドウを開かず、ユーザーの設定と前回のウィンドウの状態を使わない。
+    @Test func hostDoesNotTouchUserState() throws {
+        let delegate = try #require(NSApplication.shared.delegate as? AppDelegate)
+        #expect(delegate.windowManager.windowControllers.isEmpty)
+        #expect(delegate.configuration.foldersToOpenAtLaunch.isEmpty)
+        #expect(delegate.services.userDefaults !== UserDefaults.standard)
+        #expect(UserDefaults.standard.bool(forKey: "ApplePersistenceIgnoreState"))
     }
 }

@@ -1,0 +1,64 @@
+import Foundation
+
+/// 起動のしかたによって変わる設定。通常の起動、ユニットテストのホストとしての起動、
+/// DEBUG の起動引数（`DebugLaunchOptions`）による起動を区別する。
+struct AppLaunchConfiguration {
+    /// ユニットテスト（`MiketaReviewerTests`）のホストとして起動されたか。
+    ///
+    /// 真のときは、起動時にウィンドウやパネルを出さず、ユーザーの状態（UserDefaults、ウィンドウの復元）を
+    /// 読み書きしない。UI テストで起動されたアプリはテストのホストではないので偽になる。
+    var isUnitTestHost: Bool
+    /// DEBUG ビルドでだけ受け付ける起動引数
+    var debugOptions: DebugLaunchOptions
+
+    /// 現在のプロセスの設定。
+    static func current(environment: [String: String] = ProcessInfo.processInfo.environment) -> AppLaunchConfiguration {
+        AppLaunchConfiguration(
+            isUnitTestHost: isUnitTestHost(environment: environment),
+            debugOptions: .current()
+        )
+    }
+
+    /// テストのホストとして起動されたアプリには、XCTest がテストの構成ファイルの場所を環境変数で渡す。
+    static func isUnitTestHost(environment: [String: String]) -> Bool {
+        environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// 起動時に開くフォルダ。テストのホストでは何も開かない。
+    var foldersToOpenAtLaunch: [URL] {
+        isUnitTestHost ? [] : debugOptions.foldersToOpen
+    }
+
+    /// 設定の保存先。
+    ///
+    /// - テストのホスト: 一時ディレクトリの使い捨てのファイル
+    /// - `-MiketaUserDefaultsPath` の指定あり: そのファイル
+    /// - それ以外: `UserDefaults.standard`
+    func makeUserDefaults() -> UserDefaults {
+        if isUnitTestHost {
+            let file = FileManager.default.temporaryDirectory
+                .appending(path: "MiketaReviewerTestHost-\(UUID().uuidString).plist", directoryHint: .notDirectory)
+            return Self.userDefaults(storedAt: file)
+        }
+        if let file = debugOptions.userDefaultsFile {
+            return Self.userDefaults(storedAt: file)
+        }
+        return .standard
+    }
+
+    /// `file` に保存する UserDefaults。
+    ///
+    /// スイート名に絶対パスを渡すと、そのパスに `.plist` を付けたファイルに保存される（実機、macOS 27.2）。
+    /// そのため、`file` の拡張子 `.plist` を除いてスイート名にする。
+    static func userDefaults(storedAt file: URL) -> UserDefaults {
+        let suitePath = file.pathExtension == "plist"
+            ? file.deletingPathExtension().path(percentEncoded: false)
+            : file.path(percentEncoded: false)
+        // nil になるのはスイート名がアプリのバンドル ID か NSGlobalDomain のときだけで、絶対パスは当たらない。
+        // ユーザーの設定に書き込まないよう、standard に戻さずに止める
+        guard let defaults = UserDefaults(suiteName: suitePath) else {
+            preconditionFailure("UserDefaults suite could not be created for an absolute path")
+        }
+        return defaults
+    }
+}
