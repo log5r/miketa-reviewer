@@ -96,6 +96,7 @@ let package = Package(
 - Info.plist で `CFBundleDocumentTypes` に `public.folder`（役割は Viewer）を宣言する。Dock へのドロップ（WS-01）に要る。「最近使った項目」への記録には要らない（宣言のないアプリでも記録できた。実機、T04）。
 - メインメニューはコードで組み立てる（`MainMenuBuilder`）。xib を使わない理由は次のとおり。差分がレビューしやすいこと、エージェントが安全に編集できること、コマンドの定義と同じ場所に書けることである。文字列は `String(localized:)` で String Catalog に載せる。`NSApp.windowsMenu`、`servicesMenu`、`helpMenu` を設定する。全画面やウィンドウタブなど、AppKit が自動で足す項目は重複させない。
 - コマンドはすべてセレクタで定義する。メニュー項目とツールバー項目は target を nil にしてレスポンダチェーンへ送り、有効・無効は受け手の `validateMenuItem(_:)` と `validateUserInterfaceItem(_:)` で決める。同じコマンドをメニューとツールバーで別々に実装しない。
+- メインメニューのキー等価に、テキスト編集の標準のキーバインド（⌘・⌥ と矢印、⌘⌫ など）と重なるものを使わない。メニューのキー等価はビューの `keyDown` より先に、無効な項目でもキーを消費するので、すべてのテキスト入力（フィールドエディタ、検索バー、パネルを含む）でその編集のキーが効かなくなる。そのようなキーは、対象のビューが最初の応答者のときのキー入力として扱う（例: ツリーの ⌘↓。2.5）。
 
 ### 2.2 ウィンドウとセッション
 
@@ -199,7 +200,7 @@ AppDelegate
 |---|---|---|---|
 | 前のタブを選択 | ウインドウ | ⇧⌘[ | `selectPreviousEditorTab(_:)` |
 | 次のタブを選択 | ウインドウ | ⇧⌘] | `selectNextEditorTab(_:)` |
-| タブで開く | ファイル（とツリーのコンテキストメニュー） | ⌘↓ | `openInTab(_:)`（2.5） |
+| タブで開く | ファイル（とツリーのコンテキストメニュー） | なし（ツリーでは ⌘↓。2.5） | `openInTab(_:)`（2.5） |
 - インスペクタは、中身（エージェントの対話パネル）ができるフェーズ 3 まで分割に加えない。`WorkspaceSplitViewController` に中身を渡すと、分割項目、ツールバーの切り替えと区切りが加わる。表示メニューの「インスペクタを表示」はそのときに足す。
 - ツールバーの状態の表示（制限モード（T05）、フェーズ 2・3 の Git とエージェントの項目）は、`WorkspaceToolbar.statusItemIdentifiers` に足す。可変スペースの後ろ、インスペクタの区切りの前に並ぶ。状態によって出したり隠したりする項目は、並びから外さずに `NSToolbarItem.isHidden` で切り替える（制限モードの表示。2.2）。
 
@@ -340,7 +341,7 @@ public enum FileTreeOrdering { public static func areInIncreasingOrder(_ lhs: St
 | 相対パスをコピー | 編集 | ⌥⇧⌘C | `copyRelativePath(_:)` | 同上 |
 
 - 絶対パスは、ルートの正規化パス（`LocalWorkspaceHost.rootPath`）と相対パスの文字列をつなぐ（3.5）。相対パスは `WorkspacePath.description`。ペーストボードと Finder に表示の処理は、アプリが `FileCommandEnvironment` として `WorkspaceWindowManager` から渡す。テストは名前つきの専用のペーストボードと、Finder を開かない処理を渡す。
-- 固定で開くコマンド（セレクタ `openInTab(_:)`、受け手は `FileNavigatorViewController`）は、ツリーの ⌘↓ とダブルクリック（T08）に加え、T11 でファイル > 「タブで開く」（⌘↓）とコンテキストメニューの先頭に同じセレクタで置く。対象がファイルを含まなければ無効。メインメニューの ⌘↓ はエディタの「文末へ移動」と重なる。メニューはキーの押下をビューの `keyDown` より先に受け、受け手のない無効な項目でもキーを消費する（AppKit のヘッダの記述と試験）ので、`CodeTextView` は自分が最初の応答者のとき ⌘↓ を `performKeyEquivalent(with:)` で先に受けて、文末へ移動する（ビューの階層はメニューより先に問われる）。
+- 固定で開くコマンド（セレクタ `openInTab(_:)`、受け手は `FileNavigatorViewController`）は、ツリーの ⌘↓ とダブルクリック（T08）に加え、T11 でファイル > 「タブで開く」とコンテキストメニューの先頭に同じセレクタで置く。対象がファイルを含まなければ無効。メニュー項目にはキー等価を付けない。⌘↓ はテキスト編集の「文末へ移動」なので、メインメニューのキー等価にするとすべてのテキスト入力で効かなくなる（2.1）。ツリーの ⌘↓ は、アウトラインが最初の応答者のときのキー入力（`FileTreeOutlineView` の `keyDown`）として受ける（Finder でも ⌘↓ はメニューに表示されない「開く」の別のキー）。
 - Quick Look: `QLPreviewPanel` の制御は、レスポンダチェーンにいる `FileNavigatorViewController` が受ける（`acceptsPreviewPanelControl(_:)`）。項目は対象のファイル URL。パネルが開いている間の矢印キーはパネルの delegate からアウトラインに渡し、選択が変わったら `reloadData()` する。
 - アクセシビリティ: アウトラインのラベルは「ファイル」、識別子は `file-tree`。行（`NSTableRowView`）の識別子は、項目の相対パスの文字列にする（UI テストが相対パスで行を引けるように）。
 
