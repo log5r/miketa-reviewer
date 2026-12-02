@@ -250,7 +250,7 @@ extension ShellEnvironment {
     /// 結果を受ける記述子の番号。macOS の bash は対話的なログインシェルで 3〜19 番に close-on-exec を付けるので、
     /// 20 番以上にする（設計書 4.2）
     static let resultDescriptor: CInt = 63
-    /// 標準出力の上限（csh の結果を含む）と標準エラーの末尾
+    /// csh の標準出力（結果を含む）の上限と標準エラーの末尾。ほかのシェルでは出力を読まない
     static let outputLimits = OutputLimits(standardOutput: 16 * 1024 * 1024, standardError: 64 * 1024)
     /// 記述子で受ける結果の上限
     static let resultLimit = 16 * 1024 * 1024
@@ -312,23 +312,36 @@ extension ShellEnvironment {
             "Resolving the shell environment with a \(kind.rawValue, privacy: .public) login shell: \(shell.path(percentEncoded: false), privacy: .private)"
         )
 
-        var resultFile: FileDescriptor?
-        defer { try? resultFile?.close() }
-        let result: CommandResult
+        let runner = ProcessRunner(terminationGracePeriod: configuration.terminationGracePeriod)
+        let status: TerminationStatus
+        var variables: [String: String]
         do {
-            var descriptors: [CInt: FileDescriptor] = [:]
-            if invocation.channel == .resultDescriptor {
-                let file = try UnlinkedTemporaryFile.open(prefix: "MiketaShellEnvironment")
-                resultFile = file
-                descriptors[resultDescriptor] = file
+            switch invocation.channel {
+            case .resultDescriptor:
+                // 標準出力と標準エラーは /dev/null に向ける。rc が出力を向け直さずに起動した常駐プロセスが、
+                // シェルの終了後に書いて SIGPIPE で終わらないようにするため（設計書 4.2）
+                let resultFile = try UnlinkedTemporaryFile.open(prefix: "MiketaShellEnvironment")
+                defer { try? resultFile.close() }
+                status = try await runner.runDiscardingOutput(
+                    spec,
+                    timeout: configuration.timeout,
+                    passing: [resultDescriptor: resultFile]
+                )
+                variables = try UnlinkedTemporaryFile.readAll(resultFile, limit: resultLimit).map(parse) ?? [:]
+                logger.debug("Login shell finished with \(String(describing: status), privacy: .public)")
+            case .standardOutput:
+                let result = try await runner.run(spec, limits: outputLimits, timeout: configuration.timeout)
+                status = result.status
+                variables = extract(between: Array(marker.utf8), in: Array(result.standardOutput)).map(parse) ?? [:]
+                logger.debug(
+                    "Login shell finished with \(String(describing: status), privacy: .public); standard output \(result.standardOutput.count, privacy: .public) bytes, standard error \(result.standardError.count, privacy: .public) bytes"
+                )
+                if !result.standardError.isEmpty {
+                    logger.debug(
+                        "Login shell standard error (tail): \(String(decoding: result.standardError, as: UTF8.self), privacy: .private)"
+                    )
+                }
             }
-            let runner = ProcessRunner(terminationGracePeriod: configuration.terminationGracePeriod)
-            result = try await runner.run(
-                spec,
-                limits: outputLimits,
-                timeout: configuration.timeout,
-                passing: descriptors
-            )
         } catch let error as ProcessError {
             if case .timedOut(let timeout) = error {
                 throw .timedOut(timeout)
@@ -338,34 +351,10 @@ extension ShellEnvironment {
             // 取得の Task はキャンセルしないので、ここには来ない
             throw .launchFailed(.ioFailed(errno: nil))
         }
-
-        let bytes: [UInt8]?
-        switch invocation.channel {
-        case .resultDescriptor:
-            guard let resultFile else {
-                throw .launchFailed(.ioFailed(errno: nil))
-            }
-            do throws(ProcessError) {
-                bytes = try UnlinkedTemporaryFile.readAll(resultFile, limit: resultLimit)
-            } catch {
-                throw .launchFailed(error)
-            }
-        case .standardOutput:
-            bytes = extract(between: Array(marker.utf8), in: Array(result.standardOutput))
-        }
-
-        var variables = bytes.map(parse) ?? [:]
         let elapsed = ContinuousClock.now - start
-        logger.debug(
-            "Login shell finished with \(String(describing: result.status), privacy: .public); standard output \(result.standardOutput.count, privacy: .public) bytes, standard error \(result.standardError.count, privacy: .public) bytes"
-        )
-        if !result.standardError.isEmpty {
-            logger.debug(
-                "Login shell standard error (tail): \(String(decoding: result.standardError, as: UTF8.self), privacy: .private)"
-            )
-        }
+
         guard !variables.isEmpty else {
-            throw .noResult(result.status)
+            throw .noResult(status)
         }
 
         for name in shellOwnedVariables {
@@ -376,7 +365,7 @@ extension ShellEnvironment {
             variables["DISABLE_AUTO_UPDATE"] = nil
         }
         logger.notice(
-            "Resolved the shell environment from the \(kind.rawValue, privacy: .public) login shell with \(variables.count, privacy: .public) variables in \(elapsed, privacy: .public) (\(String(describing: result.status), privacy: .public))"
+            "Resolved the shell environment from the \(kind.rawValue, privacy: .public) login shell with \(variables.count, privacy: .public) variables in \(elapsed, privacy: .public) (\(String(describing: status), privacy: .public))"
         )
         return ProcessEnvironment(variables)
     }

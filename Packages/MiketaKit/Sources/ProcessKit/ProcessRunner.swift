@@ -42,6 +42,24 @@ public struct ProcessRunner: ProcessRunning {
             passing: descriptors
         )
     }
+
+    /// 標準出力と標準エラーを `/dev/null` に向けて実行し、終わり方だけを返す（シェル環境の取得。設計書 4.2）。
+    ///
+    /// 出力をパイプにしないので、子プロセスが起動した常駐プロセスが出力を引き継いでも、子プロセスが終わった後に
+    /// 書いて SIGPIPE で終わることはない。子プロセス（グループの長）が終わったら戻り、残った子孫には触れない。
+    /// タイムアウトとキャンセルでは、`run` と同じくプロセスグループを終了する。
+    func runDiscardingOutput(
+        _ spec: CommandSpec,
+        timeout: Duration?,
+        passing descriptors: [CInt: FileDescriptor] = [:]
+    ) async throws -> TerminationStatus {
+        try await Self.executeDiscardingOutput(
+            spec,
+            timeout: timeout,
+            gracePeriod: terminationGracePeriod,
+            passing: descriptors
+        )
+    }
 }
 
 // MARK: - 実行
@@ -65,22 +83,7 @@ extension ProcessRunner {
 
         let standardInput = try StandardInputSource.open(spec.standardInput)
         defer { try? standardInput.close() }
-
-        var platformOptions = PlatformOptions()
-        platformOptions.createSession = true
-        platformOptions.teardownSequence = [
-            .gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: gracePeriod),
-        ]
-        if !descriptors.isEmpty {
-            platformOptions.preSpawnProcessConfigurator = Self.descriptorPassingConfigurator(descriptors)
-        }
-        let configuration = Configuration(
-            executable: .path(FilePath(spec.executable.path(percentEncoded: false))),
-            arguments: Arguments(spec.arguments),
-            environment: spec.environment.subprocessEnvironment,
-            workingDirectory: FilePath(spec.workingDirectory.path(percentEncoded: false)),
-            platformOptions: platformOptions
-        )
+        let configuration = makeConfiguration(spec, gracePeriod: gracePeriod, passing: descriptors)
 
         let start = ContinuousClock.now
         let execution: ExecutionResult<Outcome, SequenceOutput, SequenceOutput>
@@ -97,22 +100,8 @@ extension ProcessRunner {
                 )
                 return await supervise(execution, limits: limits, timeout: timeout, gracePeriod: gracePeriod)
             }
-        } catch let error as SubprocessError {
-            if Task.isCancelled {
-                throw CancellationError()
-            }
-            let processError = ProcessError(launching: spec, error)
-            logger.error("Failed to run process: \(String(describing: processError), privacy: .private)")
-            throw processError
-        } catch is CancellationError {
-            throw CancellationError()
         } catch {
-            // 本体は投げないので、swift-subprocess が SubprocessError 以外を投げたときだけ来る
-            if Task.isCancelled {
-                throw CancellationError()
-            }
-            logger.error("Failed to run process: \(String(describing: error), privacy: .private)")
-            throw ProcessError.ioFailed(errno: (error as? Errno)?.rawValue)
+            throw launchError(error, spec: spec)
         }
 
         let elapsed = ContinuousClock.now - start
@@ -144,6 +133,135 @@ extension ProcessRunner {
             logger.error("Failed to read output of process \(pid, privacy: .public): errno \(code ?? 0, privacy: .public)")
             throw ProcessError.ioFailed(errno: code)
         }
+    }
+
+    /// 出力を `/dev/null` に向けた実行の本体
+    @concurrent
+    private static func executeDiscardingOutput(
+        _ spec: CommandSpec,
+        timeout: Duration?,
+        gracePeriod: Duration,
+        passing descriptors: [CInt: FileDescriptor]
+    ) async throws -> TerminationStatus {
+        try Task.checkCancellation()
+
+        let standardInput = try StandardInputSource.open(spec.standardInput)
+        defer { try? standardInput.close() }
+        let configuration = makeConfiguration(spec, gracePeriod: gracePeriod, passing: descriptors)
+
+        let start = ContinuousClock.now
+        let execution: ExecutionResult<Outcome, DiscardedOutput, DiscardedOutput>
+        do {
+            execution = try await Subprocess.run(
+                configuration,
+                input: .fileDescriptor(standardInput, closeAfterSpawningProcess: false),
+                output: .discarded,
+                error: .discarded
+            ) { execution in
+                let pid = execution.processIdentifier.value
+                logger.debug(
+                    "Started process \(pid, privacy: .public) without output: \(spec.executable.path(percentEncoded: false), privacy: .private) with \(spec.arguments.count, privacy: .public) arguments"
+                )
+                return await superviseExit(of: pid, timeout: timeout, gracePeriod: gracePeriod)
+            }
+        } catch {
+            throw launchError(error, spec: spec)
+        }
+
+        let elapsed = ContinuousClock.now - start
+        let pid = execution.processIdentifier.value
+        switch execution.closureResult {
+        case .cancelled:
+            logger.info("Process \(pid, privacy: .public) was terminated by cancellation after \(elapsed, privacy: .public)")
+            throw CancellationError()
+        case .timedOut:
+            logger.error("Process \(pid, privacy: .public) timed out after \(elapsed, privacy: .public)")
+            throw ProcessError.timedOut(timeout ?? elapsed)
+        case .completed, .outputLimitExceeded, .readFailed:
+            let status = TerminationStatus(execution.terminationStatus)
+            logger.debug(
+                "Process \(pid, privacy: .public) finished with \(String(describing: status), privacy: .public) in \(elapsed, privacy: .public)"
+            )
+            return status
+        }
+    }
+
+    /// 子プロセス（グループの長）の終了を待つ。タイムアウトかキャンセルなら、プロセスグループを終了する。
+    /// 長が先に終わったときは、残った子孫に触れない
+    private static func superviseExit(of pid: pid_t, timeout: Duration?, gracePeriod: Duration) async -> Outcome {
+        await withTaskGroup(of: Event.self) { group in
+            group.addTask {
+                await ProcessGroup.waitForExit(pid) ? .exited : .cancelled
+            }
+            if let timeout {
+                group.addTask {
+                    do {
+                        try await Task.sleep(for: timeout)
+                        return .timedOut
+                    } catch {
+                        return .cancelled
+                    }
+                }
+            }
+            var stopReason: Outcome?
+            if let event = await group.next() {
+                switch event {
+                case .exited: stopReason = nil
+                case .timedOut: stopReason = .timedOut
+                default: stopReason = .cancelled
+                }
+            }
+            if Task.isCancelled {
+                stopReason = .cancelled
+            }
+            if let stopReason {
+                // Task のキャンセルでは、swift-subprocess の teardownSequence が TERM を送る
+                let isCancellation = if case .cancelled = stopReason { true } else { false }
+                await ProcessGroup.terminate(pid, sendTerminate: !isCancellation, gracePeriod: gracePeriod)
+                group.cancelAll()
+                return stopReason
+            }
+            group.cancelAll()
+            return .completed(standardOutput: [], standardError: TailBuffer(limit: 0))
+        }
+    }
+
+    /// swift-subprocess の構成。`createSession` で端末から切り離し、終了の手順をプロセスグループへ向ける（設計書 4.1）
+    private static func makeConfiguration(
+        _ spec: CommandSpec,
+        gracePeriod: Duration,
+        passing descriptors: [CInt: FileDescriptor]
+    ) -> Configuration {
+        var platformOptions = PlatformOptions()
+        platformOptions.createSession = true
+        platformOptions.teardownSequence = [
+            .gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: gracePeriod),
+        ]
+        if !descriptors.isEmpty {
+            platformOptions.preSpawnProcessConfigurator = descriptorPassingConfigurator(descriptors)
+        }
+        return Configuration(
+            executable: .path(FilePath(spec.executable.path(percentEncoded: false))),
+            arguments: Arguments(spec.arguments),
+            environment: spec.environment.subprocessEnvironment,
+            workingDirectory: FilePath(spec.workingDirectory.path(percentEncoded: false)),
+            platformOptions: platformOptions
+        )
+    }
+
+    /// 起動と監視の失敗を、投げるエラー（`ProcessError` か `CancellationError`）に写す
+    private static func launchError(_ error: any Error, spec: CommandSpec) -> any Error {
+        if error is CancellationError || Task.isCancelled {
+            return CancellationError()
+        }
+        if let error = error as? SubprocessError {
+            let processError = ProcessError(launching: spec, error)
+            logger.error("Failed to run process: \(String(describing: processError), privacy: .private)")
+            return processError
+        }
+        // 本体は投げないので、swift-subprocess が SubprocessError 以外を投げたときだけ来る
+        logger.error("Failed to run process: \(String(describing: error), privacy: .private)")
+        return ProcessError.ioFailed(errno: (error as? Errno)?.rawValue)
     }
 
     /// 記述子を子プロセスへ渡す file action を足す（設計書 4.2 の「記述子の渡し方」）。

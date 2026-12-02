@@ -196,6 +196,48 @@ struct ShellEnvironmentTests {
         }
     }
 
+    /// rc が常駐プロセスを起動し、それが標準出力と標準エラーを持ち続けても、シェルが終われば戻る。
+    /// 常駐プロセスは終了させず、シェルが終わった後に出力しても止まらない（ターミナルでログインしたときと同じ。
+    /// 設計書 4.2）
+    @Test(arguments: ["zsh", "bash", "fish", "nu"])
+    func backgroundProcessHoldingTheOutputIsLeftRunning(name: String) async throws {
+        try await withTemporaryDirectory { directory in
+            let pidFile = PIDFile(in: directory)
+            defer { pidFile.killRemaining() }
+            let marker = directory.appending(path: "survived")
+            // 出力を向け直さずに常駐する子。標準出力と標準エラーを引き継いだまま残り、シェルが終わった後に書く。
+            // 最後は exec で sleep に置き換わるので、書いた pid で終了させられる
+            let shell = try makeFakeShell(
+                named: name,
+                in: directory,
+                beforeCommand: """
+                    (sleep 1; echo late; echo late >&2; echo survived > "$MARKER"; exec sleep 30) &
+                    echo $! >> "$PIDFILE"
+                    """
+            )
+            let configuration = try fakeShellConfiguration(
+                shell: shell,
+                directory: directory,
+                environment: ["PIDFILE": pidFile.path, "MARKER": marker.path(percentEncoded: false)]
+            )
+
+            let start = ContinuousClock.now
+            let resolved = await ShellEnvironment.resolve(configuration)
+            let elapsed = ContinuousClock.now - start
+
+            #expect(resolved.source == .loginShell(shell))
+            #expect(resolved.environment["FROM_RC"] == "yes")
+            #expect(elapsed < .seconds(2), "took \(elapsed)")
+            let pids = pidFile.pids()
+            #expect(pids.count == 1)
+            // シェルが終わった後に標準出力と標準エラーへ書いても、SIGPIPE などで止まらない
+            try await eventually(timeout: .seconds(10)) {
+                FileManager.default.fileExists(atPath: marker.path(percentEncoded: false))
+            }
+            #expect(pids.allSatisfy(isAlive), "the background process should be left running")
+        }
+    }
+
     @Test func shellThatGivesNoResultFallsBack() async throws {
         try await withTemporaryDirectory { directory in
             let shell = try makeFakeShell(named: "zsh", in: directory, beforeCommand: "exit 3")
