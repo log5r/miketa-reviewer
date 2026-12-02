@@ -285,7 +285,8 @@ public struct CoalescingPolicy: Sendable { public var quietPeriod: Duration; pub
 読み書き:
 
 - 読み込みは、ファイルを開いて `fstat` し、末尾まで読んでからもう一度 `fstat` する。2 回の更新時刻かサイズが違えば読み直し、3 回続けて違えば `modifiedOnDisk` を投げる。スタンプは読んだのと同じファイル記述子から取るので、読んでいる間に別のプロセスがアトミックに置き換えても、内容とスタンプが食い違わない。サイズが `maxSize` を超えていれば、読む前に `fileTooLarge` を投げる。
-- 書き込みは次の順に行う。リンクならリンク先に書く（リンクは残す）。同じディレクトリに一時ファイルを `O_EXCL` で作って書く。元のファイルがあれば、`fcopyfile` の `COPYFILE_XATTR | COPYFILE_ACL` で拡張属性（Finder のタグ、`com.apple.quarantine` など）と ACL を一時ファイルに写し、`fchmod` でアクセス権を引き継ぐ（`COPYFILE_STAT` は更新時刻も写すので使わない）。`fcopyfile` は `com.apple.quarantine` を付け直し、時刻を書き換えてエージェント名を落とす（実機）ので、この属性だけは `fgetxattr` と `fsetxattr` で元の値をそのまま写し直す。`fsync` して `fstat` する。前提（`WritePrecondition`）を確かめ、`rename(2)` で置き換える（`.absent` は `renamex_np` の `RENAME_EXCL`）。失敗したら一時ファイルを消す。
+- 書き込みは次の順に行う。リンクならリンク先に書く（リンクは残す）。一時ファイルは、`FileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: <置き換え先>, create: true)` が返す置き換え用ディレクトリ（置き換え先と同じボリューム。NSDocument の安全な保存と同じ場所）に `O_EXCL` で作って書く。元のファイルがあれば、`fcopyfile` の `COPYFILE_XATTR | COPYFILE_ACL` で拡張属性（Finder のタグ、`com.apple.quarantine` など）と ACL を一時ファイルに写し、`fchmod` でアクセス権を引き継ぐ（`COPYFILE_STAT` は更新時刻も写すので使わない）。`fcopyfile` は `com.apple.quarantine` を付け直し、時刻を書き換えてエージェント名を落とす（実機）ので、この属性だけは `fgetxattr` と `fsetxattr` で元の値をそのまま写し直す。`fsync` して `fstat` する。前提（`WritePrecondition`）を確かめ、`rename(2)` で置き換える（`.absent` は `renamex_np` の `RENAME_EXCL`）。同じボリュームならディレクトリをまたいで置き換えられる。失敗したら一時ファイルを消し、成功でも失敗でも置き換え用ディレクトリを消す。
+- 一時ファイルをワークスペースの外に置くのは、ドットファイルを表示するツリー（FT-01）に一時ファイルの行が出ないこと、保存のたびにワークスペースの監視に余分なイベントが流れないこと、並行して動くエージェントや `git status`・`git add -A` から見えないこと、異常終了してもリポジトリの中に残らないことのためである。起動ボリューム上の一時ディレクトリで、置き換え用ディレクトリは同じボリュームの `$TMPDIR/TemporaryItems/` の下に作られ、置き換え先が存在しなくても得られた（実機）。置き換え用ディレクトリを作れないとき、または `rename` が `EXDEV` で失敗したときは、置き換え先と同じディレクトリの一時ファイル（`.<名前>.miketa-<UUID>.tmp`）に退避する。
 - 書き込みが返すスタンプは、置き換える前の一時ファイルの `fstat` から取る。拡張属性と ACL の写しと `fchmod` は更新時刻を変えず、`rename(2)` は更新時刻、サイズ、inode を変えないので（実機）、書いた直後に別のプロセスが書いても、自分の書いた内容のスタンプを取り違えない。これが 8.1 の「書き込んだ直後の指紋」の材料になる。
 - 前提の確認と置き換えの間に外部のプロセスが割り込むと上書きしうる。窓は狭いので許容する（5.3 と同じ扱い）。ハードリンクはアトミックな置き換えで切れる（既知の限界）。元のファイルの ACL が削除を拒むときは置き換えられない（実機）。
 - 内容のハッシュはホストでなく文書のモデル（`WorkspaceKit`）が、読んだバイト列と書いたバイト列から計算する。モデルは既にバイト列を持っており、リモートのホストに計算させる必要もないためである。外部変更の照合（T13）は、まずスタンプを比べ、違うときだけ読んでハッシュを比べる。
@@ -294,7 +295,7 @@ public struct CoalescingPolicy: Sendable { public var quietPeriod: Duration; pub
 
 - `moveItem` は名前変更と移動を兼ね、`FileManager.moveItem` で行う。移動先が既にあれば失敗し（`CocoaError` の 516）、大文字小文字を区別しないボリュームでも大文字小文字だけの名前変更は成功する（どちらも実機）。結果の `PathMove` の `relocated(_:)` で、開いている文書のパスを付け替える。フォルダの名前変更では、配下の文書すべてがこれで付け替わる（3.4、仕様 FT-02）。ツリーへの反映は監視の経路で行う（3.4）。
 - `copyItem` は `FileManager.copyItem` で行い、ディレクトリは配下ごと複製する。移動先が既にあれば失敗する（実機）。`createDirectory` も既存のものを上書きしない。新規ファイルは `writeFile(_:to:precondition: .absent)` で作る。
-- `trashItem` は `FileManager.trashItem` で行い、値を返さない（アンドゥの FT-12 は P1）。ゴミ箱に移したファイルの文書は、監視の経路で「ディスク上にない」状態になる（T13）。
+- `trashItem` は `FileManager.trashItem` で行い、値を返さない（アンドゥの FT-12 は P1）。ゴミ箱の中の移動先の URL は、`LocalWorkspaceHost` の具体型の入口だけが返す（テストの後片付けで、名前を推測せずにその項目だけを消すため）。ゴミ箱に移したファイルの文書は、監視の経路で「ディスク上にない」状態になる（T13）。
 - 複数選択の操作は、呼び出し側が 1 項目ずつ呼ぶ。ホストはまとめた操作を持たない。
 - 名前の検証（空、`/` を含む、`.` と `..`、UTF-8 で 255 バイト超、兄弟との衝突）と、複製の名前の付け方は、`WorkspaceKit` の純粋関数にする（T14）。衝突の判定は `namesAreCaseSensitive(in:)` の結果に従い、自分自身の大文字小文字だけの変更は衝突としない。複製の名前に付ける語（「のコピー」など）はユーザーに見える文字列なので、アプリが引数で渡す（9 章）。最後の判定はホストの上書きしない操作が行い、検証の後に作られたものとの衝突は `itemExists` で返る。
 
