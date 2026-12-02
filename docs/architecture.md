@@ -23,7 +23,7 @@
 | `DiffCore` | 行差分、行内差分、ハンク化、差分の行モデル（文脈・追加・削除・詰め行・折りたたみ・ハンク見出し・コメント・ファイル見出し）の組み立て、選択行から新しいインデックス内容を作る純粋関数。I/O なし | なし | 全 OS |
 | `GitKit` | Git の領域モデル（状態、変更、ブランチ、コミットなど）、`GitClient` と `SnapshotStore` のプロトコル、git の機械可読出力のパーサ（純粋関数） | `DiffCore` | 全 OS |
 | `AgentKit` | プロバイダ非依存のエージェントモデル: `AgentProvider`、`AgentSession`、イベント、権限要求と応答、機能の有無。行単位の送受信の抽象（`LineTransport`）と、その上の改行区切り JSON の送受信と要求・応答の対応付け（`JSONLineChannel`） | なし | 全 OS |
-| `WorkspaceKit` | ワークスペースのモデル: `WorkspaceHost` プロトコル、`WorkspaceSession`、ファイルツリーのモデル、テキスト文書のモデル（エンコーディングと改行コードの検出・保持、ディスクとの照合）、レビューのモデル（コメント、確認済み、変更セット）、`TurnCoordinator`、ワークスペース状態の永続化、信頼の記録 | `DiffCore`、`GitKit`、`AgentKit` | 全 OS |
+| `WorkspaceKit` | ワークスペースのモデル: `WorkspaceHost` プロトコル（3.5）、監視のイベントの分類とまとめ、`WorkspaceSession`、ファイルツリーのモデル、テキスト文書のモデル（エンコーディングと改行コードの検出・保持、ディスクとの照合）、レビューのモデル（コメント、確認済み、変更セット）、`TurnCoordinator`、ワークスペース状態の永続化、信頼の記録 | `DiffCore`、`GitKit`、`AgentKit` | 全 OS |
 | `SyntaxKit` | tree-sitter によるハイライタ、言語の登録、取り込んだ文法 | tree-sitter、swift-tree-sitter、`MiketaGrammars` | 全 OS |
 | `ProcessKit` | 子プロセスの実行（swift-subprocess を包む薄い層）、ログインシェルからの環境の取得とキャッシュ、実行ファイルの探索 | swift-subprocess | macOS |
 | `GitCLI` | `GitClient` の git コマンド実装、インデックスへの書き込み（blob 方式）、スナップショットの記録・比較・復元・掃除 | `GitKit`、`DiffCore`、`ProcessKit` | macOS |
@@ -147,9 +147,9 @@ AppDelegate
 ### 3.4 ファイル変更の流れ
 
 ```
-FSEvents（latency 0.1〜0.3 秒）
-  ├─ 作業ツリー内 ─→ まとめる（NFR-03）─→ ファイルツリー・開いている文書（ED-04）を更新 ─→ UI
-  └─ .git 内 ─────→ 無視する名前を除く ─→ リポジトリ状態の再読込（status、ブランチ）─→ UI
+FSEvents（latency 0.1 秒）─→ 分類（3.5）
+  ├─ 作業ツリー内 ─→ まとめる（NFR-03）─→ ファイルツリー・開いている文書（ED-04）・索引を更新 ─→ UI
+  └─ .git 内 ─────→ 無視する名前を除く ─→ まとめる ─→ リポジトリ状態の再読込（status、ブランチ）─→ UI
 ```
 
 - `.git` 内の `objects/`、`*.lock`、`FETCH_HEAD`、`COMMIT_EDITMSG`、`miketa/`（スナップショットの一時インデックス）は無視する。自分の操作で再読込が繰り返されないようにするためである。
@@ -157,7 +157,175 @@ FSEvents（latency 0.1〜0.3 秒）
 - FSEvents に `IgnoreSelf` は付けない。アプリ自身の保存やファイル操作も含め、すべての変化をこの経路 1 本でファイルツリーと文書に反映する。例外は、アプリ内の名前変更・移動（仕様 FT-02）で開いている文書のパスを付け替えることで、これは操作の結果から行う。監視からは名前変更が削除と新規作成として届き、追従先を決められないためである（仕様 ED-04）。アプリ自身の保存を外部変更と誤認しないよう、文書モデルが書き込んだ直後の指紋を記録して照合する（8.1）。
 - 制限モード（仕様 WS-07）のワークスペースでは、`.git` 内の変化を受けても git を実行しない（5.1）。
 
-### 3.5 長命な子プロセス
+### 3.5 `WorkspaceHost` のファイル系 API
+
+ファイルの一覧、読み書き、操作、変更の購読は、`WorkspaceHost` のプロトコル越しに行う。プロトコルと値の型は `WorkspaceKit`（全 OS）に、ローカルの実装 `LocalWorkspaceHost` は `LocalHost`（macOS）に置く。5.1 と同じく領域ごとのプロトコルに分け、`WorkspaceHost` はその合成にする。
+
+```swift
+public protocol FileListing: Sendable {
+    /// 直下の項目。順序は決めない。並べ替えと表示対象の規則（FT-01）はモデルが持つ
+    func contents(ofDirectory path: WorkspacePath) async throws -> [FileEntry]
+    func entry(at path: WorkspacePath) async throws -> FileEntry?          // 存在しなければ nil
+    /// 配下の全項目を塊で流す（NAV-01 の索引）。シンボリックリンクはたどらず、指定した名前のディレクトリには入らない
+    func walk(from path: WorkspacePath, skippingDirectoriesNamed: Set<String>) -> AsyncThrowingStream<[FileEntry], any Error>
+}
+public protocol FileContentAccessing: Sendable {
+    func readFile(at path: WorkspacePath, maxSize: Int64) async throws -> FileContents
+    /// アトミックに書き、書いた内容のスタンプを返す。新規ファイルの作成もこれで行う（.absent）
+    func writeFile(_ data: Data, to path: WorkspacePath, precondition: WritePrecondition) async throws -> FileStamp
+    func stamp(at path: WorkspacePath) async throws -> FileStamp?          // 内容を読まない。存在しなければ nil
+}
+public protocol FileManaging: Sendable {
+    func createDirectory(at path: WorkspacePath) async throws
+    /// 名前変更と移動。移動先が既にあれば itemExists（大文字小文字だけの名前変更は成功する）
+    func moveItem(at source: WorkspacePath, to destination: WorkspacePath) async throws -> PathMove
+    func copyItem(at source: WorkspacePath, to destination: WorkspacePath) async throws    // 複製、ペースト。移動先が既にあれば itemExists
+    func trashItem(at path: WorkspacePath) async throws
+    func namesAreCaseSensitive(in directory: WorkspacePath) async throws -> Bool          // 名前の検証に使う
+}
+public protocol FileChangeWatching: Sendable {
+    /// 監視を始めてから返る。呼ぶたびに独立した購読になり、消費側が反復をやめると監視を止める
+    func watchChanges(excluding directories: [WorkspacePath]) async throws -> AsyncStream<[FileSystemEvent]>
+}
+public typealias WorkspaceFileSystem = FileListing & FileContentAccessing & FileManaging & FileChangeWatching
+/// フェーズ 1 はファイル系だけ。GitClient を返す口（5.1）は、フェーズ 2 で領域のプロトコルとして足し、この合成に加える
+public typealias WorkspaceHost = WorkspaceFileSystem
+```
+
+```swift
+/// ワークスペースのルートからの相対パス。区切りは "/"、ルートは要素なし。保存するときは相対パスの文字列にする
+public struct WorkspacePath: Hashable, Sendable, Codable, CustomStringConvertible {
+    public static let root: WorkspacePath
+    public init?(_ relativePath: String)                    // 空の要素、"."、".."、先頭の "/" を拒む
+    public var components: [String] { get }
+    public var name: String { get }                         // 最後の要素。ルートでは空
+    public var parent: WorkspacePath? { get }               // ルートでは nil
+    public func appending(_ name: String) -> WorkspacePath  // name は "/" を含まない 1 要素
+    public func isDescendant(of ancestor: WorkspacePath) -> Bool   // 要素単位で比べる。自分自身は含まない
+}
+public struct FileEntry: Sendable, Hashable {
+    public var path: WorkspacePath
+    public var kind: FileKind
+    public var stamp: FileStamp?                            // 通常のファイルだけ
+}
+public enum FileKind: Sendable, Hashable {
+    case file, directory, other                             // other は FIFO、ソケット、デバイス
+    case symbolicLink(SymbolicLinkTarget)
+}
+public struct SymbolicLinkTarget: Sendable, Hashable {
+    public enum Kind: Sendable, Hashable { case file, directory, other, unresolved }   // unresolved は壊れたリンクと循環
+    public var kind: Kind
+    public var pathInWorkspace: WorkspacePath?              // 解決先がワークスペース内なら、その実体のパス
+}
+/// ディスク上の指紋（8.1）のうち、内容を読まずに得られる部分
+public struct FileStamp: Sendable, Hashable, Codable {
+    public var modificationSeconds: Int64, modificationNanoseconds: Int32
+    public var size: Int64
+}
+public struct FileContents: Sendable { public var data: Data; public var stamp: FileStamp }
+public enum WritePrecondition: Sendable, Hashable {
+    case none                    // 無条件に置き換える。なければ作る
+    case absent                  // 存在しないときだけ作る。あれば itemExists
+    case unchanged(FileStamp)    // ディスクのスタンプがこれと同じときだけ置き換える。違えば modifiedOnDisk
+}
+public struct PathMove: Sendable, Hashable {
+    public var source: WorkspacePath, destination: WorkspacePath
+    public func relocated(_ path: WorkspacePath) -> WorkspacePath?   // path が source 自身か配下なら移動後のパス。ほかは nil
+}
+```
+
+```swift
+public struct FileSystemEvent: Sendable, Hashable { public var path: WorkspacePath; public var scope: ChangeScope }
+public enum ChangeScope: Sendable, Hashable {
+    case item       // そのパスの存在、種類、スタンプを見直す
+    case subtree    // そのパスと配下のすべてを見直す
+}
+/// まとめた作業ツリーの変化。重複を除いてある
+public struct WorkspaceChangeSet: Sendable, Equatable {
+    public private(set) var items: Set<WorkspacePath>
+    public private(set) var subtrees: Set<WorkspacePath>
+    public mutating func insert(_ event: FileSystemEvent)
+    public func scope(affecting path: WorkspacePath) -> ChangeScope?   // path 自身か祖先にかかる変化。なければ nil
+}
+public enum WorkspaceChange: Sendable, Equatable {
+    case workTree(WorkspaceChangeSet)
+    case repository                       // ルート直下の .git 内の変化（受け手はフェーズ 2）
+}
+/// ホストの監視を分類し、系統ごとにまとめて流す
+public struct FileChangeFeed<C: Clock<Duration>>: Sendable {
+    public init(watcher: any FileChangeWatching, clock: C, policy: CoalescingPolicy = .default)
+    public func start() async throws -> AsyncStream<WorkspaceChange>   // 監視が始まってから返る
+}
+public struct CoalescingPolicy: Sendable { public var quietPeriod: Duration; public var maximumDelay: Duration }   // 既定 0.1 秒、0.5 秒
+```
+
+分け方:
+
+- 利用側は、使う領域のプロトコルだけを受け取る。ファイルツリー（T07）は `FileListing`、文書（T09、T12、T13）は `FileContentAccessing`、ファイル操作（T14、T15）は `FileManaging`、索引（T20）は `FileListing.walk` を使う。`FileChangeWatching` を使うのは `FileChangeFeed` だけで、`WorkspaceSession` がそれを 1 つ持つ。テストの偽物は、使う領域のプロトコルだけを実装すればよい。
+- 新しい領域（フェーズ 2 の Git など）はプロトコルを足して合成に加え、既存のプロトコルにメソッドを継ぎ足さない（5.1 と同じ）。
+- 要件には `@concurrent` を付けない（3.1 の設定で `nonisolated(nonsending)` になる）。`LocalWorkspaceHost` は I/O をするメソッドに `@concurrent` を付ける。`nonisolated(nonsending)` の要件を `@concurrent` の実装で満たすと警告なしでコンパイルでき、メインアクターから存在型越しに呼んでもメインスレッドの外で動いた（実機）。偽物は呼び出し元のアクターで動いてよく、テストが決定的になる。将来のリモートの実装も、待つだけの I/O のために実行場所を移さなくて済む。
+
+パス:
+
+- パスは絶対の URL でなく、ルートからの相対パスの型 `WorkspacePath` で表す。リモートのホスト（仕様 6.1 の A）では手元の URL が意味を持たないこと、保存する状態（7.1 のタブや展開状態）がルートに対する相対で済むこと、イベントと一覧と操作の結果を同じ型で突き合わせられることが理由である。
+- 等しさは要素の `String` の等しさに従う。Swift の `String` は正準等価で比べるので、NFC と NFD の同じ名前は等しく、ハッシュも等しい（実機）。大文字小文字は区別する。
+- 大文字小文字: ルートは `realpath(3)` で正規化する（7.1）。`realpath(3)` は大文字小文字を実際の名前にそろえ、FSEvents は監視を大文字小文字の違うパスで始めても実際の名前で返す（どちらも実機）。一覧も実際の名前を返す。モデルが持つパスはすべてファイルシステムか操作の結果から来るので、大文字小文字を区別して比べても食い違わない。ユーザーが入力した名前は、名前の検証と、上書きしない操作（下記）を通る。
+- Unicode 正規化: ホストは名前を正規化しない。`URL(filePath:)` はパスを NFD に変え、`FileManager` で作った名前は NFD で、`open(2)` と `rename(2)` で作った名前は渡したとおりに保存される。一覧と FSEvents は保存されたとおりの形を返す（いずれも実機）。表示は保存された形のまま行い、比べるときは `WorkspacePath` の等しさに任せる。あいまい検索（T20）の正規化は検索の側で行う。
+- シンボリックリンク: `WorkspacePath` はリンクを解決しない論理的なパスである。FSEvents は実体のパスを返す（実機。`/var/…` を監視しても `/private/var/…` で届く）ので、`LocalWorkspaceHost` は正規化したルートを要素単位で取り除いて変換し、ルートの外のパスは捨てる。リンク先のディレクトリの中の変化は、リンク先がワークスペース内なら実体のパスで届き、外なら届かない。ホストはこの対応を取らない（11 章）。`SymbolicLinkTarget.pathInWorkspace` は、モデルが展開の循環を見つけるのに使う。
+- 開いている文書は `WorkspacePath` で識別する。アトミックな保存はファイルの識別子（inode）を変えるためである（T12）。
+- Git 層の `RepoPath`（5.2）とは別の型にする。`RepoPath` はリポジトリのルートからのバイト列で、ワークスペースのルートと一致するとは限らない（サブフォルダを開いた場合、7.12）。変換はフェーズ 2 で `WorkspaceKit` に置く（`WorkspaceKit` が `GitKit` に依存する向き。1.1）。
+- 手元の URL との変換は、`LocalWorkspaceHost` の具体型だけが持つ（`rootURL`、`fileURL(for:)`、`workspacePath(for:)`）。アプリはこれを Quick Look、Finder に表示、NSWorkspace、ペーストボード、パスのコピーに使う。プロトコルには入れない。絶対パスの文字列を作るときは、`URL.path` でなく、ルートのパスと相対パスの文字列をつなぐ（URL を通すと NFD になるため）。
+
+一覧:
+
+- ホストは直下の項目をすべて、順序を決めずに返す。ドットファイル、`.git`、`.DS_Store` も返す。並べ替えと表示対象の規則はモデルの責務である（FT-01、T07）。パッケージ（`.app` など）はディレクトリとして返す。
+- シンボリックリンクは `.symbolicLink` として返し、リンク先の種類を添える。壊れたリンクと循環するリンクは `.unresolved` にする。`contents(ofDirectory:)` はリンクを通したパスでも一覧できる。`walk` はリンクをたどらない。
+- 一覧は数百項目ごとに `Task.checkCancellation()` を呼ぶ（NFR-04）。`walk` は千項目程度の塊で流し、消費側が反復をやめると内部の Task をキャンセルする。
+
+読み書き:
+
+- 読み込みは、ファイルを開いて `fstat` し、末尾まで読んでからもう一度 `fstat` する。2 回の更新時刻かサイズが違えば読み直し、3 回続けて違えば `modifiedOnDisk` を投げる。スタンプは読んだのと同じファイル記述子から取るので、読んでいる間に別のプロセスがアトミックに置き換えても、内容とスタンプが食い違わない。サイズが `maxSize` を超えていれば、読む前に `fileTooLarge` を投げる。
+- 書き込みは次の順に行う。リンクならリンク先に書く（リンクは残す）。同じディレクトリに一時ファイルを `O_EXCL` で作り、元のファイルのアクセス権を引き継いで書き、`fsync` して `fstat` する。前提（`WritePrecondition`）を確かめ、`rename(2)` で置き換える（`.absent` は `renamex_np` の `RENAME_EXCL`）。失敗したら一時ファイルを消す。
+- 書き込みが返すスタンプは、置き換える前の一時ファイルの `fstat` から取る。`rename(2)` は更新時刻、サイズ、inode を変えないので（実機）、書いた直後に別のプロセスが書いても、自分の書いた内容のスタンプを取り違えない。これが 8.1 の「書き込んだ直後の指紋」の材料になる。
+- 前提の確認と置き換えの間に外部のプロセスが割り込むと上書きしうる。窓は狭いので許容する（5.3 と同じ扱い）。拡張属性、ACL、ハードリンクは、アトミックな置き換えで引き継がれない。
+- 内容のハッシュはホストでなく文書のモデル（`WorkspaceKit`）が、読んだバイト列と書いたバイト列から計算する。モデルは既にバイト列を持っており、リモートのホストに計算させる必要もないためである。外部変更の照合（T13）は、まずスタンプを比べ、違うときだけ読んでハッシュを比べる。
+
+ファイル操作:
+
+- `moveItem` は名前変更と移動を兼ね、`FileManager.moveItem` で行う。移動先が既にあれば失敗し（`CocoaError` の 516）、大文字小文字を区別しないボリュームでも大文字小文字だけの名前変更は成功する（どちらも実機）。結果の `PathMove` の `relocated(_:)` で、開いている文書のパスを付け替える。フォルダの名前変更では、配下の文書すべてがこれで付け替わる（3.4、仕様 FT-02）。ツリーへの反映は監視の経路で行う（3.4）。
+- `copyItem` は `FileManager.copyItem` で行い、ディレクトリは配下ごと複製する。移動先が既にあれば失敗する（実機）。`createDirectory` も既存のものを上書きしない。新規ファイルは `writeFile(_:to:precondition: .absent)` で作る。
+- `trashItem` は `FileManager.trashItem` で行い、値を返さない（アンドゥの FT-12 は P1）。ゴミ箱に移したファイルの文書は、監視の経路で「ディスク上にない」状態になる（T13）。
+- 複数選択の操作は、呼び出し側が 1 項目ずつ呼ぶ。ホストはまとめた操作を持たない。
+- 名前の検証（空、`/` を含む、`.` と `..`、UTF-8 で 255 バイト超、兄弟との衝突）と、複製の名前の付け方は、`WorkspaceKit` の純粋関数にする（T14）。衝突の判定は `namesAreCaseSensitive(in:)` の結果に従い、自分自身の大文字小文字だけの変更は衝突としない。複製の名前に付ける語（「のコピー」など）はユーザーに見える文字列なので、アプリが引数で渡す（9 章）。最後の判定はホストの上書きしない操作が行い、検証の後に作られたものとの衝突は `itemExists` で返る。
+
+変更イベント:
+
+- FSEvents のフラグは、作成・変更・削除・名前変更の区別に使えない。名前変更では元と先の両方のパスに `Renamed` が付き、どちらが元かは分からない。フラグは同じパスの過去の変化のものが重なり、作成済みのファイルへの追記にも `Created` が、名前変更の後の削除にも `Renamed` が付く。ディレクトリの名前変更では、配下の項目のイベントは来ない（いずれも実機）。そこで、イベントは「このパスが変わったかもしれないので見直す」という意味だけを持たせ、受け手がスタンプや存在を確かめる。外部での名前変更が削除と新規作成として扱われる（仕様 ED-04）のは、この結果である。
+- `LocalWorkspaceHost` は FSEvents のフラグを次のように `ChangeScope` に変える。`MustScanSubDirs`（`UserDropped`、`KernelDropped` を含む）は、そのパスの `.subtree`。`RootChanged`、`Mount`、`Unmount` は、そのパスの `.subtree`（ルートの変化はルートの `.subtree`）。`IsDir` に `Created`、`Removed`、`Renamed` のどれかが付いたものは `.subtree`。ほかは `.item`。`EventIdsWrapped` と `HistoryDone` は捨てる。
+- ストリームは、フラグを `FileEvents | WatchRoot | UseCFTypes`、latency を 0.1 秒にし、専用の直列キューに `FSEventStreamSetDispatchQueue` で載せる（仕様 10.8）。`watchChanges` は `FSEventStreamStart` の後に返る。開始の直後の書き込みは届き、開始の前の書き込みは届かない（実機）。そのため、受け手は購読を始めてから一覧を読む。
+- `excluding` はディレクトリだけを受け付け、`FSEventStreamSetExclusionPaths` に渡す（最大 8 個。超えた分は使わない）。ディレクトリの除外は効き、ファイルのパスを渡しても除外されない（実機）。除外は負荷を減らすためのもので、捨てるかどうかは下の分類が決める。
+- ルートの名前変更と削除では、ルートのパスに `RootChanged` と `Renamed` または `Removed` が届き、移動した後のルートの中の変化は届かない（実機）。ルートの `.subtree` として流し、受け手が見直して不在に気づく。開いているフォルダの移動・削除の通知（WS-11）は P1。
+- 分類（`WorkspaceKit` の純粋関数）: ルート直下の `.git` とその配下は `.repository` に送る。ただし `objects/`、`miketa/`、名前が `.lock` で終わるもの、`FETCH_HEAD`、`COMMIT_EDITMSG` は捨てる（3.4）。それより深い階層の `.git` の中（入れ子のリポジトリ）はどちらにも送らない（ツリーは `.git` を表示しない。FT-01）。ルートの `.subtree` は両方に送る。ほかは作業ツリーに送る。ホストに渡す除外（`.git/objects`、`.git/miketa`）も分類と同じ場所に定数として置く。
+
+まとめる処理:
+
+- FSEvents の latency は間引きで、まとめではない。0.4 秒の間に 20 回追記すると、0.2 秒（latency）ごとに通知が来た（実機）。そのためアプリ側でもまとめる（NFR-03）。
+- 系統ごとに、最後のイベントから `quietPeriod`（0.1 秒）新しいイベントがないか、溜め始めてから `maximumDelay`（0.5 秒）たったら流す。書き込みが続いても、0.5 秒ごとには必ず流れる。
+- 重複は `WorkspaceChangeSet.insert` で除く。同じパスは 1 つにし、`.subtree` はそのパスと配下の `.item` と `.subtree` を吸収する。ルートの `.subtree` はすべてを吸収する。
+- まとめの状態と期限の計算は、時計を持たない値型にしてそのままテストする。時計（`Clock`）を使うのは駆動の部分だけで、型の引数で受け取る。本番は `ContinuousClock`、テストは `WorkspaceKitTests` に置く手で進める時計を使う。
+- `WorkspaceSession` は `FileChangeFeed` のストリームを 1 本だけメインアクターで消費し、ファイルツリー、開いている文書、索引の順に渡す。購読を始めてから、ルートの一覧を読む。
+
+エラー（9 章）:
+
+- `WorkspaceError` にファイル系の場合を足す。値はパスと、必要なら `errno` だけにし、ユーザーに見せる文字列は持たない。`itemNotFound(WorkspacePath)`、`itemExists(WorkspacePath)`、`notADirectory(WorkspacePath)`、`notARegularFile(WorkspacePath)`、`permissionDenied(WorkspacePath)`、`fileTooLarge(WorkspacePath, size: Int64)`、`modifiedOnDisk(WorkspacePath)`、`trashUnavailable(WorkspacePath)`、`watchUnavailable`、`fileSystemFailed(WorkspacePath, errno: Int32)`（ほかの POSIX のエラー。容量不足、読み取り専用など）。
+- `LocalWorkspaceHost` は POSIX の `errno` と `CocoaError`（下位の POSIX のエラーを含む）を上の場合に写す。キャンセルは `CancellationError` のまま投げる。
+
+対象 OS:
+
+- `WorkspaceKit` のプロトコルと型は Foundation だけを使い、AppKit、UIKit、CoreServices を import しない。プロトコルに `URL` を出さない。
+- `LocalHost` は `FileManager`、POSIX の呼び出し、CoreServices の FSEvents を使う。FSEvents の C のコールバックの包みは `@unchecked Sendable` にしてよい（3.2）。ログのカテゴリは `LocalHost.fs`（9 章）。
+
+### 3.6 長命な子プロセス
 
 エージェントの CLI は長時間動くので、イベントを `AsyncSequence` で流す。消費側はメインアクターの Task で `for await` する。終了はプロセスグループごとに行い、TERM の後、猶予を過ぎたら KILL する。
 
@@ -437,7 +605,7 @@ public actor JSONLineChannel {
 ```
 
 - ハイライトは textStorage の前景色の属性で塗る（10 万行の全体で約 0.1 秒）。開いたときは、まず表示範囲を塗り、残りは分割して塗る。編集後は、増分パースで変わった範囲だけクエリをかけ直す。temporary attributes と rendering attributes は使わない。
-- テキスト文書のモデル（`TextDocument`、`WorkspaceKit`）は、エンコーディング、BOM、改行コード、インデントの種類、ディスク上の指紋（更新時刻、サイズ、内容のハッシュ）を持つ。バッファ本体は持たず、`TextBuffer` プロトコル（アプリが textStorage で実装する）越しに読み書きする。
+- テキスト文書のモデル（`TextDocument`、`WorkspaceKit`）は、エンコーディング、BOM、改行コード、インデントの種類、ディスク上の指紋（更新時刻、サイズ、内容のハッシュ）を持つ。更新時刻とサイズはホストが返す `FileStamp`（3.5）で、ハッシュは文書のモデルが計算する。バッファ本体は持たず、`TextBuffer` プロトコル（アプリが textStorage で実装する）越しに読み書きする。
 - 改行コードは正規化せず、バッファにはディスク上のまま保持する。新しく入力された改行は、その文書で多数派の改行コードにする。混在しているファイルは開いたときにバナーで知らせ、変換は明示的な操作（仕様 ED-19、P1）でだけ行う。編集で触れていない部分のバイト列を保存で変えず、無関係な差分を生まないためである（仕様 ED-05）。
 - 保存時は元のエンコーディングに戻す。表せない文字があれば黙って欠落させず、「UTF-8 で保存」か「キャンセル」を選ばせる（仕様 ED-05）。
 - 書き込んだ直後に、ディスク上の指紋を記録し直す。監視から届いた変化をこの指紋と照合し、自分の保存を外部変更と誤認しないようにする（3.4）。
@@ -578,7 +746,7 @@ public protocol SyntaxHighlighting: Sendable {
 ### 10.1 パッケージ
 
 - テストは Swift Testing で書く。`swift test --package-path Packages/MiketaKit` で回す。このツールチェーンで Swift Testing のテストが `swift test` から実行されることは、実機で確かめた。
-- 純粋なロジックはユニットテストで確かめる。対象は、差分、行モデル、`IndexEdit`、git のパーサ、エージェントのコーデック、文書のエンコーディングと改行コード、`LineIndex`、永続化の形式の版である。
+- 純粋なロジックはユニットテストで確かめる。対象は、差分、行モデル、`IndexEdit`、git のパーサ、エージェントのコーデック、文書のエンコーディングと改行コード、`LineIndex`、永続化の形式の版、`WorkspacePath`、監視のイベントの分類とまとめ（3.5）である。
 - 差分エンジンは、git との突き合わせ（`--minimal` の変更行数との一致、histogram のハンク位置）、性質に基づくテスト（全部選ぶと新側、何も選ばないと旧側、2 回に分けてステージしても 1 回と同じ。生成器は種を固定した自前のもの）、バイト列の往復（CRLF、末尾の改行なし、Shift_JIS、UTF-16）で確かめる。
 - git を使う結合テストは、一時ディレクトリに作ったリポジトリで行う。ユーザーのグローバル設定に依存しないように、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、一時の `HOME`、作者の環境変数を設定する。
 - `TurnCoordinator` と `WorkspaceSession` は、偽の `SnapshotStore`、`AgentSession`、`TextBuffer` でテストする。
@@ -634,6 +802,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | TCC（NFR-17） | 子プロセスが保護フォルダに触れたときのプロンプト | 用途説明は NFR-17 のとおり Info.plist に用意する。プロンプトが実際にどう出るかは要確認 |
 | スナップショット | reftable 形式での挙動、改行が混在するファイルの復元、LFS の実体の保持、インデックスを 2 つ目の親として記録する案 | 未確認 |
 | 差分の後処理 | git のインデントヒューリスティックとスライダー処理を、LGPL に当たらない形で書き直す手順 | 法的な確認はしていない |
+| シンボリックリンク経由の変化 | ワークスペース内のリンク先のディレクトリの変化は実体のパスで届き、リンクを通したパスのツリーと文書には届かない。リンク先がワークスペースの外なら届かない（3.5） | フェーズ 1 では既知の限界とする。`SymbolicLinkTarget.pathInWorkspace` でモデルが対応を取るかは未決 |
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
 | 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。判定はモデルにあり、開き方は T11 で決める |
