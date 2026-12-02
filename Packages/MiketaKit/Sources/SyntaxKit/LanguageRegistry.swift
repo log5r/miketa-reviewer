@@ -20,11 +20,47 @@ public enum LanguageRegistry {
         var precedence: HighlightPrecedence
     }
 
+    /// クエリの流儀は、文法に同梱のクエリでは言語ごとに確かめて決め、nvim-treesitter から取り込んだクエリ
+    /// （`scripts/grammars.lock` の queries が `nvim-treesitter:` のもの）では `.lastPatternWins` にする。
     static let definitions: [Definition] = [
         Definition(id: .swift, grammar: .swift, fileExtensions: ["swift"], fileNames: [],
                    precedence: .lastPatternWins),
         Definition(id: .json, grammar: .json, fileExtensions: ["json", "jsonc", "xcstrings"],
                    fileNames: ["Package.resolved"], precedence: .firstPatternWins),
+        Definition(id: .c, grammar: .c, fileExtensions: ["c"], fileNames: [],
+                   precedence: .lastPatternWins),
+        Definition(id: .cpp, grammar: .cpp,
+                   fileExtensions: ["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp", "inl"],
+                   fileNames: [], precedence: .lastPatternWins),
+        // .h は C、C++、Objective-C のどれもありうる。Objective-C の文法は C の文法を含むので、こちらにする
+        Definition(id: .objectiveC, grammar: .objc, fileExtensions: ["m", "h", "mm"], fileNames: [],
+                   precedence: .lastPatternWins),
+        Definition(id: .python, grammar: .python, fileExtensions: ["py", "pyi", "pyw"], fileNames: [],
+                   precedence: .lastPatternWins),
+        Definition(id: .javaScript, grammar: .javascript, fileExtensions: ["js", "mjs", "cjs", "jsx"], fileNames: [],
+                   precedence: .lastPatternWins),
+        Definition(id: .typeScript, grammar: .typescript, fileExtensions: ["ts", "mts", "cts"], fileNames: [],
+                   precedence: .lastPatternWins),
+        Definition(id: .tsx, grammar: .tsx, fileExtensions: ["tsx"], fileNames: [],
+                   precedence: .lastPatternWins),
+        Definition(id: .yaml, grammar: .yaml, fileExtensions: ["yaml", "yml"], fileNames: [],
+                   precedence: .lastPatternWins),
+        Definition(id: .toml, grammar: .toml, fileExtensions: ["toml"], fileNames: ["Cargo.lock", "Pipfile"],
+                   precedence: .lastPatternWins),
+        Definition(id: .markdown, grammar: .markdown, fileExtensions: ["md", "markdown", "mdown", "mkd"],
+                   fileNames: [], precedence: .lastPatternWins),
+        Definition(id: .bash, grammar: .bash, fileExtensions: ["sh", "bash", "zsh"],
+                   fileNames: [".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile",
+                               ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout"],
+                   precedence: .lastPatternWins),
+        Definition(id: .go, grammar: .go, fileExtensions: ["go"], fileNames: [],
+                   precedence: .firstPatternWins),
+        Definition(id: .rust, grammar: .rust, fileExtensions: ["rs"], fileNames: [],
+                   precedence: .lastPatternWins),
+        Definition(id: .html, grammar: .html, fileExtensions: ["html", "htm"], fileNames: [],
+                   precedence: .lastPatternWins),
+        Definition(id: .css, grammar: .css, fileExtensions: ["css"], fileNames: [],
+                   precedence: .lastPatternWins),
     ]
 
     /// 対応している言語
@@ -118,12 +154,15 @@ public enum LanguageRegistry {
     }
 
     /// `id` のハイライトのクエリに、対応表にないキャプチャ名や、評価しない述語が残っていないかを調べる。
-    /// 評価する述語は `eq?`、`not-eq?`、`match?`、`not-match?`、`any-of?`、`not-any-of?` だけで、
-    /// これ以外の述語と指示が残っていると、意図と違う塗り方になる。
+    /// 評価する述語は `eq?`、`not-eq?`（文字列と比べるもの）、`match?`、`not-match?`、`any-of?`、`not-any-of?`
+    /// だけで、これ以外の述語と指示が残っていると、意図と違う塗り方になる。
     /// クエリを取り込んだら（T18 など）、すべての言語で `isClean` であることをテストで確かめる。
     public static func validateHighlightQuery(for id: LanguageID) throws -> HighlightQueryReport {
-        let loaded = try load(id)
-        let query = loaded.highlightQuery
+        report(for: try load(id).highlightQuery)
+    }
+
+    /// `query` の検査結果（`validateHighlightQuery(for:)` の中身）
+    static func report(for query: Query) -> HighlightQueryReport {
         let unknown = (0..<query.captureCount).compactMap { index -> String? in
             guard let name = query.captureName(for: index) else { return nil }
             return CaptureNameMapping.resolve(name) == .unknown ? name : nil
@@ -132,6 +171,11 @@ public enum LanguageRegistry {
         for pattern in 0..<query.patternCount {
             for predicate in query.predicates(for: pattern) {
                 switch predicate {
+                case .eq(let strings, _) where strings.isEmpty:
+                    // キャプチャどうしの比較。swift-tree-sitter は比べずに通す
+                    unsupported.insert("eq?")
+                case .notEq(let strings, _) where strings.isEmpty:
+                    unsupported.insert("not-eq?")
                 case .eq, .notEq, .match, .notMatch, .anyOf, .notAnyOf:
                     break
                 case .isNot:

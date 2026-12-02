@@ -197,61 +197,31 @@ struct SyntaxHighlighterTests {
         #expect(parseElapsed < .seconds(5))
     }
 
-    // MARK: - 補助
+    // MARK: - 補助（HighlightTestSupport）
 
     private func range(of substring: String, in text: String) -> Range<Int>? {
-        let found = (text as NSString).range(of: substring)
-        return found.location == NSNotFound ? nil : found.location..<(found.location + found.length)
+        HighlightTestSupport.range(of: substring, in: text)
     }
 
     private func run(containing substring: String, in text: String, runs: [HighlightRun]) -> HighlightRun? {
-        guard let target = range(of: substring, in: text) else { return nil }
-        return runs.first { $0.range.contains(target.lowerBound) }
+        HighlightTestSupport.run(containing: substring, in: text, runs: runs)
     }
 
-    /// `substring`（最初に現れたもの）の全体が 1 つの種別で塗られていれば、その種別
-    private func kind(of substring: String, in text: String, runs: [HighlightRun]) -> TokenKind? {
-        guard let target = range(of: substring, in: text) else {
-            Issue.record("\(substring) not found")
-            return nil
-        }
-        let covering = runs.filter { $0.range.overlaps(target) }
-        guard let first = covering.first, covering.allSatisfy({ $0.kind == first.kind }),
-              covering.first!.range.lowerBound <= target.lowerBound,
-              covering.last!.range.upperBound >= target.upperBound
-        else { return nil }
-        return first.kind
+    private func kind(of substring: String, in text: String, runs: [HighlightRun],
+                      sourceLocation: SourceLocation = #_sourceLocation) -> TokenKind? {
+        HighlightTestSupport.kind(of: substring, in: text, runs: runs, sourceLocation: sourceLocation)
     }
 
     private func assertWellFormed(_ runs: [HighlightRun], in range: Range<Int>,
                                   sourceLocation: SourceLocation = #_sourceLocation) {
-        for run in runs {
-            #expect(!run.range.isEmpty, sourceLocation: sourceLocation)
-            #expect(range.lowerBound <= run.range.lowerBound && run.range.upperBound <= range.upperBound,
-                    sourceLocation: sourceLocation)
-        }
-        for (previous, next) in zip(runs, runs.dropFirst()) {
-            #expect(previous.range.upperBound <= next.range.lowerBound, sourceLocation: sourceLocation)
-            if previous.range.upperBound == next.range.lowerBound {
-                #expect(previous.kind != next.kind, sourceLocation: sourceLocation)
-            }
-        }
+        HighlightTestSupport.assertWellFormed(runs, in: range, sourceLocation: sourceLocation)
     }
 
     private func clip(_ runs: [HighlightRun], to range: Range<Int>) -> [HighlightRun] {
-        runs.compactMap { run in
-            let clipped = run.range.clamped(to: range)
-            return clipped.isEmpty ? nil : HighlightRun(range: clipped, kind: run.kind)
-        }
+        HighlightTestSupport.clip(runs, to: range)
     }
 
     private func characterBoundaries(of text: String) -> [Int] {
-        var boundaries = [0]
-        var offset = 0
-        for character in text {
-            offset += character.utf16.count
-            boundaries.append(offset)
-        }
-        return boundaries
+        HighlightTestSupport.characterBoundaries(of: text)
     }
 }

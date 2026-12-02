@@ -31,7 +31,7 @@ struct ThirdPartyNoticesTests {
         }
     }
 
-    /// 文法の固定ファイルの文法（リポジトリ名と ref）
+    /// 文法の固定ファイルの文法とクエリの取り込み元（nvim-treesitter）。リポジトリ名と ref
     private static func pinnedGrammars() throws -> [ThirdPartyNotices.Entry] {
         let lock = try String(contentsOf: repositoryRoot.appending(path: "scripts/grammars.lock"), encoding: .utf8)
         return lock.split(separator: "\n").compactMap { line in
@@ -62,14 +62,21 @@ struct ThirdPartyNoticesTests {
         }
     }
 
-    /// 文法の固定ファイルのすべての文法が、同じ ref で載っている。
+    /// 文法の固定ファイルのすべての文法とクエリの取り込み元が、同じ ref で載っている。
     @Test func listsEveryImportedGrammar() throws {
         let entries = Set(try ThirdPartyNotices.load().entries)
         let grammars = try Self.pinnedGrammars()
         #expect(!grammars.isEmpty)
+        #expect(grammars.contains { $0.name == "nvim-treesitter" })
         for grammar in grammars {
             #expect(entries.contains(grammar), "missing notice for \(grammar.name) \(grammar.version)")
         }
+    }
+
+    /// 同じ項目を 2 度載せない（同じリポジトリから取り込んだ typescript と tsx など）。
+    @Test func listsEachEntryOnce() throws {
+        let entries = try ThirdPartyNotices.load().entries
+        #expect(entries.count == Set(entries).count)
     }
 
     /// 載っているのは依存と文法だけ（古い項目が残っていない）。
