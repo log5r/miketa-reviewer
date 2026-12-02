@@ -16,10 +16,17 @@
 | T02 | `WorkspaceLayoutUITests.testNewWindowShowsEmptyEditorAreaWithoutInspector` | 中央に空の表示が出て、インスペクタのボタンとメニュー項目がない | 未実行 |
 | T03 | `WorkspaceStateUITests.testHiddenSidebarStaysHiddenAfterRelaunch` | サイドバーを隠して終了し、再起動すると、同じフォルダのウィンドウがサイドバーを隠したまま開く | 未実行 |
 | T03 | `WorkspaceStateUITests.testSidebarWidthIsRestoredAfterRelaunch` | 分割の幅を変えて終了し、再起動すると同じ幅で開く | 未実行 |
+| T05 | `WorkspaceTrustUITests.testFirstOpenAsksWhetherToTrustFolder` | 初めて開くと、確認のシートに 2 つのボタンとフォルダ名が出る | 未実行 |
+| T05 | `WorkspaceTrustUITests.testTrustedFolderIsNotAskedAgain` | 信頼して終了すると記録ができ、再起動では確認も制限モードの表示も出ない | 未実行 |
+| T05 | `WorkspaceTrustUITests.testChoosingRestrictedModeShowsIndicator` | 制限モードを選ぶと、ツールバーに制限モードの表示が出る | 未実行 |
+| T05 | `WorkspaceTrustUITests.testTrustingFromIndicatorHidesIt` | 表示を押して信頼すると、表示が消える | 未実行 |
+| T05 | `WorkspaceTrustUITests.testLaunchArgumentSkipsTrustPrompt` | 起動引数で確認を省くと、シートも表示も出ず、記録も作られない | 未実行 |
 
 T02 のテストには未検証の前提がある: 畳んだナビゲータがアクセシビリティの階層から消えること、標準のサイドバーのボタンに付けた識別子が画面上でも見えること。
 
 T03 のテストにも未検証の前提がある: 終了と再起動をまたいで AppKit の復元が UI テストから働くこと、アプリが UI テストのランナーの一時ディレクトリへ状態を書き込むときにアクセスの確認が出ないこと（T01 で確かめたのは読み出しだけ）。
+
+T05 のテストにも未検証の前提がある: `NSAlert` のシートのボタンを識別子で引けること、隠したツールバーの項目がアクセシビリティの階層から消えること、ツールバーのボタンが識別子で見つかること。
 
 実行済み:
 
@@ -48,6 +55,16 @@ T03 のテストにも未検証の前提がある: 終了と再起動をまた�
 - [ ] 複数ウィンドウの復元
 - [ ] 復元するフォルダが削除されていたときに、エラーで止まらずにそのウィンドウだけを開かない
 - [ ] 実際の Application Support に `workspace.json` と `window-state.json` ができ、UI テストの実行では増えない
+
+### T05 信頼確認と制限モード
+
+確認は、起動引数 `-MiketaTrustWorkspaces` を付けずに、まだ判定していないフォルダを開くと出る。
+
+- [ ] 確認の文言が、仕様 WS-07 と 10.1・10.2 の事実（フック、MCP サーバーの自動実行、状態の取得でも任意のコマンドが動きうること）を正しく伝える。日本語と英語
+- [ ] Return で「制限モードで開く」になり、Esc では何も起きない。「信頼する」はフルキーボードアクセスの Tab と Space でも選べる
+- [ ] ツールバーの制限モードの表示の見た目（ライト／ダーク、狭いウィンドウ）と、VoiceOver での読み上げ
+- [ ] 記録のないフォルダを再起動の復元で開くと、ウィンドウが出てから確認が出る（`trust.json` を消してから再起動する）
+- [ ] 確認中に ⌘Q で終了すると記録されず、次回また確認が出る
 
 ### T10 エディタ部品
 
