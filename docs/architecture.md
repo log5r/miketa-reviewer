@@ -125,7 +125,7 @@ AppDelegate
 - ウィンドウの位置と大きさは、再起動の復元では AppKit に任せ、フォルダごとには保存しない（WS-05 の範囲にないため）。閉じたフォルダを開き直すと、既定の位置（中央、2 つ目以降はずらす）に既定の大きさで開く。
 - レイアウト（ナビゲータの種類、サイドバーとインスペクタの開閉と幅）は `WorkspaceSplitViewController` の `captureLayout(into:)` と `apply(_:)` で写す。変化は `NSSplitView.didResizeSubviewsNotification`（分割のビューの通知。モデルの変更通知ではない）とナビゲータの切り替えで知り、`stateKeeper.update` に渡す。ドラッグ中の連続した変化は `WorkspaceStateKeeper` がまとめる。インスペクタのない構成では、保存されたインスペクタの値を読み書きしない。インスペクタはフェーズ 3 まで出さないので、フェーズ 1・2 ではインスペクタの値は保存ファイルに残るだけで、画面には作用しない（ファイルにあれば読んだまま書き戻す）。
 - 閉じるとき（`windowWillClose`）は待たずに保存を始め、管理側が終わるまでその保存を持つ。
-- 終了の流れは `TerminationFlow` の段階の列で表す。段階は順に動き、どれかが中止を返すと終了しない（`reply(toApplicationShouldTerminate: false)`）。T03 の時点の段階は「状態の保存」だけで、開いているウィンドウと閉じたばかりのウィンドウの保存を待つ。保存は上限の時間（3 秒）を過ぎたら待たずに進む。未保存の確認（T12）とエージェントの終了（フェーズ 3）は、状態の保存より前の段階として足す。終了の流れの最中にもう一度終了を求められたら、`.terminateCancel` を返して二重に始めない。
+- 終了の流れは `TerminationFlow` の段階の列で表す。段階は順に動き、どれかが中止を返すと終了しない（`reply(toApplicationShouldTerminate: false)`）。段階は順に「未保存の確認」（T12、名前 `review-unsaved-changes`。下の「保存と閉じるときの確認」）、「エージェントの終了」（フェーズ 3。未保存の確認と状態の保存の間に足す）、「状態の保存」（T03、名前 `save-state`）。状態の保存は、開いているウィンドウと閉じたばかりのウィンドウの保存を待ち、上限の時間（3 秒）を過ぎたら待たずに進む。終了の流れの最中にもう一度終了を求められたら、`.terminateCancel` を返して二重に始めない。
 - `applicationSupportsSecureRestorableState` は true を返す。
 
 信頼確認と制限モード（T05、仕様 WS-07、NFR-11）:
@@ -171,6 +171,20 @@ AppDelegate
   - ウィンドウ > MiketaReviewer へようこそ（⇧⌘1）でいつでも出せる。
 - ウェルカムウィンドウ（`WelcomeWindowController`）は単純なパネルなので、中身は SwiftUI を `NSHostingController` で載せる（2.3 の方針）。フォルダのドロップは、中身を包む AppKit のビューで受け、フォルダでないものはドロップの前に断る。フォルダを開いたとき（`WorkspaceWindowManager.onDidOpenWorkspace`）に閉じる。AppKit の復元の対象にしない（`isRestorable = false`。次の起動で出すかは上の判定で決める）。
 
+保存と閉じるときの確認（T12。仕様 ED-01、ED-05、ED-09、NFR-05）:
+
+- 保存の入口はモデル（`OpenDocuments.save`、`saveAll`。2.5）で、アプリは確認の UI と失敗の知らせだけを持つ。コマンドの受け手は `WorkspaceWindowController`（2.3 の表）。保存に失敗したら（衝突、ファイルがない、権限、容量など）文書は未保存のまま残り、`ErrorPresenter` がそのウィンドウのシートで知らせる。
+- 確認の UI は `UnsavedChangesPrompting`（アプリのプロトコル）の裏に置く。本番は `NSAlert` のシート（アプリ全体の確認だけはアプリのモーダル）、ユニットテストは答えを決めた偽物を渡す（本物のアラートを出さない）。`WorkspaceWindowManager` が初期化時に受け取り、各ウィンドウに渡す。
+- 文書 1 つの確認: 「“名前”に加えた変更を保存しますか?」（説明「保存しない場合は、変更内容が失われます。」）。ボタンは右から「保存」（既定。Return）、「キャンセル」（Esc）、「保存しない」（⌘D）。NSDocument の標準の確認と同じ並びにする。キーはボタンの題で AppKit が決めるのに任せず、明示的に付ける（訳した題では効かないため）。
+- 未保存の文書が 2 つ以上のときは、NSDocument のアプリの終了時の流れ（`reviewUnsavedDocuments`）に倣い、先に「未保存の変更があるファイルが N 個あります。…変更内容を確認しますか?」（説明「確認しない場合は、すべての変更内容が失われます。」）を出す。ボタンは右から「変更内容を確認…」（既定）、「キャンセル」（Esc）、「変更内容を破棄」（⌘D）。「変更内容を確認…」を選ぶと、文書ごとに上の確認を、そのタブを選んでから順に出す。どの確認でも「キャンセル」を選ぶと流れ全体をやめる。
+- 表せない文字の確認（仕様 ED-05、計画 8 章 B7）: 「“名前”には、Shift_JIS で保存できない文字が含まれています。」（説明は UTF-8 で保存するとファイルが UTF-8 になること）。ボタンは「UTF-8 で保存」（既定）と「キャンセル」（Esc）。モデルが `.ask` のクロージャで尋ねる（2.5）。
+- 閉じる前には、その文書（ウィンドウなら全文書）の進行中の保存を待ってから、未保存かを判定する（保存の直後の ⌘W で確認を出さない。保存が失敗しても黙って閉じない）。「保存」を選んで保存に失敗したら、閉じず（終了もせず）に失敗を知らせる。
+- 確認の間はウィンドウを操作できる時間がある（シートを閉じてから保存が終わるまで）。そのため、確認を終えた後にもう一度未保存の文書を数え、「保存しない」を選んだ時点から変わった文書（変更の回数が違う）や、新しく未保存になった文書があれば、もう一度確かめる。
+- タブを閉じる（⌘W、タブの閉じるボタン）: `WorkspaceWindowController.closeEditorTab(_:)`。未保存なら文書 1 つの確認を出し、「保存」で保存できたら、「保存しない」ならそのまま `OpenDocuments.close(_:)` を呼ぶ。
+- ウィンドウを閉じる（⇧⌘W、閉じるボタン、タブがないときの ⌘W、ウィンドウタブの「ほかのタブを閉じる」）: `windowShouldClose(_:)` で、未保存の文書も進行中の保存もなければ true を返す。あれば false を返して確認の流れ（上の 1 つか 2 つ以上かの分岐）を始め、閉じてよければ `window.close()` を呼ぶ。流れの最中は二重に始めない。
+- 終了（`review-unsaved-changes` の段階）: `WorkspaceWindowManager.reviewUnsavedChangesBeforeTermination()`。すべてのウィンドウの進行中の保存を待ち、未保存の文書を数える。0 なら進む。1 ならそのウィンドウを前に出して文書 1 つの確認、2 つ以上ならアプリのモーダルで上の「変更内容を確認…」の確認を出し（文言は終了用）、「変更内容を確認…」ならウィンドウを開いた順に前に出して文書ごとに確かめる。キャンセルと保存の失敗は中止（終了しない）。ウィンドウを閉じる確認の最中に終了を求められたら、終了をやめる（確認を重ねない）。
+- 未保存の表示: ウィンドウの `isDocumentEdited`（閉じるボタンの点）は、そのウィンドウのどれかの文書が未保存の間だけ真にする（`Observations` で購読。2.4）。タブの印は 2.3。
+
 ### 2.3 ビューの構成
 
 | 領域 | 部品 |
@@ -192,8 +206,9 @@ AppDelegate
 - 中央の領域は `EditorAreaViewController`。`contentViewController` に中身（T11 のタブバーと `NSTabViewController`）を設定し、nil のときはファイルが開かれていないことを示す表示を出す。
 - 中央のタブ（T11）: `EditorTabsViewController` が、上にタブバー（`EditorTabBarView`）、下に `NSTabViewController`（`tabStyle = .unspecified`、`transitionOptions = []`、`canPropagateSelectedChildViewControllerTitle = false`）を持つ。`NSTabViewController` の項目は文書ごとの `DocumentViewController`（8.1 の「エディタの画面」）。モデル（`session.documents`）が正本で、タブバーと `NSTabViewController` はどちらも `Observations` でモデルの並びと選択を購読して写す（2.4）。タブバーのクリックとダブルクリックはモデルの `select`・`pin` を呼ぶだけで、ビューを直接変えない。項目は文書の同一性で突き合わせ、挿入と削除だけを行う（選択を変えても作り直さない）。文書が 1 つもなくなったら `EditorAreaViewController.contentViewController` を nil にし、空の表示に戻す。
 - タブバー（`EditorTabBarView`）は Xcode に倣った軽いビュー。背景は `NSVisualEffectView`（`.headerView`）と下端の区切り線で、「透明度を下げる」と「コントラストを上げる」はシステムに任せる。タブはファイルのアイコン（`NSWorkspace.icon(for: UTType)`。ディスクを読まない）と名前（中央を省略）。選択中のタブは背景を `textBackgroundColor`、文字を `labelColor` にして下のエディタとつなげ、ほかは `secondaryLabelColor`。タブの間に `separatorColor` の線。色はすべてセマンティックカラーにする。プレビュータブは名前を斜体にする（Xcode と同じ）。ツールチップは相対パス。
-- タブの幅は、バーの幅をタブの数で等分し、最小幅（120 ポイント）を下回るときは最小幅で並べて横にスクロールする（スクローラーは出さず、トラックパッドと Shift＋ホイールで動く）。選択中のタブは常に見える位置までスクロールする。タブを閉じるボタンとタブのドラッグは T12 以降。
-- タブバーのアクセシビリティ: バーは役割 `tabGroup`（ラベル「開いているファイル」、識別子 `editor-tab-bar`）、各タブは役割 `radioButton`（ラベルはファイル名、値は選択中なら 1、役割の説明は「タブ」か「プレビュータブ」、識別子は `editor-tab:<相対パス>`）。プレビューかどうかは見た目（斜体）と役割の説明の両方で区別する。押す操作（`accessibilityPerformPress`）で選ぶ。
+- タブの幅は、バーの幅をタブの数で等分し、最小幅（120 ポイント）を下回るときは最小幅で並べて横にスクロールする（スクローラーは出さず、トラックパッドと Shift＋ホイールで動く）。選択中のタブは常に見える位置までスクロールする。タブのドラッグは作らない。
+- タブの閉じるボタンと未保存の印（T12）: Xcode と同じく、タブの左端に閉じるボタン（SF Symbols の `xmark`、枠なし）を置き、ポインタがタブの上にある間だけ見せる。未保存の文書のタブでは、ポインタがないときに同じ位置に点（`circle.fill`。標準のウィンドウタブや Safari と同じ）を出し、ポインタが乗ると閉じるボタンに変わる。印は形で区別し、色に頼らない。押すとモデルを直接変えず、`EditorTabsViewController.onCloseRequest` でウィンドウのコントローラの閉じる流れ（2.2）に渡す。
+- タブバーのアクセシビリティ: バーは役割 `tabGroup`（ラベル「開いているファイル」、識別子 `editor-tab-bar`）、各タブは役割 `radioButton`（ラベルはファイル名、値は選択中なら 1、役割の説明は「タブ」か「プレビュータブ」、識別子は `editor-tab:<相対パス>`）。プレビューかどうかは見た目（斜体）と役割の説明の両方で区別する。押す操作（`accessibilityPerformPress`）で選ぶ。未保存のタブはラベルを「名前、編集済み」にする（ウィンドウのタイトルの「編集済み」と同じ語）。閉じるボタン自身はアクセシビリティの要素にせず、タブのカスタムアクション「タブを閉じる」で同じ流れを呼ぶ（ポインタを乗せたときだけ見えるボタンを、VoiceOver で探させない）。
 - 中央の領域のラベル: 領域（`EditorAreaViewController`）は役割 `group`、ラベル「エディタ」。テキストビューのラベルは文書のファイル名にする（T10 では両方が「エディタ」で、VoiceOver が二重に読んでいた）。
 - タブのコマンド（2.1）。受け手は `WorkspaceWindowController`（フォーカスがツリーにあっても届くように、ウィンドウの段で受ける）で、`session.documents` に渡す。タブが 2 つ以上のときだけ有効。キーは Xcode と Safari の「次のタブ」と同じで、AppKit のウィンドウタブの「次のタブを表示」（⌃⇥）とは別の項目にする。
 
@@ -202,6 +217,18 @@ AppDelegate
 | 前のタブを選択 | ウインドウ | ⇧⌘[ | `selectPreviousEditorTab(_:)` |
 | 次のタブを選択 | ウインドウ | ⇧⌘] | `selectNextEditorTab(_:)` |
 | タブで開く | ファイル（とツリーのコンテキストメニュー） | なし（ツリーでは ⌘↓。2.5） | `openInTab(_:)`（2.5） |
+
+保存と閉じるコマンド（T12。仕様 ED-01、計画 8 章 B9）。ファイルメニューの「クイックルック」の後に、Xcode と同じ順に並べる。
+
+| コマンド | ショートカット | セレクタ | 受け手 | 有効・項目名 |
+|---|---|---|---|---|
+| ウインドウを閉じる | ⇧⌘W | `performClose(_:)` | キーウィンドウ（NSWindow） | AppKit の標準の検証。ワークスペースのウィンドウは `windowShouldClose(_:)` で確かめる（2.2） |
+| タブを閉じる／ウインドウを閉じる | ⌘W | `closeTabOrWindow(_:)` | `AppDelegate` | キーウィンドウがワークスペースのウィンドウで、選択中のタブがあれば「タブを閉じる」（そのタブを閉じる）。タブがなければ「ウインドウを閉じる」（`performClose(_:)` と同じ）。ほかのウィンドウ（ウェルカム、謝辞など）では「ウインドウを閉じる」で、閉じられるウィンドウのときだけ有効 |
+| 保存 | ⌘S | `saveDocument(_:)` | `WorkspaceWindowController` | 選択中のタブがテキストのとき。未保存の変更がなければ書かない |
+| すべてを保存 | ⌥⌘S（「保存」の代替。⌥ を押すと出る） | `saveAllEditorDocuments(_:)` | `WorkspaceWindowController` | そのウィンドウに未保存の文書があるとき。対象はそのウィンドウの文書（Xcode と同じくワークスペースの範囲） |
+
+- ⌘W の受け手を `AppDelegate` に置くのは、キーウィンドウだけを対象にするためである。ワークスペースのウィンドウのコントローラが受けると、クイックルックのパネルのようにメインウィンドウでないパネルがキーのときにも、メインウィンドウのタブが閉じてしまう（レスポンダチェーンはキーウィンドウの次にメインウィンドウをたどる）。`performClose(_:)` を上書きする案は、閉じるボタンも同じメッセージを送るので採らない。
+- 「すべてを保存」のセレクタに NSDocumentController の `saveAllDocuments(_:)` を使わない。ワークスペースのウィンドウがないときに、レスポンダチェーンの最後の NSDocumentController が受けて有効になってしまうため。
 - インスペクタは、中身（エージェントの対話パネル）ができるフェーズ 3 まで分割に加えない。`WorkspaceSplitViewController` に中身を渡すと、分割項目、ツールバーの切り替えと区切りが加わる。表示メニューの「インスペクタを表示」はそのときに足す。
 - ツールバーの状態の表示（制限モード（T05）、フェーズ 2・3 の Git とエージェントの項目）は、`WorkspaceToolbar.statusItemIdentifiers` に足す。可変スペースの後ろ、インスペクタの区切りの前に並ぶ。状態によって出したり隠したりする項目は、並びから外さずに `NSToolbarItem.isHidden` で切り替える（制限モードの表示。2.2）。
 
@@ -454,6 +481,12 @@ public typealias TextDocumentFactory = @MainActor (DecodedText, DiskFingerprint)
     public func restore(_ state: OpenDocumentsState) async    // 一覧が空のときだけ。存在しないファイルは除く
     public func cancelLoading()                               // 読み込みをすべて止める（セッションの終了）
     public func waitForPendingLoads() async                   // 読み込みが落ち着くまで待つ（テスト用）
+    // 保存（T12。下の「保存」）
+    public var documentsWithUnsavedChanges: [OpenDocument] { get }   // タブの並び順
+    public func save(_ document: OpenDocument, unrepresentableCharacters: UnrepresentableCharacterHandling) async -> DocumentSaveResult
+    public func saveAll(unrepresentableCharacters: UnrepresentableCharacterHandling) async -> [DocumentSaveOutcome]
+    public func waitForPendingSaves(of document: OpenDocument) async
+    public func waitForPendingSaves() async                   // すべての文書の保存（待っているものを含む）が終わるまで
 }
 /// 開いている文書（タブ）。同一性がそのまま 1 つのタブ。パスが変わっても（T14 の付け替え）同じオブジェクト
 @MainActor @Observable public final class OpenDocument {
@@ -463,6 +496,9 @@ public typealias TextDocumentFactory = @MainActor (DecodedText, DiskFingerprint)
     public private(set) var content: OpenDocumentContent
     public private(set) var viewState: TextViewState?         // カーソルとスクロールの位置。エディタが記録する
     public func recordViewState(_ state: TextViewState)       // 同じ値なら何もしない
+    public var textDocument: TextDocument? { get }            // .text のときの文書
+    public var hasUnsavedChanges: Bool { get }                // textDocument?.hasUnsavedChanges ?? false（T12）
+    public private(set) var isSaving: Bool                    // 保存の途中か、待っている保存がある（T12）
 }
 public enum OpenDocumentContent {
     case notLoaded                    // 復元したタブで、まだ選ばれていない
@@ -486,7 +522,7 @@ public struct TextViewState: Codable, Sendable, Hashable {
 開く・選ぶ・閉じる:
 
 - 文書はパス（`WorkspacePath`）で識別する。同じパスのタブは 1 つだけで、開く要求が来たら、開き方にかかわらずそのタブを選ぶ。固定の要求ならそのタブを固定にする。固定のタブで開いているファイルをプレビューで開いても、新しいプレビュータブは作らない（ED-10）。読めなかったタブ（`.failed`）は、もう一度開く要求で読み直す。
-- 開いていないファイルのプレビュー（`.preview`）は、プレビュータブがあればそれを同じ位置で置き換え（前の文書は閉じる。プレビューは未編集なので破棄してよい）、なければ新しいプレビュータブを作る。固定（`.pinned`）は新しい固定のタブを作る。新しいタブは選択中のタブの右に入れ、タブがなければ末尾に入れる。開いたタブを選ぶ。
+- 開いていないファイルのプレビュー（`.preview`）は、プレビュータブがあればそれを同じ位置で置き換え（前の文書は閉じる。プレビューは未編集なので破棄してよい）、なければ新しいプレビュータブを作る。ただし、プレビュータブに未保存の変更があるか保存の途中なら（編集の知らせが届く前の変更など、規則の外の場合の守り。T12）、置き換えずに固定にし、新しいプレビュータブを作る。固定（`.pinned`）は新しい固定のタブを作る。新しいタブは選択中のタブの右に入れ、タブがなければ末尾に入れる。開いたタブを選ぶ。
 - プレビューが固定になるのは、固定の要求、タブのダブルクリック（`pin`）、利用者の編集（`documentWasEdited`）のとき。編集の知らせはエディタの画面が `NSTextView` の `didChangeText`（入力、ペースト、置換、IME の変換、アンドゥを含む）から出す。T13 の自動の再読み込みはバッファを直接書き換え、この知らせを出さないので固定にならない。こうして「プレビュータブは未編集」が常に成り立ち、置き換えで編集が失われない。
 - `close(_:)` は確かめずに閉じる。選択中のタブを閉じたら右隣を、なければ左隣を選ぶ（Safari と同じ）。読み込み中なら止める。未保存の確認は T12 の UI が `close` の前に行う。
 - 並べ替え（タブのドラッグ）は作らない。足すときは `move(_:to:)` を足し、`state` の並びがそのまま保存される。
@@ -498,11 +534,43 @@ public struct TextViewState: Codable, Sendable, Hashable {
 - 閉じたタブ（プレビューの置き換えを含む）の読み込みはキャンセルする。読み込みの世代の番号を文書が持ち、結果は世代が今の番号と同じで、タブが閉じていないときだけ写す。矢印キーでプレビューが次々に置き換わっても、遅れて届いた古い結果は捨てられる。キャンセルは失敗として扱わない。
 - ホストのエラーは `.failed` にする（`WorkspaceError` 以外は `fileSystemFailed(path, errno: EIO)` に写す）。読み込みの上限は `maximumFileSize`（既定 256 MiB）。巨大ファイルの特別扱い（ED-15）は P1 で、この上限はメモリを使い果たしてほかのタブの編集を失わないための暫定の守りである（8.3 で確認）。
 
+保存（T12。仕様 ED-01、ED-05、NFR-05）:
+
+```swift
+/// 1 つの文書の保存の結果
+public enum DocumentSaveResult: Sendable, Equatable {
+    case saved                       // 書いた。未保存の変更がなかったとき（書かなかった）もこれ
+    case cancelled                   // 表せない文字の確認で「キャンセル」が選ばれたか、待つ間にタブが閉じられた。書かなかった
+    case unrepresentableCharacters   // 確かめない扱い（.doNotSave）で表せない文字があった。書かなかった
+    case conflict                    // ディスクの内容が、最後に読んだ・書いたときから変わっていた。上書きしなかった
+    case missing                     // ファイルがなかった。作らなかった
+    case failed(WorkspaceError)      // 書けなかった（権限、容量不足、読み取り専用、そのほか）
+}
+public struct DocumentSaveOutcome { public let document: OpenDocument; public let result: DocumentSaveResult }
+/// 元のエンコーディングで表せない文字があったときの扱い（仕様 ED-05、計画 8 章 B7）
+public enum UnrepresentableCharacterHandling {
+    case doNotSave                                                   // 確かめずに書かない（自動保存、エージェント送信前）
+    case ask(@MainActor (UnrepresentableCharacters) async -> Bool)   // 確かめる。true なら UTF-8 で保存する
+}
+public struct UnrepresentableCharacters {
+    public let document: OpenDocument
+    public let encoding: TextEncoding                // 元のエンコーディング
+    public let ranges: [Range<Int>]                  // 表せない文字の範囲（UTF-16、文書全体）
+}
+```
+
+- 保存の入口は `OpenDocuments` に置く。ファイルの書き込み（`FileContentAccessing`）とパスを持つのがここだけで、アプリに依存せずに呼べる。⌘S と「すべてを保存」（T12）、自動保存（T13）、エージェント送信前の保存（フェーズ 3。`TurnCoordinator` からプロトコル越し）が同じ入口を呼ぶ。確認が要る場面（表せない文字）だけを `UnrepresentableCharacterHandling` で注入し、自動の保存は `.doNotSave` で「確かめずに保存しない」を選ぶ。
+- 流れ: `TextDocument.makeSaveSnapshot()` → `snapshot.encode()`（`@concurrent`）→ `writeFile(_:to:precondition: .unchanged(diskFingerprint.stamp))` → `saveDidSucceed`（指紋の記録と保存時点の記録。8.1）。表せない文字があれば `saveDidFail` してから扱いに従い、`.ask` で true なら `changeFormat(to: UTF-8、BOM なし)` の後に写しを取り直して保存する。元が UTF-8 で表せない（壊れたサロゲートなど）ときは尋ねずに `.unrepresentableCharacters`。書き込みのエラーは `modifiedOnDisk` を `.conflict`、`itemNotFound` を `.missing`、ほかの `WorkspaceError` を `.failed` にし、`saveDidFail` を呼ぶ（文書は未保存のまま）。
+- ディスクが最後に読んだ・書いたときから変わっていたら上書きしない。前提は文書の指紋のスタンプで、ホストが置き換えの直前にも確かめる（3.5）。消えたファイルも作り直さない（作り直すのは T13 の「保存して作り直す」で、`.absent` で書く）。
+- 1 つの文書の保存は同時に 1 つだけにする（`TextDocument` の写しの規則。8.1）。保存は文書ごとの Task の列で直列にし、前の保存（表せない文字の確認の待ちを含む）が終わってから次を始める。待っている間も含めて `OpenDocument.isSaving` が真。後の保存は、そのときの内容で写しを取り直す。呼び出し元が Task をキャンセルしても、始めた保存は止めない（書きかけで止めない）。
+- 保存を待つ間にタブが閉じられたら、その文書は書かない（`.cancelled` を返す）。閉じる流れ（2.2）は、閉じる前に `waitForPendingSaves(of:)` で保存を待つので、通常は起きない。
+- `saveAll` は、未保存の文書をタブの並び順に 1 つずつ保存する（確認のシートを重ねない）。結果は文書ごとに返し、失敗があっても残りを続ける。
+- 書き込みのパスは、写しを取った後、書く直前の `OpenDocument.path` を使う。
+
 後続のタスクがつなぐ所（本タスクでは作らない）:
 
-- T12（保存、アンドゥ、閉じる）: 未保存の状態は `TextDocument` に変更の回数として足し、`OpenDocument` から読めるようにする。文書ごとの UndoManager は `OpenDocument` に持たせ、エディタの画面が `NSTextViewDelegate.undoManager(for:)` で返す（8.1）。⌘W はアプリのコマンドとして、未保存なら確かめてから `close(_:)` を呼ぶ。「プレビュータブは未編集」の規則は変えない。保存はパスでホストに書く。
-- T13（外部変更）: `OpenDocuments` が `WorkspaceChangeReceiving` になり、セッションがファイルツリーの次に変化を渡す（`addChangeReceiver`）。`WorkspaceChangeSet.scope(affecting:)` で各文書のパスにかかる変化を見つけ、`TextDocument.diskFingerprint` と照合する。「ディスク上にない」などの状態は `OpenDocument` に項目として足し、タブのタイトルとエディタの上のバナー（8.1 の「エディタの画面」）に出す。`.notLoaded` の文書は、選ばれたときに読むので照合しない。
-- T14・T15（名前変更・移動）: `relocate(for move: PathMove)` を足し、`move.relocated(_:)` が値を返す文書（フォルダの名前変更では配下すべて）の `path` を付け替える。同じオブジェクトのまま `path` が変わるので、タブ、エディタ、未保存の状態はそのまま残り、タブのタイトルは購読で変わる。
+- T13（外部変更）: `OpenDocuments` が `WorkspaceChangeReceiving` になり、セッションがファイルツリーの次に変化を渡す（`addChangeReceiver`）。`WorkspaceChangeSet.scope(affecting:)` で各文書のパスにかかる変化を見つけ、`TextDocument.diskFingerprint` と照合する。自分の保存は、`saveDidSucceed` で記録した書き込んだ直後の指紋（スタンプと内容のハッシュ）と一致するので外部変更と区別できる。保存の途中（`isSaving`）に届いた変化は、保存が終わってから照合する（書き込みの前の古い指紋と比べない）。「ディスク上にない」などの状態は `OpenDocument` に項目として足し、タブのタイトルとエディタの上のバナー（8.1 の「エディタの画面」）に出す。保存の `.conflict` と `.missing` は、この状態とバナー（衝突、ディスク上にない）に写す（T12 ではエラーのシートで知らせるだけ）。自動保存は `saveAll(unrepresentableCharacters: .doNotSave)` で行い、「ディスク上にない」文書を除く（除く引数を足す）。`.notLoaded` の文書は、選ばれたときに読むので照合しない。
+- T14・T15（名前変更・移動）: `relocate(for move: PathMove)` を足し、`move.relocated(_:)` が値を返す文書（フォルダの名前変更では配下すべて）の `path` を付け替える。同じオブジェクトのまま `path` が変わるので、タブ、エディタ、未保存の状態、アンドゥの履歴はそのまま残り、タブのタイトルは購読で変わる。名前変更・移動の前に、対象の文書の進行中の保存を `waitForPendingSaves(of:)` で待つ（保存が元のパスに書いた後で動かす。待たずに動かすと、保存が元のパスに `itemNotFound` で失敗するか、ファイルを作り直さないので `.missing` になる）。動かしている間に始まった保存は、書く直前の `path` を使う。
 - T17（ハイライト）: 言語は `OpenDocument.path` から `SyntaxKit` の言語の登録で決める。`path` が変わったら決め直す。塗る先は文書の textStorage で、エディタの画面が表示範囲を先に塗る（8.1 の「シンタックスハイライトの適用」）。
 - T19（検索、行へ移動）: 検索は最初の応答者の `CodeTextView` に標準のセレクタで届く。フォーカスがエディタの外にあるときの検索と行へ移動（2.3）は、ウィンドウのコントローラが選択中のタブのエディタ（`EditorTabsViewController.selectedDocumentViewController`）へ渡す。プレビューでの置換は `didChangeText` を通るので固定になる。
 - T20（クイックオープン）: 下の「ファイル名の索引とクイックオープン」で作った。`session.requestOpen(_:)` で開き、エディタへのフォーカスは `FileOpenRequest.movesFocusToEditor` で求める。
@@ -1491,10 +1559,14 @@ public struct DiskFingerprint: Sendable, Hashable, Codable {
     var string: String { get }
     func substring(in range: Range<Int>) -> String
     func replaceCharacters(in range: Range<Int>, with string: String)
+    func breakUndoCoalescing()                                  // 保存の写しの直前に呼ぶ（T12）。既定の実装は何もしない
 }
 @MainActor @Observable public final class TextDocument {
     public init(decoded: DecodedText, diskFingerprint: DiskFingerprint, buffer: any TextBuffer)
     public let buffer: any TextBuffer
+    public let undoManager: UndoManager                         // 文書ごとのアンドゥの履歴（T12）
+    public private(set) var hasUnsavedChanges: Bool             // 未保存の変更があるか（T12）
+    public var changeCount: Int { get }                         // 変更の回数（下記。購読しない）
     public private(set) var format: TextFormat                  // 変えるのは changeFormat だけ
     public private(set) var roundTripsExactly: Bool
     public internal(set) var indentation: Indentation?
@@ -1522,11 +1594,21 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 - 判定の順序: (1) 空のファイルは BOM なしの UTF-8。(2) BOM（UTF-8、UTF-16LE、UTF-16BE）があれば、そのエンコーディングとして厳密に復号する。(3) 先頭 8,000 バイトに 0x00 があればバイナリ（git と同じ基準）。ただし、0x00 がすべて奇数番目かすべて偶数番目にあってその数が単位数の 1/4 以上、厳密に復号でき、先頭にタブ、LF、FF、CR 以外の C0 制御文字がなければ BOM なしの UTF-16 とする。UTF-16 で U+0000 を含むもの（UTF-32 を含む）はバイナリになる。(4) 全体が正しい UTF-8 なら UTF-8。(5) Shift_JIS（CP932）と EUC-JP で復号を試し、書き戻して元のバイト列に戻る候補に絞る。2 つ残れば、かな・漢字・全角の記号を +1、半角カナと私用領域を −1 とした点数が高いほう、同点なら Shift_JIS。(6) どれでも復号できなければ `.undecodable`。
 - Shift_JIS と EUC-JP の変換は OS の変換表（`String.Encoding.shiftJIS` は CP932、`.japaneseEUC`）を使う。結果は OS の版で変わりうるので、テストは固定のバイト列で確かめる（10.1）。CP932 で 1 つの文字に複数のバイト列が対応する文字（NEC 特殊文字と JIS の記号の重複、IBM 拡張文字と NEC 選定 IBM 拡張文字の重複）は、元のバイト列に戻らない。このとき `roundTripsExactly` が false になり、次の行の追跡で触れていない行のバイト列を保つ（仕様 ED-05）。
 - 保存の流れ: メインアクターで `makeSaveSnapshot()` を呼んで写しを取り、`snapshot.encode()`（`@concurrent`）でバイト列を作り、ホストで書く。書けたら `saveDidSucceed`（指紋の記録もここで行う）、表せない文字で書かなかったときや書けなかったときは `saveDidFail` を呼ぶ。保存のバイト列はこの入口からだけ作り、`TextFormat.encode` を文書の保存に直接使わない。写しを取ってから結果を知らせるまでの間、同じ文書で次の写しを取らない、`changeFormat` と `resetToDisk` を呼ばない。この間の編集は保たれる。
+- 写しを取るとき、`buffer.breakUndoCoalescing()` を呼ぶ（`TextStorageBuffer` は、textStorage を表示している NSTextView の `breakUndoCoalescing()` を呼ぶ）。NSTextView は続けて入力した文字を 1 つのアンドゥの単位にまとめ、まとめている間はアンドゥのグループが増えないので、切らないと保存の後に打った文字が保存の前の単位に入り、未保存が数えられない（NSDocument と同じ扱い。下の「未保存の状態」）。
 - 改行コードはバッファにディスク上のまま保持しているので、保存で変換しない。表せない文字は、OS の変換で欠落なしに符号化できない書記素クラスタとし、文書全体での UTF-16 範囲を `.unrepresentable` で返す（隣り合うものはまとめる）。
 - 速い経路と行の追跡: `roundTripsExactly` が true の文書は、全体を `format` で符号化する（文字単位の変換なので、触れていない行のバイト列は変わらない）。追跡は持たない。false の文書（Shift_JIS と EUC-JP だけ）は、基準のバイト列（読み込んだか、直前に保存した内容）と、現在の各行が基準の何行目に当たるか（触れた行は印を付ける）を持つ。読み込んだバイト列は、往復できないときだけ `DecodedText` が持ち、文書を作るときに基準になる。基準のバイト列を CR と LF のバイトで分けた n 行目が、基準の時点の本文の n 行目に当たる（Shift_JIS と EUC-JP では CR と LF のバイトは改行にしか現れない）。保存では、触れていない行は基準のその行のバイト列（改行を含む）をそのまま書き、触れた行だけを連続する範囲ごとに OS の変換で符号化する。表せない文字の検出は触れた行だけが対象になる。
 - 触れた行の規則: 編集の前後で、編集範囲の外にあって内容と改行がそのまま 1 行として残る行だけを触れていない行にする。編集範囲の始まりより前で終わる行は、その行の CR と挿入された LF が CRLF にまとまらない限り触れていない。編集範囲の終わりより後から始まる行は、編集後の本文でその位置（ずれを足した位置）が行頭である限り触れていない。それ以外（行の結合・分割・挿入で生じた行、編集範囲に接する改行の間の空の行を含む）は触れた行にする。空の行は符号化しても同じバイト列になる。アンドゥで文字列が戻っても触れた行のままにする。
 - 保存が成功したら、書いたバイト列を新しい基準にし、写しを取った時点の全行を触れていない状態に戻す（写しの後の編集で触れた行は触れたまま）。失敗したら、写しの前の基準に戻す。`changeFormat` は全体を新しい形式で符号化することにし、追跡をやめる。再読み込みは、バッファを読み込んだ内容にした後で `resetToDisk` を呼び、形式、指紋、行頭の表、追跡を読み込んだ内容で初期化する。
 - 追跡の更新は `LineIndex` の更新と同じ窓の結果から行い、各行の対応の配列を差し替える（行数に比例するが、整数の移動だけ）。
+
+未保存の状態とアンドゥ（T12。仕様 ED-01、NFR-05）:
+
+- UndoManager の持ち主は `TextDocument` にする（1 文書に 1 つ）。アンドゥの操作は textStorage（バッファ）を対象に積まれるので、履歴の寿命をバッファの寿命と同じにする。`OpenDocument` に持たせると、中身の文書が作り直されたとき（T13 の読み直しの実装しだい）に古いバッファへの操作が残る。エディタの画面は `NSTextViewDelegate.undoManager(for:)` で `textDocument.undoManager` を返す（タブごとに履歴が分かれ、タブを切り替えても保たれる）。ツリーなどエディタの外は、ウィンドウの UndoManager のまま。
+- 未保存は NSDocument と同じく「変更の回数」と「保存時点の回数」で持つ。文書は自分の UndoManager の通知を受け、最上位のアンドゥのグループが閉じたら（`didCloseUndoGroup` で `groupingLevel` が 0）+1、アンドゥ（`didUndoChange`）で −1、リドゥ（`didRedoChange`）で +1 する。保存が成功したら、写しを取ったときの回数を保存時点にする。回数が保存時点と同じなら未保存でない。アンドゥで保存時点に戻ると未保存が消え、リドゥで戻っても同じ。保存時点より前に戻ってから新しく編集すると、保存時点にはもう戻れない（グループが積み替わるので、回数が同じでも内容は違う）。このときは保存時点を「戻れない」にする（保存するまで未保存のまま）。
+- アンドゥに積まれない変更の守り: バッファが変わったときに、UndoManager がグループを開いておらず（`groupingLevel` が 0）、アンドゥ・リドゥの最中でもなければ、「回数に入っていない変更」の印を立て、未保存として扱う。印は次に回数が動いたとき（グループが閉じた、アンドゥ、リドゥ）と、保存の成功（写しの後に変わっていなければ）で消す。NSTextView がまとめている入力の 2 文字目以降と、IME の変換中の文字列はこれに当たる（どちらも後で回数が動く）。アンドゥに積まずにバッファを書き換える処理はこの印で未保存になるが、アンドゥで回数が保存時点に戻ると消えてしまうので、作らない（アンドゥに積むか、T13 の読み直しのように `resetToDisk` を呼ぶ）。
+- 中身のない最上位のグループ（`beginUndoGrouping` と `endUndoGrouping` を何もせずに呼んだ）も閉じた通知が来て +1 になる（実機）。未保存側に倒れるだけで、内容は失わない。
+- `changeFormat(to:)`（「UTF-8 で保存」）は保存時点を戻れないにする（ディスクの形式と違うため）。直後の保存が成功すれば、その時点が保存時点になる。`resetToDisk` は今の回数を保存時点にし、印を消す。T13 の「ディスクの内容を読み込む」は、置き換えをアンドゥのグループとして閉じてから（`undoManager.beginUndoGrouping()`、置き換え、`endUndoGrouping()`）`resetToDisk` を呼ぶ。グループが閉じる前に呼ぶと、閉じたときの +1 で未保存になる。
+- `hasUnsavedChanges` は値が変わったときだけ書く（入力のたびに購読者を動かさない）。回数は `@ObservationIgnored`。
 - 多数派の改行コードは、文書の現在の改行の数から求める。同数のときは LF、CRLF、CR の順に優先する。
 - インデントの判定: 空白だけの行、スペース 1 個だけの行（ブロックコメントの桁揃え）、スペースの後にタブが続く行は数えない。タブで始まる行とスペースで始まる行の多いほう（同数なら判定しない）。スペースの幅は、直前の行より深くなった差のうち 2〜8 の最頻値（同数なら小さいほう）。判定できないときは設定の既定に従う。
 - `LineIndex` は行頭オフセットの配列と各行の改行コードの配列で持つ。行の検索は二分探索、編集は編集範囲に接する改行だけを数え直して差し替え、後ろの行頭をずらす（行数に比例するが整数の加算だけなので、10 万行で 1 回 20 マイクロ秒程度）。
@@ -1538,7 +1620,7 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 - `CodeEditorView`（`NSScrollView`）が `CodeTextView` と、縦のルーラーに置いたガター（`LineNumberGutter`）を持つ。エディタの画面はこれを載せ、`CodeTextView.attach(_:)` で文書を表示する。`attach` は文書の textStorage を NSLayoutManager に差し替えて表示するので、編集状態は textStorage ごと文書に残る。T11 では、エディタ（`CodeEditorView`）をタブごとに 1 つ持ち、`attach` は文書を読み終えたときに 1 回だけ呼ぶ（下の「エディタの画面」）。
 - `CodeTextView` はサブクラスなので、NSTextStorage、NSLayoutManager、NSTextContainer を組んで `init(frame:textContainer:)` で作る（`NSTextView(usingTextLayoutManager: false)` と同じ TextKit 1 の構成）。
 - 文書を開くときは `TextStorageBuffer.makeDocument(decoded:diskFingerprint:)` でバッファと `TextDocument` を作って結び付ける。バッファは textStorage の delegate になり、文字の変化だけを `bufferDidChange` に渡す。
-- 文書ごとの UndoManager（T12）は、`CodeTextView.delegate`（`NSTextViewDelegate`）の `undoManager(for:)` で返す。`CodeTextView` 自身は `delegate` を使わない。`undoManager` プロパティの上書きでは、メニューの「取り消す」（レスポンダチェーンの `undo:`）がウィンドウの UndoManager に向かってしまう（実機）。
+- 文書ごとの UndoManager（T12。`TextDocument.undoManager`）は、`CodeTextView.delegate`（`NSTextViewDelegate`）の `undoManager(for:)` で返す。`CodeTextView` 自身は `delegate` を使わない。`undoManager` プロパティの上書きでは、メニューの「取り消す」（レスポンダチェーンの `undo:`）がウィンドウの UndoManager に向かってしまう（実機）。
 - `TextEngineAdapter` の `applyHighlights(_:in:theme:)` は T17 で足した。textStorage の文字色を範囲で当てる下回り（`TextKit1EngineAdapter.applyForegroundColors(_:in:)`）は T10 で用意した。
 - ガターと現在行の強調は、表示範囲にかかる行だけの矩形を求める。`lineFragmentRect(forGlyphAt:effectiveRange:withoutAdditionalLayout:)` に true を渡す問い合わせは、レイアウトが無効になった後の古い矩形を返すことがあるので使わない（実機）。表示範囲の行に限ってレイアウトを許す。
 
@@ -1546,7 +1628,7 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 
 - `DocumentViewController` が 1 つのタブ（`OpenDocument`）の中身を持つ。`document.content` を `Observations` で購読し、`.notLoaded`・`.loading` では読み込み中の表示（0.3 秒たっても読み終わらなければ `NSProgressIndicator` を回す。速い読み込みでちらつかせない）、`.text` ではエディタ、`.binary`・`.undecodable`・`.failed` では案内（`FileNoticeView`）を出す。どの中身を出すかは `DocumentPresentation`（中身から表示の種類と文言を決める値。テストする）の 1 か所で決める。
 - エディタをタブごとに持つ理由: `NSTabViewController` が項目ごとにビューコントローラを持つ構成（2.3）にそのまま合い、選択、スクロール位置、折り返しの切り替え（8.3 の G3。選択中のエディタだけを切り替える）、検索バーの状態（T19）、IME の変換中の状態が、タブを切り替えても何もせずに保たれる。1 つのエディタを付け替える構成では、これらを切り替えのたびに写して戻す必要があり、textStorage の差し替えでレイアウトもやり直しになる。費用は読み込んだタブごとの NSTextView と NSLayoutManager だが、非連続レイアウトなのでレイアウトは表示した範囲に限られる。タブのビューは選ばれたときに作られる（`NSTabViewController` の遅延読み込み）。
-- `DocumentViewController` は `CodeTextView.delegate`（`NSTextViewDelegate`）になる（T10 で決めたとおり、`CodeTextView` 自身は delegate を使わない）。`textDidChange` で `documents.documentWasEdited(_:)`（プレビューを固定にする）、`textViewDidChangeSelection` とクリップビューの `boundsDidChangeNotification` で `recordViewState(_:)` を呼ぶ。T12 はここに `undoManager(for:)` を足す。
+- `DocumentViewController` は `CodeTextView.delegate`（`NSTextViewDelegate`）になる（T10 で決めたとおり、`CodeTextView` 自身は delegate を使わない）。`textDidChange` で `documents.documentWasEdited(_:)`（プレビューを固定にする）、`textViewDidChangeSelection` とクリップビューの `boundsDidChangeNotification` で `recordViewState(_:)` を呼ぶ。`undoManager(for:)` は表示している文書の `undoManager` を返す（T12）。
 - カーソルとスクロールの位置の復元: 文書を読み終えて `attach` した後、ビューに大きさが付いた最初の `viewDidLayout` で、`viewState` の選択（本文の長さに収める）を当て、`firstVisibleLine` の行の矩形（`TextEngineAdapter.lineFragmentRect(forLine:)`）が上端に来るようにスクロールする。当て終わるまでは記録しない（`attach` が選択を先頭に戻す変化で、保存した位置を上書きしないため）。
 - エディタの上のバナー: `DocumentViewController` はエディタの上に縦の `NSStackView`（`bannerStack`）を置き、`EditorBannerView` を積む。バナーは記号（SF Symbols）、本文、操作のボタン（0 個以上）、閉じるボタンからなり、背景は `NSVisualEffectView`（`.headerView`）と下端の区切り線。T11 は改行コードの混在（下記）で使い、T13 は衝突（「自分の変更を保持」「ディスクの内容を読み込む」）と「ディスク上にない」（「保存して作り直す」「タブを閉じる」）を同じ部品で足す。バナーは種類（`EditorBannerKind`）ごとに 1 つまでにする。
 - 改行コードの混在（仕様 ED-05、計画 8 章 D1）: 読み終えたときに `TextDocument.lineEndingStatistics.isMixed` なら、バナーで知らせる。本文は「このファイルでは改行コードが混在しています（LF 120、CRLF 3）。改行コードはそのまま保たれ、新しい改行には LF が使われます。」。変換の操作（ED-19、P1）は置かない。閉じるボタンで消すと、そのタブでは出し直さない（開き直すと出る）。
