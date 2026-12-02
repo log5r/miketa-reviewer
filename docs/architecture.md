@@ -130,6 +130,121 @@ AppDelegate
   - 表やアウトラインのように集合を扱うものは、layout で `reloadData()` しない。`Observations`（macOS 26 以降の AsyncSequence）で購読し、前後の差を求めて行を挿入・削除・更新する。購読の Task はビューコントローラの寿命に結び付け、消えるときにキャンセルする。
   - KVO、Combine、NotificationCenter をモデルの変更通知に使わない。
 
+### 2.5 `WorkspaceSession` とファイルツリーのモデル
+
+`WorkspaceSession` は、ホスト、監視の購読（`FileChangeFeed`。3.5）、ファイルツリーのモデル（`FileTree`）を持つ。開いている文書（T11〜T13）と索引（T20）は、同じ変化の流れを受け取る部品として後から足す。
+
+```swift
+@MainActor @Observable public final class WorkspaceSession {
+    public let rootURL: URL                          // アプリが渡す手元の URL（ウィンドウのタイトル、プロキシアイコン）
+    public let host: any WorkspaceHost
+    public let fileTree: FileTree
+    public private(set) var watchStatus: WatchStatus
+    public init<C: Clock<Duration>>(rootURL: URL, host: any WorkspaceHost, clock: C, coalescing: CoalescingPolicy = .default)
+    public convenience init(rootURL: URL, host: any WorkspaceHost)       // ContinuousClock
+    public func start()                              // 監視を始めてからルートを読む。2 回目からは何もしない
+    public func close()                              // 監視と読み込みを止める。ウィンドウを閉じるときに呼ぶ
+    public func waitUntilClosed() async              // close の後、監視の Task が終わるまで待つ（テスト用）
+    public func addChangeReceiver(_ receiver: any WorkspaceChangeReceiving)   // ファイルツリーの後に、足した順に渡す
+}
+public enum WatchStatus: Sendable, Hashable { case idle, starting, watching, unavailable, closed }
+@MainActor public protocol WorkspaceChangeReceiving: AnyObject {
+    func workspaceDidChange(_ change: WorkspaceChange)
+}
+```
+
+```swift
+@MainActor @Observable public final class FileTree: WorkspaceChangeReceiving {
+    public init(listing: any FileListing, filter: FileTreeFilter = .default)
+    public let root: FileTreeNode                    // 常に展開している。行として出すかは UI が決める
+    public private(set) var revision: UInt64         // 木の形か項目が変わるたびに増える。UI はこれを購読する
+    public private(set) var expandedPaths: Set<WorkspacePath>   // 展開状態。保存の対象（WS-05、T08）
+    public func loadRoot()
+    public func expand(_ node: FileTreeNode)
+    public func collapse(_ node: FileTreeNode)
+    public func restoreExpandedPaths(_ paths: some Sequence<WorkspacePath>)  // 復元。読める階層から順に展開する
+    public func relocateExpandedPaths(for move: PathMove)                   // アプリ内の名前変更・移動（T14、T15）
+    public func node(at path: WorkspacePath) -> FileTreeNode?               // 読み込み済みの範囲だけ
+    public func snapshot() -> FileTreeSnapshot
+    public func apply(_ changes: WorkspaceChangeSet)
+    public func cancelLoading()                      // 読み込みをすべて止める（セッションの終了）
+    public func waitForPendingLoads() async          // 読み込みが落ち着くまで待つ（テスト用）
+}
+@MainActor public final class FileTreeNode {         // 同一性がそのまま NSOutlineView の項目になる
+    public var path: WorkspacePath { get }
+    public var name: String { get }
+    public private(set) var entry: FileEntry
+    public let isExpandable: Bool                   // ディレクトリと、循環しないディレクトリへのリンク
+    public private(set) weak var parent: FileTreeNode?
+    public private(set) var isExpanded: Bool
+    public private(set) var children: [FileTreeNode]?   // 読んだ子。展開していないか、まだ読んでいなければ nil
+    public private(set) var isLoading: Bool
+    public private(set) var loadError: WorkspaceError?  // 一覧に失敗した理由。見せ方は UI が決める
+}
+@MainActor public struct FileTreeSnapshot {
+    public let revision: UInt64
+    public func children(of node: FileTreeNode) -> [FileTreeNode]
+    public func isExpanded(_ node: FileTreeNode) -> Bool
+    public func difference(from older: FileTreeSnapshot) -> FileTreeDifference
+}
+@MainActor public struct FileTreeDifference {
+    public struct ChildChanges { public let parent: FileTreeNode; public let removed, inserted, updated: IndexSet }
+    public let collapsed: [FileTreeNode]             // 先に折りたたむ
+    public let childChanges: [ChildChanges]          // removed は前の写しの添字、inserted と updated は後の写しの添字
+    public let expanded: [FileTreeNode]              // 最後に展開する。親が先
+    public var isEmpty: Bool { get }
+}
+public struct FileTreeFilter: Sendable, Hashable { public static let `default`: FileTreeFilter; public func includes(_ entry: FileEntry) -> Bool }
+public enum FileTreeOrdering { public static func areInIncreasingOrder(_ lhs: String, _ rhs: String) -> Bool }
+```
+
+項目の識別:
+
+- 項目は `FileTreeNode` の同一性で識別する。同じパスに同じ種類（`FileKind`）の項目がある間は同じオブジェクトを使い続け、種類が変わったら作り直す（削除と挿入）。種類が同じでスタンプだけが変わったら、同じオブジェクトのまま更新（`updated`）にする。
+- 名前変更は、外部でもアプリ内でも、監視からは削除と新規作成として届く（3.5）ので、新しい名前の項目は別のオブジェクトになる。並び順は名前だけで決まるので、残った項目の順序は変わらず、差に移動は現れない。
+- 展開状態は、オブジェクトでなくパスの集合（`expandedPaths`）で持つ。項目が作られたとき、そのパスが集合にあれば展開する。アプリ内の名前変更・移動（T14、T15）は、操作の結果の `PathMove` を `relocateExpandedPaths(for:)` に渡し、元のパスとその配下の展開状態を移動先へ付け替える。ツリーの形は直接変えない（3.4）。監視から移動先の項目が届いたときに、付け替えた展開状態で展開する。
+- 項目が消えたとき（親を読み直して見つからないとき、展開できない種類に変わったとき）は、そのパスと配下の展開状態を集合から除く。折りたたんだだけでは配下の展開状態を消さない（`NSOutlineView` と同じ）。復元した展開状態のうち存在しないものも、親を読んだ時点で除かれる。
+
+展開と読み込み:
+
+- 読むのは、ルートと、展開していてその祖先もすべて展開しているディレクトリ（以下「読み込み済みの階層」）だけである。`expand(_:)` で読み始め、`collapse(_:)` でその階層の子と、配下の読み込み済みの階層をすべて捨てる（読み込み中のものはキャンセルする）。もう一度展開すると読み直す。折りたたんだ階層を更新し続けないためである。
+- 復元（T08）は `restoreExpandedPaths(_:)` で、集合に加えたうえで、読み込み済みの階層の子にあるものから展開する。より深いものは、親を読み終えたときに展開される。
+- 1 つの階層の読み込みは同時に 1 つだけにする。読み込み中に読み直しの要求が来たら、終わった結果を反映してから、もう一度読む。結果は、読み始めたときの世代の番号が今の番号と同じで、まだ読み込み済みの階層であるときだけ反映する。折りたたみ、セッションの終了で世代が進み、古い結果は捨てられる。
+- 一覧に失敗したら、子を空にして `loadError` に理由を持つ。キャンセルは失敗として扱わない。
+
+イベントの適用（`apply(_:)`。`WorkspaceChange.workTree` を受けたとき）:
+
+- `.item` のパスは、その親が読み込み済みの階層なら、親を読み直す。項目 1 つを `entry(at:)` で確かめるより、親の一覧を読み直すほうが、名前変更の両側を同じ仕組みで扱え、同じ階層の読み込みと順序が食い違わない。
+- `.subtree` のパスは、その親と、そのパス自身とその配下の読み込み済みの階層を読み直す。`MustScanSubDirs` とルートの変化（3.5）もこれで反映される。
+- 読み込み済みでない階層のイベントでは何も読まない。`.repository` は受け取らない（フェーズ 2 の受け手が使う）。
+
+並び順と表示対象:
+
+- 並び順は `FileTreeOrdering` の 1 か所で決める。Finder の既定と同じく、フォルダとファイルを分けずに名前を `localizedStandardCompare` で比べ、等しいときは文字列の比較で決める。結果は現在のロケールに依存するので、テストはロケールに依存しない固定例で確かめる。
+- 表示対象は `FileTreeFilter` の 1 か所で決める。既定は、ドットファイルを表示し、`.git` という名前のディレクトリと `.DS_Store` を表示しない（仕様 FT-01）。どの階層でも同じ。表示の切り替え（FT-10）は、このフィルタに項目を足し、木に渡し直す形で後から足す。
+
+差と UI（2.4）:
+
+- UI（T08）は `Observations { fileTree.revision }` で購読し、値が変わるたびに `snapshot()` を取り、前に反映した写しとの `difference(from:)` を行の操作に写す。`collapsed` を `collapseItem`、`childChanges` を親ごとに `removeItems`（前の写しの添字）→ `insertItems`（後の写しの添字）→ `reloadItem`、`expanded` を `expandItem` の順に呼ぶ。移動は現れないので `moveItem` は使わない。
+- `NSOutlineView` のデータソースは、モデルの今の状態でなく、最後に反映した写しの `children(of:)` から答える。購読が値を受け取るまでの間にモデルが変わっても、行の操作とデータソースが食い違わないためである。
+- 差は、写しが持つ子の配列と、各項目が持つ追加・削除・更新の番号から求める。親ごとの配列は写しの間で共有されるので、写しは読み込み済みの階層の数だけの費用で取れ、差は変わった階層の子の数に比例する。1 回の更新で複数の階層が変わっても、親ごとの操作は互いの添字に影響しない。消えた階層の配下は、親の削除に含まれるので個別には出さない。
+
+性能（仕様 NFR-01）:
+
+- 一覧（ホスト）、表示対象の絞り込み、並べ替えは、`@concurrent` の関数でメインアクターの外で行い、メインアクターでは結果を項目に写すことだけをする。読み直しでは、前回の並びを使い、新しい名前だけを並べ替えて二分探索で差し込む（局所化した比較は 10 万項目の全体の並べ替えで 0.3 秒程度かかるため）。
+
+シンボリックリンク:
+
+- ディレクトリを指すリンクは展開でき、リンクを通した論理的なパスで子を読む（3.5）。リンクの配下の変化が届かないのは既知の限界である（11 章）。
+- 次のリンクは展開できない（`isExpandable` が偽）。リンク先（`SymbolicLinkTarget.pathInWorkspace`）が、リンクを含むディレクトリの実体のパスか、その祖先であるもの。論理的なパスの祖先のどれかの実体のパスを指すもの。たどったリンクの数が 8 を超えるもの。リンク先がワークスペースの外のときは実体のパスが分からず循環を見つけられないので、最後の上限で止める。
+
+セッションの開始と終了:
+
+- `start()` は、`FileChangeFeed.start()` で監視を始めてから、ルートの一覧を読む（3.5）。流れてきた変化は、メインアクターの 1 つの Task で受け、ファイルツリー、`addChangeReceiver(_:)` で足した部品（開いている文書、索引の順に足す）の順に同期で渡す。
+- 監視を始められなかったとき（`watchUnavailable` など）と、監視の流れが途中で終わったときは、`watchStatus` を `.unavailable` にする。ツリーの一覧は読めるが、自動では更新されない。利用者への見せ方は未決（11 章）。
+- `close()` は、監視の Task をキャンセルし（`FileChangeFeed` とホストの監視もこれで止まる）、ファイルツリーの読み込みを止める。アプリは、ウィンドウを閉じるときに呼ぶ。閉じずに解放された場合も、`isolated deinit` で同じことをする。
+- テストは、偽のホストと手で進める時計（`WorkspaceKitTests`）でセッションを作る。
+
 ---
 
 ## 3. 並行処理の規則
@@ -812,6 +927,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | スナップショット | reftable 形式での挙動、改行が混在するファイルの復元、LFS の実体の保持、インデックスを 2 つ目の親として記録する案 | 未確認 |
 | 差分の後処理 | git のインデントヒューリスティックとスライダー処理を、LGPL に当たらない形で書き直す手順 | 法的な確認はしていない |
 | シンボリックリンク経由の変化 | ワークスペース内のリンク先のディレクトリの変化は実体のパスで届き、リンクを通したパスのツリーと文書には届かない。リンク先がワークスペースの外なら届かない（3.5） | フェーズ 1 では既知の限界とする。`SymbolicLinkTarget.pathInWorkspace` でモデルが対応を取るかは未決 |
+| 監視を始められないとき | `WatchStatus.unavailable`（2.5）のとき、ツリーは読めるが自動では更新されない。利用者への知らせ方は仕様にない | 未決（開発者に確認）。モデルは状態として持つだけにしている |
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
 | 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。判定はモデルにあり、開き方は T11 で決める |
