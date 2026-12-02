@@ -120,6 +120,19 @@ AppDelegate
 - 終了の流れは `TerminationFlow` の段階の列で表す。段階は順に動き、どれかが中止を返すと終了しない（`reply(toApplicationShouldTerminate: false)`）。T03 の時点の段階は「状態の保存」だけで、開いているウィンドウと閉じたばかりのウィンドウの保存を待つ。保存は上限の時間（3 秒）を過ぎたら待たずに進む。未保存の確認（T12）とエージェントの終了（フェーズ 3）は、状態の保存より前の段階として足す。終了の流れの最中にもう一度終了を求められたら、`.terminateCancel` を返して二重に始めない。
 - `applicationSupportsSecureRestorableState` は true を返す。
 
+信頼確認と制限モード（T05、仕様 WS-07、NFR-11）:
+
+- 信頼の記録（`WorkspaceTrustStore`、7.3）は `AppServices.trustStore` としてアプリで 1 つだけ持ち、すべてのウィンドウが共有する。保存先は状態の保存先（`StateStorage`）の `trust.json` で、UI テストとユニットテストのホストでは 10.2 の隔離に従う。
+- `WorkspaceWindowManager` は初期化時に `WorkspaceTrustPolicy` を受け取る。通常は `.ask(store:prompter:)`（記録を読み、記録がなければ確認する）。DEBUG の起動引数 `-MiketaTrustWorkspaces YES`（10.2）のときだけ `.assumeTrusted` にし、確認を出さず、記録も読み書きしない。ユニットテストが作るマネージャとウィンドウは、`.assumeTrusted` か、画面に出さない偽の `prompter` を渡す。
+- 判定を読む位置: `WorkspaceWindowController.prepare()` で、レイアウトと同じくウィンドウを出す前に `session.loadTrust()` で記録を読み、制限モードの表示を当てる。`openWorkspace(at:)` と `restoreWorkspace(at:)` はどちらも `prepare()` を通るので、どの入口（⌘O、Dock、Finder、起動引数、最近のフォルダ、ウェルカムウィンドウ、AppKit の復元）から開いても同じ判定になる。
+- 確認を出す位置: `openWorkspace(at:)` はウィンドウを前面に出した後、`restoreWorkspace(at:)` は状態を当てた後に、`requestTrustDecisionIfNeeded()` を呼ぶ。`session.trust` が `.undetermined` なら、確認をそのウィンドウのシートとして出す。ウィンドウが画面に出ていないとき（復元の途中、しまってある）は保留し、出たとき（`windowDidChangeOcclusionState`、`windowDidBecomeMain`）に出す。復元でも記録があれば確認は出ず、記録がなければ（消えた、読めない）確認が出る。確認中に同じフォルダが開かれ直しても、2 つ目は出さない。
+- 確認（`NSAlert` のシート）のボタンは「制限モードで開く」（既定。Return）と「信頼する」の 2 つにする。Esc に当たるボタンは置かない（どちらを選んでもウィンドウは開いたままで、取り消す選択肢がないため）。ボタンで選んだときだけ判定を記録する。ボタン以外でシートが閉じたとき（アプリの終了など）は記録せず、`.undetermined` のまま次に開くときにまた確認する。
+- 確認の前と確認中は `.undetermined` で、制限モードと同じに扱う（git を実行しない、セッションを開始しない。2.5）。シートの後ろでファイルの一覧は読む（制限モードでもできることなので）。
+- 制限モードの表示は、ツールバーの状態の表示（`WorkspaceToolbar.statusItemIdentifiers`）の項目 `restrictedMode` にする。盾の記号と「制限モード」の文字のボタンで、`trust` が `.trusted` 以外の間だけ出す（`NSToolbarItem.isHidden`）。`Observations` で `session.trust` を購読して切り替える（2.4）。
+- 信頼済みへの切り替え: ツールバーの項目と「ファイル」>「フォルダを信頼…」は、同じセレクタ `trustWorkspace(_:)`（受け手は `WorkspaceWindowController`）を送る。確認のシート（「信頼する」が既定、「キャンセル」が Esc）で信頼を選ぶと `session.decideTrust(.trusted)` を呼ぶ。項目は `trust` が `.trusted` 以外で、確認のシートを出していないときだけ有効にする。
+- 信頼済みから制限モードに戻す操作は作らない（仕様にない）。
+- 記録に失敗しても、そのウィンドウの状態は選んだとおりにする。失敗はログ（カテゴリ `App.trust`）に残し、ユーザーには知らせない。次に開くときに確認が出る（安全側）。
+
 ### 2.3 ビューの構成
 
 | 領域 | 部品 |
@@ -139,7 +152,7 @@ AppDelegate
 - ナビゲータの種類は `NavigatorDescriptor.available(for:)` に並べ、中身のビューコントローラはそこで作る（ファイルは `FileNavigatorViewController`。ツリーは T08 で載せる）。上部の切り替え（`NSSegmentedControl`）は種類が 2 つ以上のときだけ出す。種類を足すときは、切り替えのメニュー項目（ショートカットつき）も同じ変更で足す。
 - 中央の領域は `EditorAreaViewController`。`contentViewController` に中身（T11 のタブバーと `NSTabViewController`）を設定し、nil のときはファイルが開かれていないことを示す表示を出す。
 - インスペクタは、中身（エージェントの対話パネル）ができるフェーズ 3 まで分割に加えない。`WorkspaceSplitViewController` に中身を渡すと、分割項目、ツールバーの切り替えと区切りが加わる。表示メニューの「インスペクタを表示」はそのときに足す。
-- ツールバーの状態の表示（制限モード（T05）、フェーズ 2・3 の Git とエージェントの項目）は、`WorkspaceToolbar.statusItemIdentifiers` に足す。可変スペースの後ろ、インスペクタの区切りの前に並ぶ。
+- ツールバーの状態の表示（制限モード（T05）、フェーズ 2・3 の Git とエージェントの項目）は、`WorkspaceToolbar.statusItemIdentifiers` に足す。可変スペースの後ろ、インスペクタの区切りの前に並ぶ。状態によって出したり隠したりする項目は、並びから外さずに `NSToolbarItem.isHidden` で切り替える（制限モードの表示。2.2）。
 
 会話の表示に SwiftUI や WKWebView を使わない理由は次のとおり。長い会話でも行の仮想化が効くこと、テキストの選択と VoiceOver を標準の挙動で得られること、ハイライタを差分ビューアと共有できることである。
 
@@ -162,12 +175,17 @@ AppDelegate
     public let host: any WorkspaceHost
     public let fileTree: FileTree
     public private(set) var watchStatus: WatchStatus
-    public init<C: Clock<Duration>>(rootURL: URL, host: any WorkspaceHost, clock: C, coalescing: CoalescingPolicy = .default)
-    public convenience init(rootURL: URL, host: any WorkspaceHost)       // ContinuousClock
+    public private(set) var trust: WorkspaceTrust    // 信頼の状態（T05、WS-07）。初期値は .undetermined
+    public var isTrusted: Bool { get }               // trust == .trusted。git の実行とセッションの開始の判定
+    public init<C: Clock<Duration>>(rootURL: URL, host: any WorkspaceHost, clock: C, coalescing: CoalescingPolicy = .default,
+                                    trust: WorkspaceTrustBinding? = nil)
+    public convenience init(rootURL: URL, host: any WorkspaceHost, trust: WorkspaceTrustBinding? = nil)   // ContinuousClock
     public func start()                              // 監視を始めてからルートを読む。2 回目からは何もしない
     public func close()                              // 監視と読み込みを止める。ウィンドウを閉じるときに呼ぶ
     public func waitUntilClosed() async              // close の後、監視の Task が終わるまで待つ（テスト用）
     public func addChangeReceiver(_ receiver: any WorkspaceChangeReceiving)   // ファイルツリーの後に、足した順に渡す
+    public func loadTrust() async                    // 信頼の記録を読んで trust を決める（7.3）
+    public func decideTrust(_ decision: TrustDecision) async throws   // trust を変えてから記録する
 }
 public enum WatchStatus: Sendable, Hashable { case idle, starting, watching, unavailable, closed }
 @MainActor public protocol WorkspaceChangeReceiving: AnyObject {
@@ -266,6 +284,13 @@ public enum FileTreeOrdering { public static func areInIncreasingOrder(_ lhs: St
 - 監視を始められなかったとき（`watchUnavailable` など）と、監視の流れが途中で終わったときは、`watchStatus` を `.unavailable` にする。ツリーの一覧は読めるが、自動では更新されない。利用者への見せ方は未決（11 章）。
 - `close()` は、監視の Task をキャンセルし（`FileChangeFeed` とホストの監視もこれで止まる）、ファイルツリーの読み込みを止める。アプリは、ウィンドウを閉じるときに呼ぶ。閉じずに解放された場合も、`isolated deinit` で同じことをする。
 - テストは、偽のホストと手で進める時計（`WorkspaceKitTests`）でセッションを作る。
+
+信頼の状態（T05、仕様 WS-07、NFR-11）:
+
+- `trust` は `.undetermined`（未確認）、`.restricted`（制限モードを選んだ）、`.trusted`（信頼済み）のいずれかで、`@Observable` の値として公開する。`.trusted` 以外はすべて制限モードとして扱う。`.undetermined` を信頼済みに倒す経路は作らない。
+- `loadTrust()` は、初期化時に渡した `WorkspaceTrustBinding`（記録のストアと、照合に使う `WorkspaceID`）で記録を読み、`trust` を決める。記録がない、記録が読めない（7.3）ときは `.undetermined` のまま。binding が nil なら何もしない。`decideTrust(_:)` を呼んだ後に読み終えた結果は捨てる（読み込みが判定を上書きしない）。
+- `decideTrust(_:)` は、先に `trust` を変えてから、binding があれば記録する。記録に失敗したら `WorkspaceError.stateFileFailed` を投げるが、`trust` は戻さない（このセッションではユーザーの選んだとおりにし、次に開くときにまた確認する）。binding が nil のときはメモリ上だけで変える（DEBUG の `.assumeTrusted`。2.2）。
+- フェーズ 2・3 が判定を読む形: git の実行（状態の取得を含む）と `GitClient` の取得（5.1）、エージェントのセッションの開始（6.4）は、`isTrusted` が真のときだけ行う。信頼済みへの切り替えは `Observations { session.trust }` で受け、その時点で `GitClient` を得る。判定をほかの場所（`WorkspaceHost`、`TurnCoordinator`、アプリの UI）に写して持たない。
 
 ---
 
@@ -712,7 +737,7 @@ public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting 
 ```
 
 - フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
-- Git リポジトリでないフォルダと、制限モード（WS-07）のワークスペースでは、`WorkspaceHost` が `GitClient` を返さない（WS-06、WS-07）。制限モードでは状態の取得を含めて git を実行しない。リポジトリ内の設定（`.git/config` の fsmonitor やフィルタなど）によって、状態の取得だけでも任意のコマンドが実行されうるためである。信頼済みに切り替えた時点で `GitClient` を得る。
+- Git リポジトリでないフォルダと、制限モード（WS-07）のワークスペースでは、`WorkspaceHost` が `GitClient` を返さない（WS-06、WS-07）。制限モードでは状態の取得を含めて git を実行しない。リポジトリ内の設定（`.git/config` の fsmonitor やフィルタなど）によって、状態の取得だけでも任意のコマンドが実行されうるためである。信頼済みに切り替えた時点で `GitClient` を得る。判定は `WorkspaceSession.trust`（2.5）で、`.trusted` 以外（未確認の `.undetermined` を含む）は制限モードとして扱う。`WorkspaceHost` に `GitClient` を得る API を足すとき（フェーズ 2）は、判定を引数で受けるか、`WorkspaceSession` が `isTrusted` を確かめてからだけ呼ぶ形にし、どちらでも `.trusted` 以外では `GitClient` を得られないようにする。
 
 ### 5.2 パーサ
 
@@ -845,7 +870,7 @@ public actor JSONLineChannel {
 
 - P0 の範囲: 開始時と終了時の記録と、開始時と終了時で HEAD が違う場合の警告。ターン中の人間の編集は「このターンでの変更」に混ざることを許容する。スナップショットの記録に失敗したら、送信を止めて理由を示す。ユーザーが選べば、スナップショットなしで送信できる。
 - P1 の範囲（RV-12）: `human-save` による区間の分割と、`TurnSummary` での区別。ツール呼び出し（編集系）の locations に含まれるパスを「エージェントのツールで変更」、それ以外を「その他（シェル・外部）」として印を付ける。
-- 信頼されていないワークスペース（制限モード）では、セッションを開始しない（WS-07）。この判定は `TurnCoordinator` ではなく、セッションを作る `WorkspaceSession` で行う。制限モードでは `WorkspaceHost` が `GitClient` も返さないので（5.1）、スナップショットも記録しない。
+- 信頼されていないワークスペース（制限モード）では、セッションを開始しない（WS-07）。この判定は `TurnCoordinator` ではなく、セッションを作る `WorkspaceSession` で行い、`isTrusted`（2.5）が真のときだけセッションを作る。制限モードでは `WorkspaceHost` が `GitClient` も返さないので（5.1）、スナップショットも記録しない。
 
 ### 6.5 会話の記録
 
@@ -977,8 +1002,68 @@ extension CoalescingPolicy {
 - まとめて保存: `update` は `CoalescingSchedule`（3.5）で、最後の変更から `quietPeriod`、最初の変更から `maximumDelay` のうち早いほうで書く。書き込みは前の書き込みの完了を待ってから始める（順序が入れ替わらず、古い状態が新しい状態を上書きしない）。直前に書いたものと同じ値は書かない。時計は引数で受け取り、テストは手で進める時計を使う。
 - 失敗: 書き込みの失敗はログ（カテゴリ `WorkspaceKit.state`）に残して続ける。ユーザーには知らせず、操作を止めない。次の変更か保存の要求で、最新の状態を書き直す。読み込みの退避と失敗もログに残す。
 - `workspace.json` は `load()` のたびに書く。`originalPath` を正規化パスに、`createdAt` をなければ現在に、`lastOpenedAt` を現在にする。
-- 信頼の記録（T05）は `StateFile<信頼の記録の型>(url: storage.trustFileURL)` で読み書きする。項目の足し方と版の規則は上と同じ。
+- 信頼の記録（T05）は `StateFile<TrustRecords>(url: storage.trustFileURL)` で読み書きする（7.3）。項目の足し方と版の規則は上と同じ。
 - パッケージは UserDefaults を読まない。保存先のルートも時計も、呼び出し側が渡す。
+
+### 7.3 信頼の記録の API（T05）
+
+信頼の記録（仕様 WS-07）は `WorkspaceKit`（全 OS）に置き、7.2 の `StateFile` で `trust.json` を読み書きする。
+
+```swift
+/// 記録する判定
+public enum TrustDecision: String, Codable, Sendable, Hashable { case trusted, restricted }
+/// セッションの信頼の状態（2.5）
+public enum WorkspaceTrust: Sendable, Hashable {
+    case undetermined                            // 未確認。記録がない、記録が読めない、まだ読んでいない
+    case restricted                              // 制限モードを選んだ
+    case trusted                                 // 信頼済み
+    public init(_ decision: TrustDecision?)      // nil は .undetermined
+}
+public struct TrustRecords: PersistedState {          // trust.json（formatVersion 1）
+    public var workspaces: [String: TrustRecord]  // キーは正規化パス（WorkspaceID.normalizedPath）
+}
+public struct TrustRecord: Codable, Sendable, Equatable {
+    public var decision: TrustDecision
+    public var decidedAt: Date?                   // 判定を記録した日時
+}
+/// trust.json の読み書き。アプリで 1 つ作り、すべてのウィンドウで共有する（2.2 の AppServices）
+@MainActor public final class WorkspaceTrustStore {
+    public init(storage: StateStorage)                                              // now は Date()
+    public init(storage: StateStorage, now: @escaping @Sendable () -> Date)
+    public let fileURL: URL                                                         // storage.trustFileURL
+    public func decision(for id: WorkspaceID) async -> TrustDecision?               // nil は未確認（記録がない、読めない）
+    public func record(_ decision: TrustDecision, for id: WorkspaceID) async throws  // 失敗は WorkspaceError.stateFileFailed
+}
+/// 1 つのワークスペースの記録の読み書き先。WorkspaceSession に渡す（2.5）
+public struct WorkspaceTrustBinding: Sendable {
+    public let store: WorkspaceTrustStore
+    public let workspaceID: WorkspaceID
+    public init(store: WorkspaceTrustStore, workspaceID: WorkspaceID)
+}
+```
+
+形式の例:
+
+```json
+{
+  "formatVersion" : 1,
+  "workspaces" : {
+    "/Users/example/Project" : {
+      "decidedAt" : "2026-12-03T01:23:45Z",
+      "decision" : "trusted"
+    }
+  }
+}
+```
+
+規則:
+
+- 照合は `WorkspaceID.normalizedPath`（`realpath(3)`。7.1）の文字列の一致で行う。シンボリックリンク、`..`、末尾のスラッシュ、大文字小文字だけが違うパスは、正規化の後に同じ文字列になるので同じ判定になる。親フォルダの判定は子のフォルダに及ばない（別のフォルダとして確認する）。
+- 記録が読めないときは「未確認」（nil）にし、勝手に信頼済みにしない。該当するのは、ファイルがない、`StateFile` が退避した（壊れている、`formatVersion` がない、未来の版）、読めなかった（権限など）、のすべてである。項目単位では、`decision` が欠けているか知らない値の項目を読み飛ばす（その項目だけ未確認になる）。
+- 記録は、前の操作（読み込みと記録）の完了を待ってから、ファイルを読み直し、その項目だけを書き換えて書く（読み直しから書き込みまでを直列にする）。同じプロセスの複数のウィンドウから同時に記録しても、項目を失わない。読み直しが `failed`（読めない）のときは、既存の記録を上書きで消さないように書かず、`WorkspaceError.stateFileFailed` を投げる。退避した後は、その項目だけの新しいファイルを書く（退避したファイルは残る）。
+- 別のプロセス（アプリの 2 つ目のインスタンス）との同時の書き込みは守らない。記録の前に読み直すので、同時でなければ項目は失われない。
+- 判定は `trusted` と `restricted` の両方を記録する。どちらかの記録があるフォルダでは確認を出さない（仕様 WS-07 の「初めて開くフォルダでは」。2.2）。
+- 読み込みの退避と失敗は `StateFile` がログ（`WorkspaceKit.state`）に残す。パスは `.public` にしない（9 章）。
 
 ---
 
@@ -1241,9 +1326,11 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 | `-MiketaUserDefaultsPath` | 絶対パス（`.plist`） | 設定を `UserDefaults.standard` でなく、そのファイルに保存する | T01 |
 | `-MiketaStateDirectory` | 絶対パス（ディレクトリ） | 状態の保存先のルート（7.1、7.2）を Application Support の代わりにそのディレクトリにする。信頼の記録（T05）も含む | T03 |
 | `-MiketaResolveShellEnvironment` | `YES` / `NO`（既定 `YES`） | `NO` ならログインシェルを実行せず、アプリの環境をシェル環境として使う（4.2 の `init(fixed:)`）。UI テストはユーザーの rc を実行しないよう `NO` を渡す | T23 |
+| `-MiketaTrustWorkspaces` | `YES` / `NO` | `YES` なら、開くフォルダをすべて信頼済みとして扱う（2.2 の `.assumeTrusted`）。確認を出さず、信頼の記録を読み書きしない | T05 |
 
+- `UITestLaunch` は既定で `-MiketaTrustWorkspaces YES` を付け、信頼確認で止まらないようにする。信頼確認を確かめる UI テストだけが外す。
 - UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。また、ユーザーのログインシェルと rc を実行しないよう `-MiketaResolveShellEnvironment NO` を渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。
-- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。
+- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。信頼の扱い（`WorkspaceTrustPolicy`、2.2）には、`.assumeTrusted` か、テストごとの一時ディレクトリの `WorkspaceTrustStore` と画面に出さない偽の確認を渡す（確認のシートを出さない）。
 
 ### 10.3 性能
 
