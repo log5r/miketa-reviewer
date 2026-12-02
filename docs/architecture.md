@@ -201,11 +201,17 @@ AppDelegate
 | 前のタブを選択 | ウインドウ | ⇧⌘[ | `selectPreviousEditorTab(_:)` |
 | 次のタブを選択 | ウインドウ | ⇧⌘] | `selectNextEditorTab(_:)` |
 | タブで開く | ファイル（とツリーのコンテキストメニュー） | なし（ツリーでは ⌘↓。2.5） | `openInTab(_:)`（2.5） |
+- インスペクタは、中身（エージェントの対話パネル）ができるフェーズ 3 まで分割に加えない。`WorkspaceSplitViewController` に中身を渡すと、分割項目、ツールバーの切り替えと区切りが加わる。表示メニューの「インスペクタを表示」はそのときに足す。
+- ツールバーの状態の表示（制限モード（T05）、フェーズ 2・3 の Git とエージェントの項目）は、`WorkspaceToolbar.statusItemIdentifiers` に足す。可変スペースの後ろ、インスペクタの区切りの前に並ぶ。状態によって出したり隠したりする項目は、並びから外さずに `NSToolbarItem.isHidden` で切り替える（制限モードの表示。2.2）。
 
 ファイル内の検索と行へ移動（T19。仕様 ED-03）:
 
 - 検索と置換は `NSTextView` の標準の検索バー（`usesFindBar = true`、`isIncrementalSearchingEnabled = true`）に任せ、独自の検索 UI は作らない。検索バーは各タブのエディタ（`CodeEditorView`、スクロールビュー）に出る。
-- 編集メニューの「検索」サブメニューは TextEdit と同じ構成にする。項目は `performTextFinderAction(_:)`（`NSResponder` の標準のセレクタ）を、タグに `NSTextFinder.Action` の値を入れて target なしで送る。受け手は最初の応答者の `CodeTextView`（`NSTextView` の実装）で、有効・無効も `NSTextView` の標準の検証に任せる（エディタが応答者チェーンにないときは無効、「選択部分を検索に使用」は選択がないと無効、「検索と置換…」は編集できないと無効）。`performFindPanelAction(_:)` も同じ振る舞いだった（実機、macOS 27.2）が、TextEdit が使い、`NSTextFinder` を使うほかの部品（将来の差分ビューアなど）も同じ形で受けられる `performTextFinderAction(_:)` にする。
+- 編集メニューの「検索」サブメニューは TextEdit と同じ構成にする。項目は `performTextFinderAction(_:)`（`NSResponder` の標準のセレクタ）を、タグに `NSTextFinder.Action` の値を入れて target なしで送る。受け手は次の順になる。
+  - 最初の応答者がテキスト入力（`CodeTextView`、検索バーの欄、ほかのフィールドエディタ、行へ移動のシートの欄など。どれも `NSTextView`）なら、そのビューが受け、有効・無効も `NSTextView` の標準の検証に任せる（「選択部分を検索に使用」は選択がないと無効、「検索と置換…」は編集できないと無効）。AppKit の標準のクラスで `performTextFinderAction(_:)` に応えるのは `NSTextView` だけである（実機）。
+  - それ以外（フォーカスがツリーにある、など。ファイルを開いた直後はフォーカスがツリーに残る。計画 8.3 の G24）は、応答者チェーンの最後の `WorkspaceWindowController` が受ける（行へ移動と同じ形）。選択中のタブがエディタを出していれば、そのテキストビューを最初の応答者にしてから同じ項目をテキストビューへ送る。有効・無効は、そのテキストビューの標準の検証の結果に従う。エディタを出していないとき（バイナリなどの案内、読み込み中、タブなし）と、ウィンドウにシートが出ているときは無効にする。
+  - 「選択部分へジャンプ」（`centerSelectionInVisibleArea(_:)`）はウィンドウの段で受けない。フォーカスのあるビューの選択を見せる標準のアクション（`NSResponder`）で、TextEdit でも Xcode でも対象はフォーカスのあるビューである。ツリーにフォーカスがあるときにエディタの選択へ飛ぶと、利用者が見ている選択（ツリーの選択）と違うものを動かすことになる。検索の項目は、検索バーと検索文字列というエディタの機能を呼び出すもので、対象がエディタに決まっている点が違う。
+- `performFindPanelAction(_:)` も同じ振る舞いだった（実機、macOS 27.2）が、TextEdit が使い、`NSTextFinder` を使うほかの部品（将来の差分ビューアなど）も同じ形で受けられる `performTextFinderAction(_:)` にする。
 - 確かめた振る舞い（実機、macOS 27.2）: 検索バーの状態（出ているか、置換の欄）はタブごとに保たれる（タブごとのエディタ。8.1）。検索文字列はシステムの検索ペーストボード（`NSPasteboard.Name.find`）でアプリ間とタブ間で共有され、タブを切り替えて検索バーがウィンドウに戻ると、そのときの検索ペーストボードの文字列に更新される。検索バーが隠れているタブの「次を検索」は検索ペーストボードの文字列を使う。追加の処理は要らない。検索バーを出すだけで検索ペーストボードに書き込まれる（同じ内容で、`changeCount` が進む）。
 - 検索バーの置換は `shouldChangeText(inRanges:replacementStrings:)`、`replaceCharacters(in:with:)`（後ろから）、`didChangeText()` の順に通る（実機）。そのためアンドゥでき（「すべてを置換」は 1 回で戻る）、`textDidChange` でプレビュータブが固定になる（ED-10、2.5）。置換の文字列はそのまま入り、触れていない部分の改行コードは変わらない。置換の文字列に改行を入れた場合（⌥↩ など）は、その改行もそのまま入り、文書の多数派の改行コードにはそろわない（ED-05 との関係は開発者に確認中）。
 
@@ -224,8 +230,6 @@ AppDelegate
 - 入力はウィンドウのシート（`LineJumpSheetController`。標準の `NSTextField` と `NSButton`）で受ける。見出し、行番号の欄（初期値は挿入位置の行、全体を選択）、受け付ける範囲の説明、「キャンセル」（Esc）と「移動」（既定、Return）からなる。「移動」は入力が正しいときだけ有効。HIG のシート（ウィンドウの内容に対する短い入力）に当たり、どこにフォーカスがあっても同じ位置に出て、VoiceOver でも普通のダイアログとして読める。
 - 入力の解釈は純粋関数（`LineJumpTarget.parse(_:lineCount:)`）にする。前後の空白を除き、全角の数字は半角として読む。1 以上の 10 進の整数で、文書の行数以下のときだけ受け付ける（空、数字以外、符号、小数、「行:列」は受け付けない。「行:列」は仕様にないため）。行は 1 始まりで、`LineIndex` の行（CR、LF、CRLF のどれも区切り）に当たる。
 - 移動では、その行の先頭に挿入位置を置き（選択の長さは 0）、`TextEngineAdapter.scrollToLine(_:)` で見える位置へスクロールし（表示範囲の外のレイアウトを強制しない。8.1）、エディタを最初の応答者にする。シートを出している間に行数が変わっても、最後の行に収める。
-- インスペクタは、中身（エージェントの対話パネル）ができるフェーズ 3 まで分割に加えない。`WorkspaceSplitViewController` に中身を渡すと、分割項目、ツールバーの切り替えと区切りが加わる。表示メニューの「インスペクタを表示」はそのときに足す。
-- ツールバーの状態の表示（制限モード（T05）、フェーズ 2・3 の Git とエージェントの項目）は、`WorkspaceToolbar.statusItemIdentifiers` に足す。可変スペースの後ろ、インスペクタの区切りの前に並ぶ。状態によって出したり隠したりする項目は、並びから外さずに `NSToolbarItem.isHidden` で切り替える（制限モードの表示。2.2）。
 
 会話の表示に SwiftUI や WKWebView を使わない理由は次のとおり。長い会話でも行の仮想化が効くこと、テキストの選択と VoiceOver を標準の挙動で得られること、ハイライタを差分ビューアと共有できることである。
 
@@ -491,7 +495,7 @@ public struct TextViewState: Codable, Sendable, Hashable {
 - T13（外部変更）: `OpenDocuments` が `WorkspaceChangeReceiving` になり、セッションがファイルツリーの次に変化を渡す（`addChangeReceiver`）。`WorkspaceChangeSet.scope(affecting:)` で各文書のパスにかかる変化を見つけ、`TextDocument.diskFingerprint` と照合する。「ディスク上にない」などの状態は `OpenDocument` に項目として足し、タブのタイトルとエディタの上のバナー（8.1 の「エディタの画面」）に出す。`.notLoaded` の文書は、選ばれたときに読むので照合しない。
 - T14・T15（名前変更・移動）: `relocate(for move: PathMove)` を足し、`move.relocated(_:)` が値を返す文書（フォルダの名前変更では配下すべて）の `path` を付け替える。同じオブジェクトのまま `path` が変わるので、タブ、エディタ、未保存の状態はそのまま残り、タブのタイトルは購読で変わる。
 - T17（ハイライト）: 言語は `OpenDocument.path` から `SyntaxKit` の言語の登録で決める。`path` が変わったら決め直す。塗る先は文書の textStorage で、エディタの画面が表示範囲を先に塗る（8.1）。
-- T19（検索、行へ移動）: 検索は最初の応答者の `CodeTextView` に標準のセレクタで届く。フォーカスがエディタの外にあるときの行へ移動は、ウィンドウのコントローラが選択中のタブのエディタ（`EditorTabsViewController.selectedDocumentViewController`）へ渡す。プレビューでの置換は `didChangeText` を通るので固定になる。
+- T19（検索、行へ移動）: 検索は最初の応答者の `CodeTextView` に標準のセレクタで届く。フォーカスがエディタの外にあるときの検索と行へ移動（2.3）は、ウィンドウのコントローラが選択中のタブのエディタ（`EditorTabsViewController.selectedDocumentViewController`）へ渡す。プレビューでの置換は `didChangeText` を通るので固定になる。
 - T20（クイックオープン）: `session.requestOpen(_:)` で開く。開いた後にエディタへフォーカスを移すなどの開き方は、`FileOpenRequest` に既定値つきの項目を足す（上の「ファイルを開く要求」）。
 - 差分のタブ（フェーズ 2、仕様 3.1）: 中央のタブにはエディタと差分ビューアが並ぶ。差分のタブをこの一覧に入れるか（項目に種類を足す）、タブの並びを別の型に持ち上げるかは、フェーズ 2 で決める。
 
@@ -1618,7 +1622,7 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 | `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダ（2.2）を、ユーザーの最近使った項目（`NSDocumentController`）でなく、そのファイルに読み書きする。中身はフォルダの絶対パスの JSON の配列（新しい順）。ファイルがなければ空の一覧 | T04 |
 | `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピー（FT-05）などで、一般のペーストボードの代わりにその名前のペーストボードに書く。UI テストがユーザーのクリップボードに触れないため | T08 |
 
-- システムの検索ペーストボード（`NSPasteboard.Name.find`）はユーザーのすべてのアプリで共有され、`NSTextFinder` には別のペーストボードを使わせる API がない。そのため、ユニットテストは検索バーを出さず、検索・置換・「選択部分を検索に使用」を実行しない（メニューの構成、標準の検証、置換と同じ編集の経路を確かめる）。UI テストは検索バーを出す（同じ内容が書き込まれるだけ）が、検索欄と置換欄には入力しない。検索と置換の結果は手で確かめる（T19）。
+- システムの検索ペーストボード（`NSPasteboard.Name.find`）はユーザーのすべてのアプリで共有され、`NSTextFinder` には別のペーストボードを使わせる API がない。そのため、ユニットテストは検索バーを出さず、検索・置換・「選択部分を検索に使用」を実行しない（メニューの構成、標準の検証、置換と同じ編集の経路を確かめる。ウィンドウの段で受ける経路は、検索ペーストボードに書かない「検索バーを隠す」で確かめる）。UI テストは検索バーを出す（同じ内容が書き込まれるだけ）が、検索欄と置換欄には入力しない。検索と置換の結果は手で確かめる（T19）。
 - `UITestLaunch` は既定で `-MiketaTrustWorkspaces YES` を付け、信頼確認で止まらないようにする。信頼確認を確かめる UI テストだけが外す。
 - UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。また、ユーザーのログインシェルと rc を実行しないよう `-MiketaResolveShellEnvironment NO` を渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。`UITestLaunch` は `-MiketaRecentFoldersFile` を常に渡し、ユーザーの最近使った項目に記録させない。最近のフォルダから開くテストは、このファイルに一覧を書いてから起動する。
 - ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、最近のフォルダはメモリの上だけに置き（2.2）、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。信頼の扱い（`WorkspaceTrustPolicy`、2.2）には、`.assumeTrusted` か、テストごとの一時ディレクトリの `WorkspaceTrustStore` と画面に出さない偽の確認を渡す（確認のシートを出さない）。
