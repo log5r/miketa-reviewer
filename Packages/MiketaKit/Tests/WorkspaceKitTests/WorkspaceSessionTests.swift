@@ -38,7 +38,7 @@ struct WorkspaceSessionTests {
     private let root = URL(filePath: "/private/tmp/Example", directoryHint: .isDirectory)
 
     private func makeSession(_ host: FakeWorkspaceHost, clock: ManualClock = ManualClock()) -> WorkspaceSession {
-        WorkspaceSession(rootURL: root, host: host, clock: clock)
+        WorkspaceSession(rootURL: root, host: host, clock: clock, makeTextDocument: FakeTextDocumentFactory().make)
     }
 
     @Test func keepsRootURLAsGiven() {

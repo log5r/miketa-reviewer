@@ -18,7 +18,7 @@ struct FileOpenRequestTests {
     private let root = URL(filePath: "/private/tmp/Example", directoryHint: .isDirectory)
 
     private func makeSession() -> WorkspaceSession {
-        WorkspaceSession(rootURL: root, host: FakeWorkspaceHost(), clock: ManualClock())
+        WorkspaceSession(rootURL: root, host: FakeWorkspaceHost(), clock: ManualClock(), makeTextDocument: FakeTextDocumentFactory().make)
     }
 
     private static let file = WorkspacePath("Sources/main.swift")!
@@ -37,9 +37,10 @@ struct FileOpenRequestTests {
         ])
     }
 
-    /// 受け手がいない間（T11 より前）は、要求を捨てる。後から設定した受け手には、前の要求は届かない。
+    /// 受け手がいない間は、要求を捨てる。後から設定した受け手には、前の要求は届かない。
     @Test func requestsWithoutHandlerAreDropped() {
         let session = makeSession()
+        session.fileOpenHandler = nil
         session.requestOpen(FileOpenRequest(path: Self.file, presentation: .preview))
 
         let handler = RecordingOpenHandler()

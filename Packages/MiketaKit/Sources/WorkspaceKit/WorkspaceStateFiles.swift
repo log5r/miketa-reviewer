@@ -42,8 +42,8 @@ public struct WorkspaceMetadata: PersistedState {
 
 /// `window-state.json`（WS-05、設計書 7.1）。
 ///
-/// レイアウト（ナビゲータの種類、分割の幅、サイドバーとインスペクタの開閉。T03）と、ツリーの展開状態（T08）を持つ。
-/// タブ、カーソル・スクロールの位置（T11）は、項目として足す。
+/// レイアウト（ナビゲータの種類、分割の幅、サイドバーとインスペクタの開閉。T03）、ツリーの展開状態（T08）、
+/// 開いているタブ（並び、選択中のタブ、プレビューか固定か、カーソルとスクロールの位置。T11）を持つ。
 /// 項目を足すときは、`CodingKeys`、`init(from:)`（`decodeLeniently` で既定値を与える）、`encode(to:)` に足し、
 /// 版は上げない（設計書 7.2）。ツリーの選択とスクロール位置は保存しない（WS-05）。
 public struct WindowState: PersistedState {
@@ -53,30 +53,39 @@ public struct WindowState: PersistedState {
     public var layout: WindowLayout
     /// ファイルツリーの状態（T08）
     public var fileTree: FileTreeState
+    /// 開いているタブ（T11）
+    public var openDocuments: OpenDocumentsState
 
     public init() {
         self.init(layout: WindowLayout())
     }
 
-    public init(layout: WindowLayout, fileTree: FileTreeState = FileTreeState()) {
+    public init(
+        layout: WindowLayout,
+        fileTree: FileTreeState = FileTreeState(),
+        openDocuments: OpenDocumentsState = OpenDocumentsState()
+    ) {
         self.layout = layout
         self.fileTree = fileTree
+        self.openDocuments = openDocuments
     }
 
     private enum CodingKeys: String, CodingKey {
-        case layout, fileTree
+        case layout, fileTree, openDocuments
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         layout = container.decodeLeniently(WindowLayout.self, forKey: .layout, default: WindowLayout())
         fileTree = container.decodeLeniently(FileTreeState.self, forKey: .fileTree, default: FileTreeState())
+        openDocuments = container.decodeLeniently(OpenDocumentsState.self, forKey: .openDocuments, default: OpenDocumentsState())
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(layout, forKey: .layout)
         try container.encode(fileTree, forKey: .fileTree)
+        try container.encode(openDocuments, forKey: .openDocuments)
     }
 }
 

@@ -1,0 +1,366 @@
+import Foundation
+import Observation
+import os
+
+/// 復号した内容と指紋から、アプリのバッファ（`TextBuffer`）を持つテキスト文書を作る（設計 2.5、8.1）。
+///
+/// `TextBuffer` の実装（textStorage）はアプリにあるので、アプリが渡す。
+public typealias TextDocumentFactory = @MainActor (DecodedText, DiskFingerprint) -> TextDocument
+
+/// 開いている文書の一覧（設計 2.5。仕様 ED-01、ED-06、ED-10、FT-01、WS-05）。1 つの文書が 1 つのタブに当たる。
+///
+/// `WorkspaceSession` が 1 つ持ち、ファイルを開く要求（`FileOpenRequest`）の既定の受け手になる。
+/// - 文書はパスで識別する。同じパスのタブは 1 つだけで、開く要求が来たらそのタブを選ぶ
+/// - プレビュータブは多くても 1 つ。別のファイルをプレビューすると置き換わる。固定の要求、`pin(_:)`、
+///   利用者の編集（`documentWasEdited(_:)`）で固定になる。そのため、プレビュータブは常に未編集である
+/// - 文書は選ばれたときに、メインアクターの外で読んで復号する。閉じたタブの読み込みは止め、遅れて届いた結果は捨てる
+@MainActor
+@Observable
+public final class OpenDocuments: FileOpenRequestHandling {
+    /// 開く文書のサイズの上限の既定値（256 MiB）。巨大ファイルの扱い（ED-15、P1）までの暫定の守りで、
+    /// メモリを使い果たしてほかのタブの編集を失わないためのもの（設計 2.5、11 章）
+    public static let defaultMaximumFileSize: Int64 = 256 * 1024 * 1024
+
+    /// タブの並び（先頭が左）
+    public private(set) var documents: [OpenDocument] = []
+    /// 選択中のタブ。`documents` が空なら nil
+    public private(set) var selected: OpenDocument?
+
+    @ObservationIgnored private let content: any FileContentAccessing
+    @ObservationIgnored private let maximumFileSize: Int64
+    @ObservationIgnored private let makeTextDocument: TextDocumentFactory
+    /// 読み込みの Task（文書ごと）。`waitForPendingLoads()` が待つ
+    @ObservationIgnored private var loadTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.documents")
+
+    /// - Parameters:
+    ///   - content: ファイルを読むホスト
+    ///   - maximumFileSize: 開く文書のサイズの上限。超えると `WorkspaceError.fileTooLarge` で開けなかったタブになる
+    ///   - makeTextDocument: テキスト文書を作る（アプリのバッファを持たせる）
+    public init(
+        content: any FileContentAccessing,
+        maximumFileSize: Int64 = OpenDocuments.defaultMaximumFileSize,
+        makeTextDocument: @escaping TextDocumentFactory
+    ) {
+        self.content = content
+        self.maximumFileSize = maximumFileSize
+        self.makeTextDocument = makeTextDocument
+    }
+
+    /// プレビュータブ。多くても 1 つ
+    public var preview: OpenDocument? {
+        documents.first { $0.isPreview }
+    }
+
+    /// `path` のファイルを開いているタブ
+    public func document(at path: WorkspacePath) -> OpenDocument? {
+        documents.first { $0.path == path }
+    }
+
+    // MARK: - 開く（仕様 ED-10、FT-01）
+
+    /// ファイルを開いて、そのタブを選ぶ。
+    ///
+    /// - 開いていれば、そのタブを選ぶ（固定の要求なら固定にする）。読めなかったタブは読み直す
+    /// - 開いていないファイルのプレビューは、プレビュータブを同じ位置で置き換える（なければ作る）
+    /// - 固定は新しいタブを作る。新しいタブは選択中のタブの右に入れる
+    @discardableResult
+    public func open(_ path: WorkspacePath, presentation: FileOpenRequest.Presentation) -> OpenDocument {
+        if let existing = document(at: path) {
+            if presentation == .pinned {
+                existing.isPreview = false
+            }
+            if case .failed = existing.content {
+                existing.content = .notLoaded
+            }
+            select(existing)
+            return existing
+        }
+        let document = OpenDocument(path: path, isPreview: presentation == .preview)
+        if presentation == .preview, let old = preview, let index = documents.firstIndex(where: { $0 === old }) {
+            // プレビューは未編集（編集すれば固定になる）なので、置き換えて破棄してよい
+            documents[index] = document
+            discard(old)
+        } else {
+            let index = selected.flatMap { selected in documents.firstIndex { $0 === selected } }.map { $0 + 1 }
+            documents.insert(document, at: index ?? documents.endIndex)
+        }
+        select(document)
+        return document
+    }
+
+    public func handleOpenRequest(_ request: FileOpenRequest) {
+        open(request.path, presentation: request.presentation)
+    }
+
+    // MARK: - 選ぶ
+
+    /// タブを選ぶ。まだ読んでいなければ読み始める
+    public func select(_ document: OpenDocument) {
+        guard contains(document) else { return }
+        if selected !== document {
+            selected = document
+        }
+        if case .notLoaded = document.content {
+            load(document)
+        }
+    }
+
+    /// 右隣のタブを選ぶ。右端では左端へ回る
+    public func selectNext() {
+        selectAdjacent(offset: 1)
+    }
+
+    /// 左隣のタブを選ぶ。左端では右端へ回る
+    public func selectPrevious() {
+        selectAdjacent(offset: -1)
+    }
+
+    private func selectAdjacent(offset: Int) {
+        guard !documents.isEmpty else { return }
+        let current = selected.flatMap { selected in documents.firstIndex { $0 === selected } } ?? 0
+        let count = documents.count
+        select(documents[((current + offset) % count + count) % count])
+    }
+
+    // MARK: - プレビューと固定（仕様 ED-10）
+
+    /// プレビュータブを固定にする（タブのダブルクリック）。固定のタブなら何もしない
+    public func pin(_ document: OpenDocument) {
+        guard contains(document), document.isPreview else { return }
+        document.isPreview = false
+    }
+
+    /// 利用者が文書を編集したことを知らせる（入力、ペースト、置換、IME の変換、アンドゥ）。プレビューなら固定にする。
+    /// 自動の再読み込み（T13）では呼ばない
+    public func documentWasEdited(_ document: OpenDocument) {
+        pin(document)
+    }
+
+    // MARK: - 閉じる
+
+    /// タブを確かめずに閉じ、読み込みを止める。未保存の確認は T12 の UI が呼ぶ前に行う。
+    /// 選択中のタブを閉じたら、右隣を、なければ左隣を選ぶ
+    public func close(_ document: OpenDocument) {
+        guard let index = documents.firstIndex(where: { $0 === document }) else { return }
+        documents.remove(at: index)
+        if selected === document {
+            if documents.isEmpty {
+                selected = nil
+            } else {
+                selected = nil
+                select(documents[min(index, documents.count - 1)])
+            }
+        }
+        discard(document)
+    }
+
+    /// 一覧から外した文書の読み込みを止める
+    private func discard(_ document: OpenDocument) {
+        document.isClosed = true
+        document.loadGeneration += 1
+        loadTasks.removeValue(forKey: ObjectIdentifier(document))?.cancel()
+    }
+
+    /// 読み込みをすべて止める（セッションの終了）
+    public func cancelLoading() {
+        for document in documents {
+            document.loadGeneration += 1
+            if case .loading = document.content {
+                document.content = .notLoaded
+            }
+        }
+        for task in loadTasks.values {
+            task.cancel()
+        }
+        loadTasks.removeAll()
+    }
+
+    /// 読み込みが落ち着くまで待つ（テスト用）
+    public func waitForPendingLoads() async {
+        while let (key, task) = loadTasks.first {
+            await task.value
+            // 結果を捨てた読み込みも、待ち終えたら外す
+            if loadTasks[key] == task {
+                loadTasks[key] = nil
+            }
+        }
+    }
+
+    private func contains(_ document: OpenDocument) -> Bool {
+        documents.contains { $0 === document }
+    }
+
+    // MARK: - 読み込み（仕様 NFR-04、設計 2.5）
+
+    private func load(_ document: OpenDocument) {
+        document.loadGeneration += 1
+        let generation = document.loadGeneration
+        document.content = .loading
+        let key = ObjectIdentifier(document)
+        loadTasks[key]?.cancel()
+        let path = document.path
+        let content = content
+        let maximumFileSize = maximumFileSize
+        loadTasks[key] = Task { [weak self, weak document] in
+            let outcome = await Self.read(path, from: content, maximumFileSize: maximumFileSize)
+            // 閉じたタブ、読み直しを始めたタブ、止めた読み込みの結果は捨てる
+            guard let self, let document, document.loadGeneration == generation else { return }
+            self.loadTasks[key] = nil
+            if !document.isClosed, !Task.isCancelled {
+                self.apply(outcome, to: document)
+            }
+        }
+    }
+
+    private func apply(_ outcome: LoadOutcome, to document: OpenDocument) {
+        switch outcome {
+        case .decoded(.text(let decoded), let fingerprint):
+            document.content = .text(makeTextDocument(decoded, fingerprint))
+        case .decoded(.binary, _):
+            document.content = .binary
+        case .decoded(.undecodable, _):
+            document.content = .undecodable
+        case .failed(let error):
+            Self.logger.error("Could not open a document: \(String(describing: error), privacy: .private)")
+            document.content = .failed(error)
+        case .cancelled:
+            document.content = .notLoaded
+        }
+    }
+
+    private enum LoadOutcome: Sendable {
+        case decoded(DecodedFile, DiskFingerprint)
+        case failed(WorkspaceError)
+        case cancelled
+    }
+
+    /// 読んで復号し、指紋を求める。メインアクターの外で動く
+    @concurrent
+    private nonisolated static func read(
+        _ path: WorkspacePath,
+        from content: any FileContentAccessing,
+        maximumFileSize: Int64
+    ) async -> LoadOutcome {
+        do {
+            let contents = try await content.readFile(at: path, maxSize: maximumFileSize)
+            let decoded = try await TextFileDecoder.decode(contents.data)
+            try Task.checkCancellation()
+            return .decoded(decoded, DiskFingerprint(contents: contents.data, stamp: contents.stamp))
+        } catch is CancellationError {
+            return .cancelled
+        } catch let error as WorkspaceError {
+            return .failed(error)
+        } catch {
+            return .failed(.fileSystemFailed(path, errno: EIO))
+        }
+    }
+
+    // MARK: - 状態の保存と復元（仕様 WS-05、設計 7.2）
+
+    /// 保存する状態（タブの並び、選択中のタブ、プレビューか固定か、カーソルとスクロールの位置）
+    public var state: OpenDocumentsState {
+        OpenDocumentsState(
+            tabs: documents.map { OpenDocumentTabState(path: $0.path, isPreview: $0.isPreview, viewState: $0.viewState) },
+            selectedPath: selected?.path
+        )
+    }
+
+    /// 保存した状態からタブを復元する。一覧が空のときだけ働く。
+    ///
+    /// 各タブのファイルの存在をホストで確かめ（内容は読まない）、存在しないものと通常のファイルでなくなったものを除く。
+    /// 選択中のタブだけを読み始め、ほかのタブは選ばれたときに読む。選択中のタブが除かれたら、保存した並びで次にあった
+    /// タブを、なければ最後のタブを選ぶ。
+    public func restore(_ state: OpenDocumentsState) async {
+        guard documents.isEmpty else { return }
+        // 存在の確認（保存した並びの位置とともに残す）
+        var kept: [(savedIndex: Int, tab: OpenDocumentTabState)] = []
+        for (savedIndex, tab) in state.tabs.enumerated() {
+            guard await exists(tab.path) else { continue }
+            if Task.isCancelled { return }
+            kept.append((savedIndex, tab))
+        }
+        // 復元を待つ間に開かれたタブがあれば、そちらを優先する
+        guard documents.isEmpty, !kept.isEmpty else { return }
+        var hasPreview = false
+        documents = kept.map { entry in
+            let isPreview = entry.tab.isPreview && !hasPreview
+            hasPreview = hasPreview || isPreview
+            let document = OpenDocument(path: entry.tab.path, isPreview: isPreview)
+            document.viewState = entry.tab.viewState
+            return document
+        }
+        // 選択中のタブ。除かれていたら、保存した並びで次にあったタブを、なければ最後のタブを選ぶ
+        let savedSelection = state.selectedPath.flatMap { path in state.tabs.firstIndex { $0.path == path } } ?? 0
+        let position = kept.firstIndex { $0.savedIndex >= savedSelection } ?? kept.count - 1
+        select(documents[position])
+    }
+
+    /// 復元するタブのファイルがあるか。権限などそのほかのエラーは残す（選んだときに読めなかった表示を出す）
+    private func exists(_ path: WorkspacePath) async -> Bool {
+        do {
+            return try await content.stamp(at: path) != nil
+        } catch WorkspaceError.notARegularFile {
+            return false
+        } catch {
+            return true
+        }
+    }
+}
+
+/// 開いている文書（タブ。設計 2.5）。同一性がそのまま 1 つのタブで、パスが変わっても（T14 の付け替え）同じオブジェクト。
+@MainActor
+@Observable
+public final class OpenDocument {
+    /// ファイルのパス。文書はパスで識別する（アトミックな保存で inode が変わるため）
+    public internal(set) var path: WorkspacePath
+    /// プレビュータブか（仕様 ED-10）
+    public internal(set) var isPreview: Bool
+    /// 中身
+    public internal(set) var content: OpenDocumentContent = .notLoaded
+    /// カーソルとスクロールの位置。エディタが記録し、状態の保存（WS-05）に使う
+    public internal(set) var viewState: TextViewState?
+
+    /// 一覧から外した
+    @ObservationIgnored var isClosed = false
+    /// 読み込みの世代。読み直しと閉じるときに進め、古い結果を捨てる
+    @ObservationIgnored var loadGeneration: UInt64 = 0
+
+    init(path: WorkspacePath, isPreview: Bool) {
+        self.path = path
+        self.isPreview = isPreview
+    }
+
+    /// ファイルの名前（パスの最後の要素）
+    public var name: String {
+        path.name
+    }
+
+    /// テキストとして読めた文書。ほかの中身なら nil
+    public var textDocument: TextDocument? {
+        if case .text(let document) = content { document } else { nil }
+    }
+
+    /// カーソルとスクロールの位置を記録する。同じ値なら何もしない（保存の予約を増やさない）
+    public func recordViewState(_ state: TextViewState) {
+        guard viewState != state else { return }
+        viewState = state
+    }
+}
+
+/// 開いている文書の中身（設計 2.5）
+public enum OpenDocumentContent {
+    /// 復元したタブで、まだ選ばれていない（選ばれたときに読む）
+    case notLoaded
+    /// 読んでいる
+    case loading
+    /// テキストとして読めた
+    case text(TextDocument)
+    /// バイナリ。テキストとして開かない（仕様 ED-06）
+    case binary
+    /// 対応するどのエンコーディングでも読めない（見せ方は計画 8.3 の G1。暫定）
+    case undecodable
+    /// 読めなかった（存在しない、権限、上限を超えた、通常のファイルでない）
+    case failed(WorkspaceError)
+}

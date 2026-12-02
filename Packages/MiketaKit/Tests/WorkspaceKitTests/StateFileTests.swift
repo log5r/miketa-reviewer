@@ -179,6 +179,83 @@ struct StateFileTests {
         #expect(result.value.layout.selectedNavigator == "files")
     }
 
+    // MARK: - 開いているタブ（T11）
+
+    @Test func openDocumentsStateRoundTrips() async throws {
+        var state = Self.sampleState
+        state.openDocuments = OpenDocumentsState(
+            tabs: [
+                OpenDocumentTabState(
+                    path: WorkspacePath("Sources/a.swift")!,
+                    viewState: TextViewState(selection: 4821..<4830, firstVisibleLine: 120)
+                ),
+                OpenDocumentTabState(path: WorkspacePath("日本語/b.txt")!, isPreview: true),
+            ],
+            selectedPath: WorkspacePath("日本語/b.txt")!
+        )
+
+        try await file.save(state)
+        let result = await file.load()
+
+        #expect(result.outcome == .loaded)
+        #expect(result.value == state)
+    }
+
+    @Test func openDocumentsAreWrittenInTheDesignedShape() async throws {
+        let state = WindowState(layout: WindowLayout(), openDocuments: OpenDocumentsState(
+            tabs: [OpenDocumentTabState(path: WorkspacePath("a.swift")!, viewState: TextViewState(selection: 3..<5, firstVisibleLine: 1))],
+            selectedPath: WorkspacePath("a.swift")!
+        ))
+
+        try await file.save(state)
+        let text = try #require(directory.read("window-state.json"))
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let openDocuments = try #require(object["openDocuments"] as? [String: Any])
+        let tabs = try #require(openDocuments["tabs"] as? [[String: Any]])
+        let viewState = try #require(tabs.first?["viewState"] as? [String: Any])
+
+        #expect(openDocuments["selectedPath"] as? String == "a.swift")
+        #expect(tabs.first?["path"] as? String == "a.swift")
+        #expect(tabs.first?["isPreview"] as? Bool == false)
+        #expect(viewState["firstVisibleLine"] as? Int == 1)
+        #expect(viewState["selection"] as? [String: Int] == ["location": 3, "length": 2])
+    }
+
+    /// T08 までのファイル（`openDocuments` がない）は、ほかの項目を保ったままタブなしで読める。
+    @Test func fileWithoutOpenDocumentsOpensWithNoTabs() async throws {
+        try directory.write(#"{"formatVersion": 1, "fileTree": {"expandedPaths": ["Sources"]}}"#, to: "window-state.json")
+
+        let result = await file.load()
+
+        #expect(result.outcome == .loaded)
+        #expect(result.value.openDocuments == OpenDocumentsState())
+        #expect(result.value.fileTree.expandedPaths == [WorkspacePath("Sources")!])
+    }
+
+    /// 不正なタブはそのタブだけを捨て、同じパスの 2 つ目以降も捨てる。プレビューは最初の 1 つだけ。
+    /// 位置の負の値は 0 にする。どのタブにもない選択は nil。ファイルは退避しない。
+    @Test func invalidTabsAreDroppedAndPreviewIsUnique() async throws {
+        try directory.write(#"""
+        {"formatVersion": 1, "openDocuments": {"selectedPath": "gone.txt", "tabs": [
+          {"path": "a.txt", "isPreview": true, "viewState": {"selection": {"location": -3, "length": 2}, "firstVisibleLine": -1}},
+          {"path": "../outside"}, {"path": ""}, {"isPreview": true}, 3, "b.txt",
+          {"path": "a.txt"},
+          {"path": "b.txt", "isPreview": true, "viewState": "broken"},
+          {"path": "c.txt", "isPreview": "yes"}
+        ]}}
+        """#, to: "window-state.json")
+
+        let result = await file.load()
+
+        #expect(result.outcome == .loaded)
+        #expect(result.value.openDocuments == OpenDocumentsState(tabs: [
+            OpenDocumentTabState(path: WorkspacePath("a.txt")!, isPreview: true, viewState: TextViewState(selection: 0..<2, firstVisibleLine: 0)),
+            OpenDocumentTabState(path: WorkspacePath("b.txt")!),
+            OpenDocumentTabState(path: WorkspacePath("c.txt")!),
+        ]))
+        #expect(directory.names() == ["window-state.json"])
+    }
+
     // MARK: - 退避
 
     @Test func futureVersionIsMovedAsideAndDefaultIsUsed() async throws {

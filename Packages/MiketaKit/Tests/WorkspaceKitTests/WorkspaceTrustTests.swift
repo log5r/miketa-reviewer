@@ -270,7 +270,8 @@ struct WorkspaceSessionTrustTests {
     private func makeSession(binding: WorkspaceTrustBinding?) -> WorkspaceSession {
         WorkspaceSession(
             rootURL: URL(filePath: "/private/tmp/Example", directoryHint: .isDirectory),
-            host: FakeWorkspaceHost(), clock: ManualClock(), trust: binding
+            host: FakeWorkspaceHost(), clock: ManualClock(), trust: binding,
+            makeTextDocument: FakeTextDocumentFactory().make
         )
     }
 

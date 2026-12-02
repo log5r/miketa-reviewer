@@ -4,8 +4,8 @@ import os
 
 /// 1 つのワークスペース（開いたフォルダ）の状態を束ねるモデル（設計 2.2、2.5）。
 ///
-/// ウィンドウごとに 1 つ作り、ウィンドウ内の部品は初期化時にこれを受け取る。ホスト、監視の購読、ファイルツリーを持つ。
-/// 開いている文書（T11〜T13）と索引（T20）は、同じ変化の流れを受け取る部品として後から足す。
+/// ウィンドウごとに 1 つ作り、ウィンドウ内の部品は初期化時にこれを受け取る。ホスト、監視の購読、ファイルツリー、
+/// 開いている文書の一覧（T11）を持つ。外部変更の反映（T13）と索引（T20）は、同じ変化の流れを受け取る部品として後から足す。
 ///
 /// 信頼の状態（`trust`。仕様 WS-07、設計 2.5）も持つ。git の実行（フェーズ 2）とエージェントのセッションの開始
 /// （フェーズ 3）は、`isTrusted` が真のときだけ行う。
@@ -20,6 +20,8 @@ public final class WorkspaceSession {
     public let host: any WorkspaceHost
     /// ファイルツリーのモデル
     public let fileTree: FileTree
+    /// 開いている文書の一覧（T11）。ファイルを開く要求の既定の受け手
+    public let documents: OpenDocuments
     /// 監視の状態
     public private(set) var watchStatus: WatchStatus = .idle
     /// 信頼の状態（仕様 WS-07）。`.trusted` 以外は制限モードとして扱う
@@ -29,7 +31,7 @@ public final class WorkspaceSession {
     public var isTrusted: Bool {
         trust == .trusted
     }
-    /// ファイルを開く要求の受け手（設計 2.5）。1 つだけで、弱く持つ。T11 が開いている文書の一覧を設定する
+    /// ファイルを開く要求の受け手（設計 2.5）。1 つだけで、弱く持つ。初期化時に `documents` を設定する
     @ObservationIgnored public weak var fileOpenHandler: (any FileOpenRequestHandling)?
 
     @ObservationIgnored private let startFeed: @Sendable () async throws -> AsyncStream<WorkspaceChange>
@@ -46,12 +48,14 @@ public final class WorkspaceSession {
     ///   - clock: 変化をまとめる時計。テストでは手で進める時計を渡す
     ///   - coalescing: 変化をまとめる間隔（NFR-03）
     ///   - trust: 信頼の記録の読み書き先（設計 7.3）。nil なら記録を読み書きしない
+    ///   - makeTextDocument: 開いた文書のバッファを作る（アプリの textStorage。設計 2.5、8.1）
     public init<C: Clock<Duration>>(
         rootURL: URL,
         host: any WorkspaceHost,
         clock: C,
         coalescing: CoalescingPolicy = .default,
-        trust: WorkspaceTrustBinding? = nil
+        trust: WorkspaceTrustBinding? = nil,
+        makeTextDocument: @escaping TextDocumentFactory
     ) {
         self.rootURL = rootURL
         self.host = host
@@ -59,15 +63,23 @@ public final class WorkspaceSession {
         let feed = FileChangeFeed(watcher: host, clock: clock, policy: coalescing)
         startFeed = { try await feed.start() }
         fileTree = FileTree(listing: host)
+        documents = OpenDocuments(content: host, makeTextDocument: makeTextDocument)
+        fileOpenHandler = documents
     }
 
-    public convenience init(rootURL: URL, host: any WorkspaceHost, trust: WorkspaceTrustBinding? = nil) {
-        self.init(rootURL: rootURL, host: host, clock: ContinuousClock(), trust: trust)
+    public convenience init(
+        rootURL: URL,
+        host: any WorkspaceHost,
+        trust: WorkspaceTrustBinding? = nil,
+        makeTextDocument: @escaping TextDocumentFactory
+    ) {
+        self.init(rootURL: rootURL, host: host, clock: ContinuousClock(), trust: trust, makeTextDocument: makeTextDocument)
     }
 
     isolated deinit {
         lifecycleTask?.cancel()
         fileTree.cancelLoading()
+        documents.cancelLoading()
     }
 
     /// 監視を始めてからルートを読む（設計 3.5）。2 回目からは何もしない
@@ -104,6 +116,7 @@ public final class WorkspaceSession {
         watchStatus = .closed
         lifecycleTask?.cancel()
         fileTree.cancelLoading()
+        documents.cancelLoading()
     }
 
     /// `close()` の後、監視の Task が終わるまで待つ（テスト用）
