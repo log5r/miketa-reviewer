@@ -49,7 +49,7 @@ struct MainMenuBuilder {
     func build() -> MainMenu {
         let servicesMenu = NSMenu(title: String(localized: "Services", comment: "Menu title"))
         let windowsMenu = makeWindowMenu()
-        let helpMenu = NSMenu(title: String(localized: "Help", comment: "Menu title"))
+        let helpMenu = makeHelpMenu()
 
         let menu = NSMenu(title: "")
         menu.addSubmenuItem(makeAppMenu(servicesMenu: servicesMenu))
@@ -175,6 +175,16 @@ struct MainMenuBuilder {
         menu.addItem(
             title: String(localized: "Bring All to Front", comment: "Window menu item"),
             action: #selector(NSApplication.arrangeInFront(_:))
+        )
+        return menu
+    }
+
+    private func makeHelpMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "Help", comment: "Menu title"))
+        // 第三者のライセンス表記（NFR-18、設計書 1.1）
+        menu.addItem(
+            title: AcknowledgmentsWindowController.title,
+            action: #selector(AppDelegate.showAcknowledgments(_:))
         )
         return menu
     }

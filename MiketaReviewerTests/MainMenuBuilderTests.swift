@@ -81,7 +81,8 @@ struct MainMenuBuilderTests {
                          #selector(NSWindow.mergeAllWindows(_:)), #selector(NSWindow.selectNextTab(_:))] {
             #expect(!items.contains { $0.action == selector }, "unexpected \(selector)")
         }
-        #expect(mainMenu.helpMenu.items.isEmpty)
+        // ヘルプの検索欄は AppKit が足すので置かない（置くのは謝辞だけ）
+        #expect(mainMenu.helpMenu.items.map(\.action) == [#selector(AppDelegate.showAcknowledgments(_:))])
     }
 
     @Test func everyKeyEquivalentIsUnique() {

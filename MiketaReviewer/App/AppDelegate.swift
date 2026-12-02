@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let services: AppServices
     let windowManager: WorkspaceWindowManager
     private let errorPresenter = ErrorPresenter()
+    /// ヘルプ > 謝辞 のウィンドウ。初めて開くときに作り、以後は使い回す
+    private var acknowledgmentsWindowController: AcknowledgmentsWindowController?
 
     init(configuration: AppLaunchConfiguration) {
         self.configuration = configuration
@@ -52,6 +54,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.begin { [weak self, panel] response in
             guard response == .OK else { return }
             self?.openFolders(panel.urls)
+        }
+    }
+
+    /// ヘルプ > 謝辞（NFR-18）。第三者のライセンス表記のウィンドウを前面に出す。
+    @objc func showAcknowledgments(_ sender: Any?) {
+        do {
+            let controller = try acknowledgmentsWindowController
+                ?? AcknowledgmentsWindowController(notices: ThirdPartyNotices.load())
+            acknowledgmentsWindowController = controller
+            controller.showWindow(sender)
+        } catch {
+            errorPresenter.present(error)
         }
     }
 

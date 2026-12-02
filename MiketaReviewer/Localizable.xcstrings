@@ -23,6 +23,17 @@
         }
       }
     },
+    "Acknowledgments" : {
+      "comment" : "Help menu item and title of the window that shows third-party licenses",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "謝辞"
+          }
+        }
+      }
+    },
     "Bring All to Front" : {
       "comment" : "Window menu item",
       "localizations" : {

@@ -12,12 +12,14 @@ let package = Package(
     platforms: [.macOS("27.2"), .iOS("27.2")],
     products: [
         // 全 OS。iOS でのビルド検査はこのプロダクトだけを対象にする（設計書 1.3）
-        .library(name: "MiketaCore", targets: ["WorkspaceKit"]),
+        .library(name: "MiketaCore", targets: ["WorkspaceKit", "SyntaxKit"]),
         // macOS 専用
         .library(name: "MiketaMac", targets: ["ProcessKit", "LocalHost"]),
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.2"),
+        .package(url: "https://github.com/tree-sitter/swift-tree-sitter.git", exact: "0.10.0"),
+        .package(path: "../MiketaGrammars"),
     ],
     targets: [
         .target(
@@ -36,6 +38,14 @@ let package = Package(
             dependencies: ["WorkspaceKit", "ProcessKit"],
             swiftSettings: commonSwiftSettings
         ),
+        .target(
+            name: "SyntaxKit",
+            dependencies: [
+                .product(name: "SwiftTreeSitter", package: "swift-tree-sitter"),
+                .product(name: "MiketaGrammars", package: "MiketaGrammars"),
+            ],
+            swiftSettings: commonSwiftSettings
+        ),
         .testTarget(
             name: "WorkspaceKitTests",
             dependencies: ["WorkspaceKit"],
@@ -49,6 +59,17 @@ let package = Package(
         .testTarget(
             name: "LocalHostTests",
             dependencies: ["LocalHost", "WorkspaceKit", "ProcessKit"],
+            swiftSettings: commonSwiftSettings
+        ),
+        .testTarget(
+            name: "SyntaxKitTests",
+            dependencies: ["SyntaxKit"],
+            swiftSettings: commonSwiftSettings
+        ),
+        // 性能テスト（設計書 10.3）。MIKETA_PERF=1 のときだけ動く。`-c release` で実行する
+        .testTarget(
+            name: "PerformanceTests",
+            dependencies: ["SyntaxKit"],
             swiftSettings: commonSwiftSettings
         ),
     ],
