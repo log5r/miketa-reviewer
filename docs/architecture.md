@@ -101,6 +101,7 @@ AppDelegate
 ```
 
 - アプリ全体で共有するのは `AppServices` の 4 つだけにする。グローバルなシングルトンは増やさない。ウィンドウ内の部品は `WorkspaceSession` を初期化時に受け取る。
+- 設定は `AppSettings`（`@MainActor @Observable final class`、アプリターゲット）にし、`AppServices.settings` として 1 つだけ持つ。値は `AppServices.userDefaults` に保存し、`UserDefaults.standard` を直接使わない。項目ごとに保存先のキーと既定値を持ち、読み込みと書き込みで不正な値を直す（範囲外は範囲に収める）。プロパティの `didSet` で保存する。項目を足すタスク（T13 の自動保存、T21 の外観）は、キー、`didSet` で保存するプロパティ、`init` の読み込みを足す。開いている部品は `Observations` で購読し、変更を即時に反映する（2.4）。
 - 同じフォルダかどうか（WS-02）は、実行中のウィンドウ同士では `URLResourceKey.fileResourceIdentifierKey` で比べる。永続化のキーには 7.1 の正規化パスを使う。
 - NSDocument は使わない。ウィンドウはフォルダに対応し、ファイルはウィンドウ内のタブである。そのため、NSDocument の「1 文書 1 ウィンドウ」のモデルと合わない。文書モデルは `WorkspaceKit` の自前の型にし、外部変更の検知（ED-04）はワークスペースのファイル監視から受ける。最近のフォルダは `NSDocumentController.shared.noteNewRecentDocumentURL(_:)` に記録し、標準の「最近使った項目」メニューを使う（11 章で要確認）。
 - ウィンドウの復元（WS-05、NFR-08）には AppKit の仕組み（`restorationClass`、`encodeRestorableState(with:)`）を使い、記録するのはフォルダのパスだけにする。タブやレイアウトは 7 章の永続化から読む。こうすると、システム設定の「アプリ終了時にウィンドウを閉じる」が尊重される。`applicationSupportsSecureRestorableState` は true を返す。
@@ -879,6 +880,15 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 - `LineIndex` は行頭オフセットの配列と各行の改行コードの配列で持つ。行の検索は二分探索、編集は編集範囲に接する改行だけを数え直して差し替え、後ろの行頭をずらす（行数に比例するが整数の加算だけなので、10 万行で 1 回 20 マイクロ秒程度）。
 - 投げるのは `CancellationError` だけにする。復号と符号化は一定の間隔で `Task.checkCancellation()` を呼ぶ。
 - 巨大ファイル（ED-15）の暫定の閾値は「10 万行超、または 4 MB 超、または最長の行が 1 万文字超」にする。超えたら、ハイライト、変更マーカー、折り返しを止めて開く。
+
+エディタ部品の構成（T10。アプリターゲットの `MiketaReviewer/Editor/`）:
+
+- `CodeEditorView`（`NSScrollView`）が `CodeTextView` と、縦のルーラーに置いたガター（`LineNumberGutter`）を持つ。エディタの画面はこれを載せ、`CodeTextView.attach(_:)` で文書を表示する。文書ごとの textStorage を NSLayoutManager に差し替えて表示するので、タブを切り替えても編集状態は textStorage ごと残る。
+- `CodeTextView` はサブクラスなので、NSTextStorage、NSLayoutManager、NSTextContainer を組んで `init(frame:textContainer:)` で作る（`NSTextView(usingTextLayoutManager: false)` と同じ TextKit 1 の構成）。
+- 文書を開くときは `TextStorageBuffer.makeDocument(decoded:diskFingerprint:)` でバッファと `TextDocument` を作って結び付ける。バッファは textStorage の delegate になり、文字の変化だけを `bufferDidChange` に渡す。
+- 文書ごとの UndoManager（T12）は、`CodeTextView.delegate`（`NSTextViewDelegate`）の `undoManager(for:)` で返す。`CodeTextView` 自身は `delegate` を使わない。`undoManager` プロパティの上書きでは、メニューの「取り消す」（レスポンダチェーンの `undo:`）がウィンドウの UndoManager に向かってしまう（実機）。
+- `TextEngineAdapter` の `applyHighlights(_:in:theme:)` は、引数の型ができる T17 で足す。textStorage の文字色を範囲で当てる下回り（`TextKit1EngineAdapter.applyForegroundColors(_:in:)`）は T10 で用意する。
+- ガターと現在行の強調は、表示範囲にかかる行だけの矩形を求める。`lineFragmentRect(forGlyphAt:effectiveRange:withoutAdditionalLayout:)` に true を渡す問い合わせは、レイアウトが無効になった後の古い矩形を返すことがあるので使わない（実機）。表示範囲の行に限ってレイアウトを許す。
 
 ### 8.2 差分ビューア
 
