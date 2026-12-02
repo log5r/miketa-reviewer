@@ -31,9 +31,11 @@
 | `AgentCodex` | Codex app-server のコーデック（純粋）とプロバイダ実装。`LongRunningProcess` を `LineTransport` として渡す | `AgentKit`、`ProcessKit` | macOS |
 | `LocalHost` | `WorkspaceHost` のローカル実装（FileManager、FSEvents、上の macOS 実装の組み立て） | `WorkspaceKit`、`ProcessKit`、`GitCLI`、`AgentClaudeCode`、`AgentCodex` | macOS |
 
-依存の向きは一方向にする。アプリ → `LocalHost` → macOS の実装（`GitCLI`、`AgentClaudeCode`、`AgentCodex`、`ProcessKit`）→ モデル（`WorkspaceKit`、`GitKit`、`AgentKit`、`DiffCore`）の順で、`SyntaxKit` はアプリが直接使う。モデルのターゲット（対象 OS が「全 OS」のもの）は AppKit / UIKit を import しない。外部依存は tree-sitter 一式、swift-subprocess、Sparkle（アプリターゲットのみ、公開配布の前に導入）に限る（7.8）。それ以外は作る。
+依存の向きは一方向にする。アプリ → `LocalHost` → macOS の実装（`GitCLI`、`AgentClaudeCode`、`AgentCodex`、`ProcessKit`）→ モデル（`WorkspaceKit`、`GitKit`、`AgentKit`、`DiffCore`）の順で、`SyntaxKit` はアプリが直接使う。モデルのターゲット（対象 OS が「全 OS」のもの）は AppKit / UIKit を import しない。外部依存は tree-sitter 一式、swift-subprocess（間接の依存として swift-system が入る）、Sparkle（アプリターゲットのみ、公開配布の前に導入）に限る（7.8）。それ以外は作る。
 
-tree-sitter の文法は、別のローカルパッケージ `Packages/MiketaGrammars` に取り込む。言語ごとに C ターゲット（`parser.c`、`scanner.c`）とクエリのリソースを持たせ、取り込み元のリビジョンは `scripts/update-grammars.sh` とその固定ファイルで管理する。
+第三者のライセンス表記（仕様 NFR-18）は、リポジトリにファイルとして置いてアプリに同梱し、「MiketaReviewer について」かヘルプメニューから表示する。依存（文法とクエリを含む）を足す変更では、同じ変更の中で表記を足す。
+
+tree-sitter の文法は、別のローカルパッケージ `Packages/MiketaGrammars` に取り込む。言語ごとに C ターゲット（`parser.c`、`scanner.c`）とクエリのリソースを持たせ、取り込み元のリビジョンは `scripts/update-grammars.sh` とその固定ファイルで管理する。クエリは各文法に同梱されたものを基本にし、不十分な言語は nvim-treesitter のクエリを、nvim 固有の述語とキャプチャ名を自前の対応表に合わせて直して取り込む。埋め込み言語は P0 では扱わない（仕様 10.6）。
 
 ### 1.2 ターゲットを作る時期
 
@@ -61,6 +63,11 @@ let package = Package(
 
 - iOS のビルド検査は `xcodebuild build -scheme MiketaCore -destination 'generic/platform=iOS'` で行う（10.4）。実機では、swift-subprocess（iOS の最低版を 99.0 と宣言している）が同じパッケージにあっても `MiketaCore` は iOS 向けにビルドでき、`MiketaMac` は期待どおり失敗した。
 - macOS 専用ターゲットのソースを `#if os(macOS)` で囲む必要はない。全 OS のターゲットが macOS 専用ターゲットに依存しないことは、上の検査で担保する。
+
+### 1.4 プロジェクトファイルと依存の版
+
+- Xcode のプロジェクトファイル（`MiketaReviewer.xcodeproj/project.xcproj`）は、Xcode 付属の `xcodeproj` コマンドで編集する。スキームはこのコマンドで扱えないので、共有スキーム（10.4）は直接編集する。
+- `Package.resolved` は 2 つある（`Packages/MiketaKit/Package.resolved` と `MiketaReviewer.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`）。両方を追跡し、依存の版を上げるときは両方を更新する。
 
 ---
 
@@ -129,7 +136,7 @@ AppDelegate
 
 - I/O はすべて async にする。重い計算（差分、パース、ファイル走査、エンコーディングの判定）の入口は `@concurrent` を付けた async 関数にする（例は 8.3）。メインアクターから同期で呼べる重い API は作らない。
 - 長い計算は一定の間隔（例: 数千行ごと）で `Task.checkCancellation()` を呼ぶ（NFR-04）。UI は新しい要求を出すときに前の Task をキャンセルする。
-- 共有する可変状態はアクターか `Mutex`（Synchronization）で守る。`@unchecked Sendable` は `ProcessKit` の低水準の包みに限る。
+- 共有する可変状態はアクターか `Mutex`（Synchronization）で守る。`@unchecked Sendable` は、C の API やコールバックを包む低水準の型（`ProcessKit` と、`LocalHost` の FSEvents の包み）に限る。
 
 ### 3.3 git の実行
 
@@ -147,6 +154,8 @@ FSEvents（latency 0.1〜0.3 秒）
 
 - `.git` 内の `objects/`、`*.lock`、`FETCH_HEAD`、`COMMIT_EDITMSG`、`miketa/`（スナップショットの一時インデックス）は無視する。自分の操作で再読込が繰り返されないようにするためである。
 - `MustScanSubDirs` を受けたら、そのサブツリーを走査し直す。ワークツリーでは `.git` がファイルになるので、実体の git ディレクトリも監視する。
+- FSEvents に `IgnoreSelf` は付けない。アプリ自身の保存やファイル操作も含め、すべての変化をこの経路 1 本でファイルツリーと文書に反映する。例外は、アプリ内の名前変更・移動（仕様 FT-02）で開いている文書のパスを付け替えることで、これは操作の結果から行う。監視からは名前変更が削除と新規作成として届き、追従先を決められないためである（仕様 ED-04）。アプリ自身の保存を外部変更と誤認しないよう、文書モデルが書き込んだ直後の指紋を記録して照合する（8.1）。
+- 制限モード（仕様 WS-07）のワークスペースでは、`.git` 内の変化を受けても git を実行しない（5.1）。
 
 ### 3.5 長命な子プロセス
 
@@ -240,7 +249,7 @@ public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting 
 ```
 
 - フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
-- Git リポジトリでないフォルダでは、`WorkspaceHost` が `GitClient` を返さない（WS-06）。
+- Git リポジトリでないフォルダと、制限モード（WS-07）のワークスペースでは、`WorkspaceHost` が `GitClient` を返さない（WS-06、WS-07）。制限モードでは状態の取得を含めて git を実行しない。リポジトリ内の設定（`.git/config` の fsmonitor やフィルタなど）によって、状態の取得だけでも任意のコマンドが実行されうるためである。信頼済みに切り替えた時点で `GitClient` を得る。
 
 ### 5.2 パーサ
 
@@ -373,7 +382,7 @@ public actor JSONLineChannel {
 
 - P0 の範囲: 開始時と終了時の記録と、開始時と終了時で HEAD が違う場合の警告。ターン中の人間の編集は「このターンでの変更」に混ざることを許容する。スナップショットの記録に失敗したら、送信を止めて理由を示す。ユーザーが選べば、スナップショットなしで送信できる。
 - P1 の範囲（RV-12）: `human-save` による区間の分割と、`TurnSummary` での区別。ツール呼び出し（編集系）の locations に含まれるパスを「エージェントのツールで変更」、それ以外を「その他（シェル・外部）」として印を付ける。
-- 信頼されていないワークスペースでは、セッションを開始しない（WS-07）。この判定は `TurnCoordinator` ではなく、セッションを作る `WorkspaceSession` で行う。
+- 信頼されていないワークスペース（制限モード）では、セッションを開始しない（WS-07）。この判定は `TurnCoordinator` ではなく、セッションを作る `WorkspaceSession` で行う。制限モードでは `WorkspaceHost` が `GitClient` も返さないので（5.1）、スナップショットも記録しない。
 
 ### 6.5 会話の記録
 
@@ -391,7 +400,7 @@ public actor JSONLineChannel {
 ├─ trust.json                    信頼の記録（正規化パス → 判定、日時）
 └─ workspaces/<SHA-256(正規化パス) の 16 進>/
    ├─ workspace.json             元のパス、作成日時、最後に開いた日時
-   ├─ window-state.json          タブ、レイアウト、サイドバーの選択（WS-05）
+   ├─ window-state.json          WS-05 の復元の範囲（ナビゲータの種類、ツリーの展開、タブ、カーソルとスクロールの位置、分割の幅）
    ├─ agent-sessions.json        エージェントのセッションの索引
    ├─ transcripts/<session-id>.jsonl   会話の記録（6.5）
    ├─ review-comments.json       レビューコメント（RV-08、P1。P0 はメモリ上だけ）
@@ -415,7 +424,7 @@ public actor JSONLineChannel {
 
 - `CodeTextView: NSTextView` は `NSTextView(usingTextLayoutManager: false)` で TextKit 1 の構成にし、`layoutManager.allowsNonContiguousLayout = true` にする。不可視文字（ED-12）は NSLayoutManager のサブクラスで描く。
 - ガターは `NSRulerView` のサブクラスにし、行番号と変更マーカー（ED-07）を描く。マーカーをクリックすると、差分ビューアの部品を入れた `NSPopover` を出す。
-- 行頭オフセットの表（`LineIndex`、UTF-16 単位、二分探索）は `WorkspaceKit` に置き、編集ごとに差分で更新する。
+- 行頭オフセットの表（`LineIndex`、UTF-16 単位、二分探索）は `WorkspaceKit` に置き、編集ごとに差分で更新する。CR、LF、CRLF のどれも行の区切りとして扱う（CRLF は 1 つの区切り）。
 - TextKit のエンジンに依存する部分は、次のプロトコルの裏に隔てる。将来 TextKit 2 に移るときは、これの実装を差し替える。
 
 ```swift
@@ -428,7 +437,10 @@ public actor JSONLineChannel {
 ```
 
 - ハイライトは textStorage の前景色の属性で塗る（10 万行の全体で約 0.1 秒）。開いたときは、まず表示範囲を塗り、残りは分割して塗る。編集後は、増分パースで変わった範囲だけクエリをかけ直す。temporary attributes と rendering attributes は使わない。
-- テキスト文書のモデル（`TextDocument`、`WorkspaceKit`）は、エンコーディング、BOM、改行コード、インデントの種類、ディスク上の指紋（更新時刻、サイズ、内容のハッシュ）を持つ。バッファ本体は持たず、`TextBuffer` プロトコル（アプリが textStorage で実装する）越しに読み書きする。バッファの中は LF にそろえ、保存時に元の改行コードとエンコーディングへ戻す。
+- テキスト文書のモデル（`TextDocument`、`WorkspaceKit`）は、エンコーディング、BOM、改行コード、インデントの種類、ディスク上の指紋（更新時刻、サイズ、内容のハッシュ）を持つ。バッファ本体は持たず、`TextBuffer` プロトコル（アプリが textStorage で実装する）越しに読み書きする。
+- 改行コードは正規化せず、バッファにはディスク上のまま保持する。新しく入力された改行は、その文書で多数派の改行コードにする。混在しているファイルは開いたときにバナーで知らせ、変換は明示的な操作（仕様 ED-19、P1）でだけ行う。編集で触れていない部分のバイト列を保存で変えず、無関係な差分を生まないためである（仕様 ED-05）。
+- 保存時は元のエンコーディングに戻す。表せない文字があれば黙って欠落させず、「UTF-8 で保存」か「キャンセル」を選ばせる（仕様 ED-05）。
+- 書き込んだ直後に、ディスク上の指紋を記録し直す。監視から届いた変化をこの指紋と照合し、自分の保存を外部変更と誤認しないようにする（3.4）。
 - 巨大ファイル（ED-15）の暫定の閾値は「10 万行超、または 4 MB 超、または最長の行が 1 万文字超」にする。超えたら、ハイライト、変更マーカー、折り返しを止めて開く。
 
 ### 8.2 差分ビューア
@@ -488,6 +500,7 @@ public protocol SyntaxHighlighting: Sendable {
 
 - Xcode のテストターゲットとして、`MiketaReviewerTests`（ユニット）と `MiketaReviewerUITests`（UI）を置く。ユニットテストの対象は、ウィンドウ管理（WS-02）、メニューの有効・無効、モデルとビューの接続である。
 - UI テストの対象フローは NFR-16 である。テスト用のリポジトリは setUp で作る。起動引数でそのフォルダを開き、信頼確認を済ませた扱いにする。この起動引数は DEBUG ビルドでだけ受け付ける。
+- テストがユーザーの状態を読み書きしないよう、同じく DEBUG ビルドでだけ受け付ける起動引数で、次を切り替えられるようにする: 状態の保存先（Application Support の代わりの一時ディレクトリ。信頼の記録を含む）、UserDefaults の保存先、最近のフォルダへの記録の有無。
 
 ### 10.3 性能
 
@@ -497,11 +510,17 @@ public protocol SyntaxHighlighting: Sendable {
 ### 10.4 実行コマンド
 
 ```sh
-swift test --package-path Packages/MiketaKit                                  # パッケージのテスト
-MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter PerformanceTests
-(cd Packages/MiketaKit && xcodebuild build -scheme MiketaCore -destination 'generic/platform=iOS')  # iOS のビルド検査
-xcodebuild test -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS'
+swift test --package-path Packages/MiketaKit                                   # パッケージのテスト
+(cd Packages/MiketaKit && xcodebuild build -scheme MiketaCore -destination 'generic/platform=iOS')   # iOS のビルド検査
+xcodebuild build -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS'
+xcodebuild test -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS' -only-testing:MiketaReviewerTests
+xcodebuild build-for-testing -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS'
+xcodebuild test -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS' -only-testing:MiketaReviewerUITests   # 画面上でアプリが操作される
+MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter PerformanceTests   # PerformanceTests を作った後
 ```
+
+- アプリのテストは、共有スキーム（`MiketaReviewer.xcodeproj/xcshareddata/xcschemes/MiketaReviewer.xcscheme`）を使う。Xcode が自動生成するスキームには UI テストのターゲットが入らないためである。
+- 共有スキームの `xcodebuild test` は UI テストも実行する。UI テストは画面上でアプリを操作し、初回は権限の確認が出うるので、普段はユニットテストだけを実行する（`-only-testing:MiketaReviewerTests`）。UI テストのターゲットは、常に `build-for-testing` が通る状態に保つ。
 
 ---
 
@@ -512,7 +531,6 @@ xcodebuild test -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destin
 | DF-10 の方式 | 差分ビュー内で編集する方法 | 未決。案は、ハンクの範囲にエディタを一時的に重ねる方式と、エディタのタブで開く方式 |
 | バンドル ID とチーム ID | 現在は仮の値 | 公開配布の前に正式な値へ変える。ログのサブシステム、TCC の許可、Sparkle が依存する |
 | 並列表示の長い行 | 横スクロールを左右で同期するか、独立させるか、折り返すか | 未決 |
-| 改行コードの混在 | ED-05 で混在ファイルを保存するときの扱い | 推奨は、読み込み時にバナーで知らせ、保存時は多数派にそろえるかを尋ねること |
 | 差分ビューアの文字選択 | macOS 27 の `NSTextSelectionManager` が使えるか | 未検証 |
 | 最近のフォルダ | NSDocument なしで `noteNewRecentDocumentURL(_:)` にフォルダを記録できるか | 要確認（実装時に確かめる） |
 | Observation の自動追跡 | 確かめたのは `layout()`、`draw(_:)`、`viewWillLayout()` の 3 つ | `updateConstraints()` などほかのメソッドと、公式文書の記述は未確認 |
