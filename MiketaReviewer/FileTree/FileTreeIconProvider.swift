@@ -34,6 +34,17 @@ final class FileTreeIconProvider {
         return icon
     }
 
+    /// 名前のファイルのアイコン（エディタのタブとバイナリの案内。T11）。名前の拡張子から決め、ディスクは読まない
+    func icon(forFileNamed name: String) -> NSImage {
+        let type = Self.fileType(named: name, cache: &typesByExtension)
+        if let icon = icons[type] {
+            return icon
+        }
+        let icon = workspace.icon(for: type)
+        icons[type] = icon
+        return icon
+    }
+
     /// キャッシュしているアイコンの数（テスト用）
     var cachedIconCount: Int { icons.count }
 

@@ -7,8 +7,12 @@ import os
 /// タイトルはフォルダ名で、プロキシアイコンを付ける（WS-03）。中身は仕様 3.1 の領域の分割
 /// （`WorkspaceSplitViewController`）とツールバー（`WorkspaceToolbar`）で構成する。
 ///
-/// ウィンドウの状態（WS-05）は `stateKeeper` が読み書きする。`prepare()` で状態を読んでレイアウトとツリーの展開状態を
-/// 当ててから、ウィンドウを出す。AppKit の復元に記録するのはフォルダの正規化パスだけ（`encodeRestorableState(with:)`）。
+/// ウィンドウの状態（WS-05）は `stateKeeper` が読み書きする。`prepare()` で状態を読んでレイアウト、ツリーの展開状態、
+/// 開いているタブ（T11）を当ててから、ウィンドウを出す。AppKit の復元に記録するのはフォルダの正規化パスだけ
+/// （`encodeRestorableState(with:)`）。
+///
+/// 中央のタブ（`EditorTabsViewController`。設計書 2.3）はタブがあるときだけ中央の領域に載せる。
+/// タブを移るコマンド（ウインドウ > 前の／次のタブを選択）はここで受ける（フォーカスがツリーにあっても届くように）。
 ///
 /// 信頼の状態（WS-07）も `prepare()` で読み、制限モードの表示を当てる。記録がなければ、ウィンドウが画面に出てから
 /// 確認をシートで出す（`requestTrustDecisionIfNeeded()`。設計書 2.2）。
@@ -33,27 +37,43 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     let toolbar: WorkspaceToolbar
     /// 信頼の扱い（WS-07）
     let trustPolicy: WorkspaceTrustPolicy
+    /// 中央のタブ（T11）
+    let editorTabs: EditorTabsViewController
 
     /// 新しいウィンドウの中身の大きさ
     static let defaultContentSize = NSSize(width: 1100, height: 720)
 
-    /// - Parameter fileCommands: ファイルのコマンドが使うペーストボードと Finder に表示（テストで差し替える）
+    /// - Parameters:
+    ///   - settings: エディタが使う設定
+    ///   - fileCommands: ファイルのコマンドが使うペーストボード、Finder に表示、デフォルトのアプリで開く（テストで差し替える）
     init(
         session: WorkspaceSession,
         folderIdentity: WorkspaceFolder.Identity,
         stateKeeper: WorkspaceStateKeeper,
         trustPolicy: WorkspaceTrustPolicy,
+        settings: AppSettings,
         fileCommands: FileCommandEnvironment = .live()
     ) {
         self.session = session
         self.folderIdentity = folderIdentity
         self.stateKeeper = stateKeeper
         self.trustPolicy = trustPolicy
+        let editorArea = EditorAreaViewController()
+        let editorTabs = EditorTabsViewController(
+            documents: session.documents,
+            settings: settings,
+            locator: WorkspaceFileLocator(session: session),
+            commands: fileCommands
+        )
+        editorTabs.onHasTabsChange = { [weak editorArea, weak editorTabs] hasTabs in
+            editorArea?.contentViewController = hasTabs ? editorTabs : nil
+        }
+        self.editorTabs = editorTabs
         splitViewController = WorkspaceSplitViewController(
             navigator: NavigatorViewController(
                 navigators: NavigatorDescriptor.available(for: session, fileCommands: fileCommands)
             ),
-            editorArea: EditorAreaViewController(),
+            editorArea: editorArea,
             // インスペクタ（エージェントの対話パネル）の中身はフェーズ 3 で作る。中身のない領域と切り替えは出さない
             inspector: nil
         )
@@ -92,6 +112,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     isolated deinit {
         expandedPathsObservation?.cancel()
+        openDocumentsObservation?.cancel()
         trustObservation?.cancel()
     }
 
@@ -110,9 +131,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     /// ツリーの展開状態の購読。復元の後に始め、閉じるときに止める
     private var expandedPathsObservation: Task<Void, Never>?
+    /// 開いているタブの状態の購読。復元の後に始め、閉じるときに止める
+    private var openDocumentsObservation: Task<Void, Never>?
 
-    /// 状態と信頼の記録を読み、レイアウト、ツリーの展開状態、制限モードの表示を当てて、以後の変化を保存するようにする。
-    /// ウィンドウを出す前に呼ぶ。2 回目以降の呼び出しは、最初の準備が終わるのを待つだけ。
+    /// 状態と信頼の記録を読み、レイアウト、ツリーの展開状態、開いているタブ、制限モードの表示を当てて、
+    /// 以後の変化を保存するようにする。ウィンドウを出す前に呼ぶ。2 回目以降の呼び出しは、最初の準備が終わるのを待つだけ。
     func prepare() async {
         if preparation == nil {
             preparation = Task { [weak self, stateKeeper, splitViewController] in
@@ -120,6 +143,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                 splitViewController.apply(stateKeeper.windowState.layout)
                 splitViewController.onLayoutChange = { [weak self] in self?.recordLayout() }
                 self?.restoreFileTree()
+                await self?.restoreOpenDocuments()
                 await self?.prepareTrust()
             }
         }
@@ -149,10 +173,49 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// 開いているタブを復元し、以後の変化を保存する（WS-05、設計書 7.2）。
+    ///
+    /// 存在しないファイルのタブは除き、選択中のタブだけを読み始める（ほかのタブは選ばれたときに読む）。
+    /// 購読を復元の後に始めるのは、復元する前の空の一覧で保存済みの状態を上書きしないため。
+    private func restoreOpenDocuments() async {
+        let documents = session.documents
+        await documents.restore(stateKeeper.windowState.openDocuments)
+        editorTabs.startObserving()
+        openDocumentsObservation = Task { [weak self] in
+            for await state in Observations({ documents.state }) {
+                guard let self else { return }
+                self.stateKeeper.update { $0.openDocuments = state }
+            }
+        }
+    }
+
     /// 購読がまだ届けていない変化も含めて、今の状態を写す（閉じるときと終了時。値が同じなら何もしない）
     func recordCurrentState() {
         guard isPrepared else { return }
-        stateKeeper.update { $0.fileTree = FileTreeState(expandedPaths: session.fileTree.expandedPaths) }
+        editorTabs.selectedDocumentViewController?.recordViewState()
+        stateKeeper.update { state in
+            state.fileTree = FileTreeState(expandedPaths: session.fileTree.expandedPaths)
+            state.openDocuments = session.documents.state
+        }
+    }
+
+    // MARK: - タブのコマンド（設計書 2.3）
+
+    /// ウインドウ > 次のタブを選択（⇧⌘]）。右端では左端へ回る
+    @objc func selectNextEditorTab(_ sender: Any?) {
+        guard canSwitchEditorTabs else { return }
+        session.documents.selectNext()
+    }
+
+    /// ウインドウ > 前のタブを選択（⇧⌘[）。左端では右端へ回る
+    @objc func selectPreviousEditorTab(_ sender: Any?) {
+        guard canSwitchEditorTabs else { return }
+        session.documents.selectPrevious()
+    }
+
+    /// タブを移れるか（タブが 2 つ以上）
+    var canSwitchEditorTabs: Bool {
+        session.documents.documents.count >= 2
     }
 
     // MARK: - 信頼確認と制限モード（WS-07、設計書 2.2）
@@ -264,6 +327,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         recordCurrentState()
         expandedPathsObservation?.cancel()
         expandedPathsObservation = nil
+        openDocumentsObservation?.cancel()
+        openDocumentsObservation = nil
+        editorTabs.stopObserving()
         trustObservation?.cancel()
         trustObservation = nil
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
@@ -282,11 +348,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 }
 
 extension WorkspaceWindowController: NSMenuItemValidation {
-    /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効
+    /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効。タブを移るコマンドはタブが 2 つ以上のときだけ
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(trustWorkspace(_:)) {
-            return canSwitchToTrusted
+        switch menuItem.action {
+        case #selector(trustWorkspace(_:)):
+            canSwitchToTrusted
+        case #selector(selectNextEditorTab(_:)), #selector(selectPreviousEditorTab(_:)):
+            canSwitchEditorTabs
+        default:
+            true
         }
-        return true
     }
 }

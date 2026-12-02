@@ -123,14 +123,14 @@ struct CodeEditorLayoutTests {
         #expect(gutter.ruleThickness > threeDigits)
     }
 
-    /// ガターは読み上げの対象にしない（本文の読み上げに行番号が含まれる）
+    /// ガターは読み上げの対象にしない（本文の読み上げに行番号が含まれる）。本文のラベルは載せる側が付ける（T11）
     @Test func gutterIsNotAnAccessibilityElement() async throws {
         let fixture = try await EditorTestSupport.makeEditor("a")
         let gutter = fixture.editor.gutter
         #expect(!gutter.isAccessibilityElement())
         #expect(gutter.accessibilityIdentifier() == LineNumberGutter.accessibilityIdentifierValue)
         #expect(fixture.textView.accessibilityIdentifier() == CodeTextView.accessibilityIdentifierValue)
-        #expect(fixture.textView.accessibilityLabel() == String(localized: "Editor"))
+        #expect((fixture.textView.accessibilityLabel() ?? "").isEmpty)
     }
 
     // MARK: - 現在行の強調

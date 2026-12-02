@@ -64,7 +64,7 @@ final class WorkspaceTrustTests {
     }
 
     private func makeManager(policy: WorkspaceTrustPolicy) -> WorkspaceWindowManager {
-        WorkspaceWindowManager(stateStorage: storage, trustPolicy: policy) { [unowned self] controller in
+        WorkspaceWindowManager(stateStorage: storage, trustPolicy: policy, settings: EditorTestSupport.makeSettings()) { [unowned self] controller in
             presented.append((controller, prompter.decisionRequests.count))
         }
     }

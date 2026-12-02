@@ -30,7 +30,8 @@ final class WorkspaceWindowLayoutTests {
         let controller = WorkspaceWindowController(
             session: session, folderIdentity: folder.identity,
             stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID),
-            trustPolicy: .assumeTrusted
+            trustPolicy: .assumeTrusted,
+            settings: EditorTestSupport.makeSettings()
         )
         controllers.append(controller)
         return controller

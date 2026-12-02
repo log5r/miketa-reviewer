@@ -67,6 +67,9 @@ struct MainMenuBuilder {
         )
     }
 
+    /// ↓ キーのキー等価
+    static let downArrowKeyEquivalent = String(Character(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!))
+
     // MARK: - 各メニュー
 
     private func makeAppMenu(servicesMenu: NSMenu) -> NSMenu {
@@ -116,6 +119,12 @@ struct MainMenuBuilder {
             action: #selector(WorkspaceWindowController.trustWorkspace(_:))
         )
         menu.addItem(.separator())
+        // 受け手はファイルツリー（T08）。選択にファイルがなければ無効。⌘↓ は Finder の「開く」と同じ（ツリーでも同じキー）。
+        // エディタでは ⌘↓ は「文末へ移動」なので、CodeTextView がメニューより先に受ける（設計書 2.5）
+        menu.addItem(
+            title: FileCommandTitles.openInTab,
+            action: #selector(FileNavigatorViewController.openInTab(_:)), key: Self.downArrowKeyEquivalent
+        )
         // 受け手はファイルツリー（T08）。選択がなければ無効。⌥⌘R は「Finder に表示」の慣習（VS Code の Reveal in Finder）。
         // ⌘R は Finder の「囲んでいるフォルダで表示」と Xcode の実行に当たるので使わない
         menu.addItem(
@@ -130,7 +139,7 @@ struct MainMenuBuilder {
         menu.addItem(.separator())
         // タブができるまでは標準どおりウィンドウを閉じる。⌘W と ⇧⌘W の規則（ED-01）は T12 で入れる
         menu.addItem(
-            title: String(localized: "Close", comment: "File menu item"),
+            title: String(localized: "Close", comment: "File menu item, and the button that closes a banner above the editor"),
             action: #selector(NSWindow.performClose(_:)), key: "w"
         )
         return menu
@@ -219,6 +228,17 @@ struct MainMenuBuilder {
         menu.addItem(
             title: String(localized: "Zoom", comment: "Window menu item"),
             action: #selector(NSWindow.performZoom(_:))
+        )
+        menu.addItem(.separator())
+        // 受け手はワークスペースのウィンドウ（T11）。タブが 2 つ以上のときだけ有効。Xcode と Safari の「次のタブ」と同じキー。
+        // AppKit のウインドウタブの項目（⌃⇥）とは別。「{」「}」は Shift を含む文字なので、修飾キーは ⌘ だけにする
+        menu.addItem(
+            title: String(localized: "Select Previous Tab", comment: "Window menu item that selects the editor tab to the left"),
+            action: #selector(WorkspaceWindowController.selectPreviousEditorTab(_:)), key: "{"
+        )
+        menu.addItem(
+            title: String(localized: "Select Next Tab", comment: "Window menu item that selects the editor tab to the right"),
+            action: #selector(WorkspaceWindowController.selectNextEditorTab(_:)), key: "}"
         )
         menu.addItem(.separator())
         // ウェルカムウィンドウ（WS-04）。Xcode の「Xcode へようこそ」と同じショートカット

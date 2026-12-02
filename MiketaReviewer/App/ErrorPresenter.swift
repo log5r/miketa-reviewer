@@ -1,10 +1,12 @@
 import AppKit
+import WorkspaceKit
 import os
 
 /// エラーをユーザーに見せる文言にして、アラートで知らせる（設計書 9 章）。
 ///
 /// パッケージはユーザーに見せる文字列を持たないので、エラーを文言にするのはここだけにする。
-/// 現時点では、フォルダを開けなかったときのエラーだけを扱う。対応するエラーは後続のタスクで足す。
+/// フォルダを開けなかったときのエラー（アラート）と、ファイルを開けなかったときの文言（タブの中に出す。T11）を扱う。
+/// 対応するエラーは後続のタスクで足す。
 struct ErrorPresenter {
     /// アラートに出す文言。
     struct Content: Equatable {
@@ -62,6 +64,28 @@ struct ErrorPresenter {
                 informativeText: String(localized: "Only folders can be opened. To open a file, open the folder that contains it.", comment: "Alert detail when a file was given instead of a folder")
             )
         }
+    }
+
+    /// ファイルを開けなかったとき（T11）の文言。タブの中に出す（アラートにしない。設計書 8.1）
+    static func content(forOpening name: String, error: WorkspaceError) -> Content {
+        let detail: String = switch error {
+        case .itemNotFound:
+            String(localized: "The file doesn’t exist.", comment: "Shown in a tab when the file to open is missing")
+        case .permissionDenied:
+            String(localized: "You don’t have permission to read the file.", comment: "Shown in a tab when the file can't be read because of permissions")
+        case .fileTooLarge(_, let size):
+            String(
+                localized: "The file is too large to open (\(size.formatted(.byteCount(style: .file)))).",
+                comment: "Shown in a tab when the file is over the size limit. The argument is the file size, such as “300 MB”"
+            )
+        case .notARegularFile:
+            String(localized: "The item isn’t a regular file.", comment: "Shown in a tab when the item to open is not a regular file")
+        case .modifiedOnDisk:
+            String(localized: "The file kept changing while it was being read. Try opening it again.", comment: "Shown in a tab when the file changed repeatedly while it was being read")
+        default:
+            String(localized: "A file system error occurred.", comment: "Shown in a tab when the file couldn't be read for another reason")
+        }
+        return Content(message: couldNotOpenMessage(name: name), informativeText: detail)
     }
 
     private static func couldNotOpenMessage(name: String) -> String {

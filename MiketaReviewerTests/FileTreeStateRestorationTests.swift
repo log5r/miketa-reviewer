@@ -47,6 +47,7 @@ final class FileTreeStateRestorationTests {
             folderIdentity: folder.identity,
             stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID),
             trustPolicy: .assumeTrusted,
+            settings: EditorTestSupport.makeSettings(),
             fileCommands: FileCommandEnvironment(pasteboard: .withUniqueName()) { _ in }
         )
         controllers.append(controller)

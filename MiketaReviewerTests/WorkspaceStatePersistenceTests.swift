@@ -13,7 +13,7 @@ final class WorkspaceStatePersistenceTests {
     /// `presentWindow` に渡されたウィンドウと、そのときのサイドバー
     private var presented: [(controller: WorkspaceWindowController, sidebar: PaneLayout)] = []
     // 信頼確認は WorkspaceTrustTests で確かめる
-    private lazy var manager = WorkspaceWindowManager(stateStorage: storage, trustPolicy: .assumeTrusted) { [unowned self] controller in
+    private lazy var manager = WorkspaceWindowManager(stateStorage: storage, trustPolicy: .assumeTrusted, settings: EditorTestSupport.makeSettings()) { [unowned self] controller in
         var layout = WindowLayout()
         controller.splitViewController.captureLayout(into: &layout)
         presented.append((controller, layout.sidebar ?? PaneLayout(isCollapsed: false)))
@@ -56,7 +56,8 @@ final class WorkspaceStatePersistenceTests {
             session: WorkspaceSession(rootURL: folder.url, host: try LocalWorkspaceHost(folder: folder.url)),
             folderIdentity: folder.identity,
             stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID),
-            trustPolicy: .assumeTrusted
+            trustPolicy: .assumeTrusted,
+            settings: EditorTestSupport.makeSettings()
         )
         looseControllers.append(controller)
         return controller

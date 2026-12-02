@@ -13,6 +13,7 @@ import WorkspaceKit
 ///   このビューは `delegate` を使わないので、エディタの画面のコントローラが受け持つ
 /// - ハイライト（T17）: `engine`（`TextEngineAdapter`）に `applyHighlights` を足す
 /// - 検索と行への移動（T19）: 標準の検索バー（`usesFindBar`）と `engine.scrollToLine(_:)`
+/// - エディタの画面（T11、`DocumentViewController`）: delegate になり、アクセシビリティのラベルを文書のファイル名にする
 final class CodeTextView: NSTextView {
     static let accessibilityIdentifierValue = "code-text-view"
 
@@ -98,8 +99,8 @@ final class CodeTextView: NSTextView {
         typingAttributes = textStyle.typingAttributes
         defaultParagraphStyle = textStyle.paragraphStyle
 
+        // ラベルは載せる側（エディタの画面。T11）が文書のファイル名にする。中央の領域の「エディタ」と二重に読ませない
         setAccessibilityIdentifier(Self.accessibilityIdentifierValue)
-        setAccessibilityLabel(String(localized: "Editor", comment: "Accessibility label of the code editor's text area"))
     }
 
     // MARK: - 文書
@@ -233,6 +234,25 @@ final class CodeTextView: NSTextView {
             return true
         }
         return super.validateUserInterfaceItem(item)
+    }
+
+    // MARK: - メニューと重なるキー（設計書 2.5）
+
+    /// ⌘↓ は「文末へ移動」。メインメニューのファイル > タブで開く（⌘↓）はキーをビューの `keyDown` より先に受け、
+    /// 無効な項目でも消費するので、最初の応答者のときはメニューより先に受けて、通常のキー入力として扱う
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, Self.isMoveToEndOfDocumentKey(event) {
+            keyDown(with: event)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// 修飾キーが ⌘ だけの ↓ か
+    static func isMoveToEndOfDocumentKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        return modifiers == .command && event.charactersIgnoringModifiers == MainMenuBuilder.downArrowKeyEquivalent
     }
 
     // MARK: - 現在行の強調とガターの更新（ED-02）

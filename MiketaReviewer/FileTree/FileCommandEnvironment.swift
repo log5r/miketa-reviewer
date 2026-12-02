@@ -2,15 +2,20 @@ import AppKit
 import LocalHost
 import WorkspaceKit
 
-/// ファイルのコマンド（Finder に表示、パスのコピー。仕様 FT-05）が使う、システムとのやりとり（設計書 2.5）。
+/// ファイルのコマンド（Finder に表示、パスのコピー。仕様 FT-05。デフォルトのアプリで開く。ED-06）が使う、
+/// システムとのやりとり（設計書 2.5、8.1）。
 ///
 /// アプリは `WorkspaceWindowManager` から各ウィンドウに渡す。テストは名前つきの専用のペーストボードと、
-/// Finder を開かない処理を渡す（ユーザーのクリップボードと Finder に触れない）。
+/// Finder やほかのアプリを開かない処理を渡す（ユーザーのクリップボードと Finder に触れない）。
 struct FileCommandEnvironment {
     /// パスのコピーで書くペーストボード
     var pasteboard: NSPasteboard
     /// Finder に表示する。複数のときはすべてを選択した状態で表示する
     var revealInFinder: @MainActor ([URL]) -> Void
+    /// デフォルトのアプリで開く（バイナリの案内。仕様 ED-06、T11）
+    var openWithDefaultApp: @MainActor (URL) -> Void = { url in
+        NSWorkspace.shared.open(url)
+    }
 
     /// 一般のペーストボードと、NSWorkspace による Finder に表示（AppleScript は使わない。仕様 10.8）
     static func live(pasteboard: NSPasteboard = .general) -> FileCommandEnvironment {
@@ -22,6 +27,10 @@ struct FileCommandEnvironment {
 
 /// ファイルのコマンドの名前。メインメニュー（`MainMenuBuilder`）とツリーのコンテキストメニューで同じものを使う
 enum FileCommandTitles {
+    static var openInTab: String {
+        String(localized: "Open in Tab", comment: "File menu and file tree context menu item that opens the selected files in pinned tabs")
+    }
+
     static var showInFinder: String {
         String(localized: "Show in Finder", comment: "File menu and file tree context menu item")
     }

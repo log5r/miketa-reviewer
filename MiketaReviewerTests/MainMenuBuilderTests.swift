@@ -80,6 +80,32 @@ struct MainMenuBuilderTests {
         #expect(quickLook.keyEquivalentModifierMask == .command)
     }
 
+    /// タブで開く（T11）。ツリーの ⌘↓ と同じセレクタで、Finder に表示の前に置く
+    @Test func fileMenuHasOpenInTab() throws {
+        let fileMenu = try submenu(at: 1)
+        let openInTab = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.openInTab(_:))))
+        #expect(openInTab.title == FileCommandTitles.openInTab)
+        #expect(openInTab.keyEquivalent == MainMenuBuilder.downArrowKeyEquivalent)
+        #expect(openInTab.keyEquivalentModifierMask == .command)
+        let index = fileMenu.index(of: openInTab)
+        let reveal = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.showInFinder(_:))))
+        #expect(index + 1 == fileMenu.index(of: reveal))
+    }
+
+    /// タブを移るコマンド（T11）。ウインドウメニューに、AppKit のウインドウタブの項目とは別に置く
+    @Test func windowMenuHasEditorTabCommands() throws {
+        let windowMenu = mainMenu.windowsMenu
+        let previous = try #require(item(in: windowMenu, action: #selector(WorkspaceWindowController.selectPreviousEditorTab(_:))))
+        let next = try #require(item(in: windowMenu, action: #selector(WorkspaceWindowController.selectNextEditorTab(_:))))
+        #expect(previous.title == String(localized: "Select Previous Tab"))
+        #expect(previous.keyEquivalent == "{")
+        #expect(previous.keyEquivalentModifierMask == .command)
+        #expect(next.title == String(localized: "Select Next Tab"))
+        #expect(next.keyEquivalent == "}")
+        #expect(next.keyEquivalentModifierMask == .command)
+        #expect(windowMenu.index(of: previous) + 1 == windowMenu.index(of: next))
+    }
+
     @Test func editMenuHasCopyPathCommands() throws {
         let editMenu = try submenu(at: 2)
         let copyPath = try #require(item(in: editMenu, action: #selector(FileNavigatorViewController.copyPath(_:))))

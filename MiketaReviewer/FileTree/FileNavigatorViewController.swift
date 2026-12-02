@@ -8,7 +8,7 @@ import WorkspaceKit
 ///   購読し、前の写しとの差を行の挿入・削除・再読込・展開・折りたたみにする。`reloadData()` は最初の表示でだけ使う
 /// - 展開と折りたたみはモデルを通す。ユーザーの操作ではアウトラインに展開させずにモデルを変え、差の反映で行を展開する
 /// - ファイルを開く要求は `WorkspaceSession.requestOpen(_:)` に出す（シングルクリックはプレビュー、ダブルクリックと ⌘↓ は
-///   固定、キーボードで選択を移したときは選択が止まってからプレビュー）。タブにつなぐのは T11
+///   固定、キーボードで選択を移したときは選択が止まってからプレビュー）。受け手は開いている文書の一覧（T11）
 /// - コマンド（Finder に表示、Quick Look、パスのコピー）は、メインメニューとコンテキストメニューから同じセレクタで届く
 final class FileNavigatorViewController: NSViewController {
     /// UI テストでツリーを探すための識別子（NFR-09）。行の識別子は項目の相対パス
@@ -299,7 +299,7 @@ final class FileNavigatorViewController: NSViewController {
 
     // MARK: - コマンド（仕様 FT-05、設計書 2.1、2.5）
 
-    /// 固定のタブで開く（⌘↓）。ファイルだけを表示順に開く。メニューの項目は受け手ができる T11 で足す
+    /// ファイル > タブで開く（⌘↓）とコンテキストメニュー。ファイルだけを表示順に、固定のタブで開く
     @objc func openInTab(_ sender: Any?) {
         let files = targetNodes(for: sender).filter(Self.opensAsFile)
         guard !files.isEmpty else { return }
@@ -358,6 +358,8 @@ final class FileNavigatorViewController: NSViewController {
     private func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         let items: [(String, Selector)?] = [
+            (FileCommandTitles.openInTab, #selector(openInTab(_:))),
+            nil,
             (FileCommandTitles.showInFinder, #selector(showInFinder(_:))),
             (FileCommandTitles.quickLook, #selector(toggleQuickLook(_:))),
             nil,

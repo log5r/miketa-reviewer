@@ -23,6 +23,17 @@
         }
       }
     },
+    "A file system error occurred." : {
+      "comment" : "Shown in a tab when the file couldn't be read for another reason",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルシステムのエラーが起きました。"
+          }
+        }
+      }
+    },
     "About %@" : {
       "comment" : "App menu item. The argument is the app name",
       "localizations" : {
@@ -79,7 +90,7 @@
       }
     },
     "Close" : {
-      "comment" : "File menu item",
+      "comment" : "File menu item, and the button that closes a banner above the editor",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -167,7 +178,7 @@
       }
     },
     "Editor" : {
-      "comment" : "Accessibility label of the center area of the window, and of the code editor's text area",
+      "comment" : "Accessibility label of the center area of the window",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -276,6 +287,17 @@
         }
       }
     },
+    "Loading…" : {
+      "comment" : "Accessibility label of the view shown in a tab while the file is being read",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み込み中…"
+          }
+        }
+      }
+    },
     "Minimize" : {
       "comment" : "Window menu item",
       "localizations" : {
@@ -342,6 +364,17 @@
         }
       }
     },
+    "Open Files" : {
+      "comment" : "Accessibility label of the tab bar above the editor",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開いているファイル"
+          }
+        }
+      }
+    },
     "Open Folder…" : {
       "comment" : "Button in the welcome window that shows the panel to choose a folder",
       "localizations" : {
@@ -364,6 +397,17 @@
         }
       }
     },
+    "Open in Tab" : {
+      "comment" : "File menu and file tree context menu item that opens the selected files in pinned tabs",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タブで開く"
+          }
+        }
+      }
+    },
     "Open Recent" : {
       "comment" : "File menu item that shows the recent folders",
       "localizations" : {
@@ -371,6 +415,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最近使った項目を開く"
+          }
+        }
+      }
+    },
+    "Open with Default App" : {
+      "comment" : "Button shown for a file that can't be shown in the editor. Opens the file in the app that macOS uses for its type",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトのアプリで開く"
           }
         }
       }
@@ -393,6 +448,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ペースト"
+          }
+        }
+      }
+    },
+    "Preview Tab" : {
+      "comment" : "Accessibility role description of a preview tab above the editor. The file in it is replaced when another file is previewed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビュータブ"
           }
         }
       }
@@ -463,6 +529,28 @@
         }
       }
     },
+    "Select Next Tab" : {
+      "comment" : "Window menu item that selects the editor tab to the right",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次のタブを選択"
+          }
+        }
+      }
+    },
+    "Select Previous Tab" : {
+      "comment" : "Window menu item that selects the editor tab to the left",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前のタブを選択"
+          }
+        }
+      }
+    },
     "Services" : {
       "comment" : "Menu title",
       "localizations" : {
@@ -507,6 +595,50 @@
         }
       }
     },
+    "Tab" : {
+      "comment" : "Accessibility role description of a tab above the editor",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タブ"
+          }
+        }
+      }
+    },
+    "The file doesn’t exist." : {
+      "comment" : "Shown in a tab when the file to open is missing",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルが存在しません。"
+          }
+        }
+      }
+    },
+    "The file is too large to open (%@)." : {
+      "comment" : "Shown in a tab when the file is over the size limit. The argument is the file size, such as “300 MB”",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルが大きすぎるため開けません（%@）。"
+          }
+        }
+      }
+    },
+    "The file kept changing while it was being read. Try opening it again." : {
+      "comment" : "Shown in a tab when the file changed repeatedly while it was being read",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み込んでいる間にファイルが変更され続けました。もう一度開いてください。"
+          }
+        }
+      }
+    },
     "The folder doesn’t exist, or you don’t have permission to access it." : {
       "comment" : "Alert detail when the folder is missing or inaccessible",
       "localizations" : {
@@ -518,6 +650,17 @@
         }
       }
     },
+    "The item isn’t a regular file." : {
+      "comment" : "Shown in a tab when the item to open is not a regular file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この項目は通常のファイルではありません。"
+          }
+        }
+      }
+    },
     "The operation couldn’t be completed." : {
       "comment" : "Alert title for an unexpected error",
       "localizations" : {
@@ -525,6 +668,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "操作を完了できませんでした。"
+          }
+        }
+      }
+    },
+    "This file can’t be shown because it isn’t a text file." : {
+      "comment" : "Shown in a tab instead of the editor when the file is binary",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルはテキストファイルではないため、表示できません。"
+          }
+        }
+      }
+    },
+    "This file can’t be shown because it uses a text encoding that isn’t supported." : {
+      "comment" : "Shown in a tab instead of the editor when the file can't be decoded with any supported text encoding",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルは対応していないテキストエンコーディングで書かれているため、表示できません。"
+          }
+        }
+      }
+    },
+    "This file has mixed line endings (%@). Existing line endings are kept as they are, and new lines use %@." : {
+      "comment" : "Banner shown above the editor when the file has mixed line endings. The first argument lists the line endings and their counts, such as “LF 120, CRLF 3”. The second is the line ending used for new lines, such as “LF”",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルでは改行コードが混在しています（%1$@）。改行コードはそのまま保たれ、新しい改行には %2$@ が使われます。"
           }
         }
       }
@@ -657,6 +833,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "フォルダをここにドラッグして開くこともできます。"
+          }
+        }
+      }
+    },
+    "You don’t have permission to read the file." : {
+      "comment" : "Shown in a tab when the file can't be read because of permissions",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルを読み込むためのアクセス権がありません。"
           }
         }
       }

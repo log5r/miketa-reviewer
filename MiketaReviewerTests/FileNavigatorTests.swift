@@ -345,7 +345,11 @@ final class FileNavigatorTests {
         let menu = try #require(fixture.outlineView.menu)
         let actions = menu.items.compactMap(\.action)
 
-        #expect(actions == [Self.fileCommands[0], Self.fileCommands[3], Self.fileCommands[1], Self.fileCommands[2]])
+        #expect(actions == [
+            #selector(FileNavigatorViewController.openInTab(_:)),
+            Self.fileCommands[0], Self.fileCommands[3], Self.fileCommands[1], Self.fileCommands[2],
+        ])
+        #expect(menu.items.first?.title == FileCommandTitles.openInTab)
         #expect(menu.items.filter { $0.action != nil }.allSatisfy { $0.target === fixture.controller })
     }
 }

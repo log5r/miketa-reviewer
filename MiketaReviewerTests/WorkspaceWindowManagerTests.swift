@@ -14,7 +14,8 @@ final class WorkspaceWindowManagerTests {
     private lazy var manager = WorkspaceWindowManager(
         stateStorage: StateStorage(rootURL: temporaryDirectory.appending(path: "State", directoryHint: .isDirectory)),
         // 信頼確認は WorkspaceTrustTests で確かめる
-        trustPolicy: .assumeTrusted
+        trustPolicy: .assumeTrusted,
+        settings: EditorTestSupport.makeSettings()
     ) { [unowned self] in presented.append($0) }
 
     init() throws {
@@ -297,7 +298,8 @@ final class WorkspaceWindowManagerTests {
         var events: [String] = []
         let trustingManager = WorkspaceWindowManager(
             stateStorage: storage,
-            trustPolicy: .ask(store: WorkspaceTrustStore(storage: storage), prompter: prompter)
+            trustPolicy: .ask(store: WorkspaceTrustStore(storage: storage), prompter: prompter),
+            settings: EditorTestSupport.makeSettings()
         ) { _ in events.append("present(asked: \(prompter.decisionRequests.count))") }
         trustingManager.onDidOpenWorkspace = { _ in events.append("opened(asked: \(prompter.decisionRequests.count))") }
 

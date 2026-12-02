@@ -18,6 +18,8 @@ final class WorkspaceWindowManager {
     let stateStorage: StateStorage
     /// 信頼の扱い（WS-07、設計書 2.2）
     let trustPolicy: WorkspaceTrustPolicy
+    /// エディタが使う設定（`AppServices.settings`）
+    let settings: AppSettings
     /// `openWorkspace(at:)` でフォルダを開いた（既に開いていたウィンドウを前面に出したときも）後に呼ばれる。
     /// `AppDelegate` が最近のフォルダへの記録とウェルカムウィンドウを閉じるのに使う（設計書 2.2）。
     /// AppKit の復元（`restoreWorkspace(at:)`）では呼ばない。ウィンドウを前面に出した後、信頼の確認（T05）より前に
@@ -37,11 +39,13 @@ final class WorkspaceWindowManager {
     init(
         stateStorage: StateStorage,
         trustPolicy: WorkspaceTrustPolicy,
+        settings: AppSettings,
         fileCommands: FileCommandEnvironment = .live(),
         presentWindow: @escaping @MainActor (WorkspaceWindowController) -> Void = WorkspaceWindowManager.showWindow
     ) {
         self.stateStorage = stateStorage
         self.trustPolicy = trustPolicy
+        self.settings = settings
         self.fileCommands = fileCommands
         self.presentWindow = presentWindow
     }
@@ -96,6 +100,7 @@ final class WorkspaceWindowManager {
             folderIdentity: folder.identity,
             stateKeeper: WorkspaceStateKeeper(storage: stateStorage, workspaceID: folder.workspaceID),
             trustPolicy: trustPolicy,
+            settings: settings,
             fileCommands: fileCommands
         )
         controller.onClose = { [weak self] closed in

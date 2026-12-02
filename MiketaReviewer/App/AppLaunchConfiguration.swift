@@ -95,12 +95,14 @@ struct AppLaunchConfiguration {
 
     /// ファイルのコマンド（パスのコピー、Finder に表示。FT-05）が使うシステムとのやりとり（設計書 2.5、10.2）。
     ///
-    /// - テストのホスト: 使い捨ての名前のペーストボード（ユーザーのクリップボードに触れない）
+    /// - テストのホスト: 使い捨ての名前のペーストボード（ユーザーのクリップボードに触れない）。デフォルトのアプリで開くは何もしない
     /// - `-MiketaPasteboardName` の指定あり: その名前のペーストボード
     /// - それ以外: 一般のペーストボード
     func makeFileCommandEnvironment() -> FileCommandEnvironment {
         if isUnitTestHost {
-            return .live(pasteboard: .withUniqueName())
+            var environment = FileCommandEnvironment.live(pasteboard: .withUniqueName())
+            environment.openWithDefaultApp = { _ in }
+            return environment
         }
         if let name = debugOptions.pasteboardName {
             return .live(pasteboard: NSPasteboard(name: NSPasteboard.Name(name)))
