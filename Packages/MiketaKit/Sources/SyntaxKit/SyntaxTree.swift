@@ -12,16 +12,26 @@ public struct SyntaxTree: Sendable {
     public let text: String
     /// 文書の長さ（UTF-16 単位）
     public let utf16Length: Int
+    /// 前の木から構文が変わった範囲（UTF-16 単位、この木の文書での位置）。位置の順で重ならない。
+    ///
+    /// `reparse` で作った木では、編集を当てた前の木とこの木の間で tree-sitter が構文の変わった範囲として
+    /// 返すもの。構文が変わらない編集（識別子の中の入力など）では空になりうるので、編集した範囲そのものは
+    /// 利用側が加える。`parse` で作った木では文書全体（空の文書では空）。
+    public let changedRanges: [Range<Int>]
 
     /// tree-sitter の木。直接使わず、`workingCopy()` で複製して使う
     private let tree: Tree
     /// tree-sitter の位置（行と列）を求めるための LF の表
     let newlines: NewlineIndex
 
-    init(language: LanguageID, text: String, utf16Length: Int, tree: Tree, newlines: NewlineIndex) {
+    init(
+        language: LanguageID, text: String, utf16Length: Int, tree: Tree, newlines: NewlineIndex,
+        changedRanges: [Range<Int>]
+    ) {
         self.language = language
         self.text = text
         self.utf16Length = utf16Length
+        self.changedRanges = changedRanges
         self.tree = tree
         self.newlines = newlines
     }

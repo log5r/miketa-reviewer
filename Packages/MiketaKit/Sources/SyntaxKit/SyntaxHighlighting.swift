@@ -35,7 +35,10 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
         let units = Array(text.utf16)
         let newlines = NewlineIndex(units: units)
         let tree = try Self.runParser(loaded, units: units, oldTree: nil)
-        return SyntaxTree(language: language, text: text, utf16Length: units.count, tree: tree, newlines: newlines)
+        return SyntaxTree(
+            language: language, text: text, utf16Length: units.count, tree: tree, newlines: newlines,
+            changedRanges: units.isEmpty ? [] : [0..<units.count]
+        )
     }
 
     @concurrent public func reparse(_ tree: SyntaxTree, edit: TextEdit, newText: String) async throws -> SyntaxTree {
@@ -66,7 +69,8 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
         }
         let newTree = try Self.runParser(loaded, units: units, oldTree: editedTree)
         return SyntaxTree(
-            language: tree.language, text: newText, utf16Length: units.count, tree: newTree, newlines: newlines
+            language: tree.language, text: newText, utf16Length: units.count, tree: newTree, newlines: newlines,
+            changedRanges: Self.changedRanges(from: editedTree, to: newTree, length: units.count)
         )
     }
 
@@ -100,6 +104,27 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
         }
         try Task.checkCancellation()
         return try HighlightPainter.runs(for: captures, in: range, precedence: loaded.precedence)
+    }
+
+    /// 編集を当てた前の木と新しい木の間で、構文が変わった範囲（UTF-16 単位）。位置の順で、重なりと隣接をまとめる
+    private static func changedRanges(from editedTree: Tree, to newTree: Tree, length: Int) -> [Range<Int>] {
+        let ranges = editedTree.changedRanges(from: newTree)
+            .map { range in
+                let lower = min(Int(range.bytes.lowerBound) / 2, length)
+                let upper = min((Int(range.bytes.upperBound) + 1) / 2, length)
+                return lower..<max(lower, upper)
+            }
+            .filter { !$0.isEmpty }
+            .sorted { $0.lowerBound < $1.lowerBound }
+        var merged: [Range<Int>] = []
+        for range in ranges {
+            if let last = merged.last, range.lowerBound <= last.upperBound {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
     }
 
     // MARK: - パーサ
