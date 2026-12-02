@@ -7,8 +7,8 @@ import os
 /// タイトルはフォルダ名で、プロキシアイコンを付ける（WS-03）。中身は仕様 3.1 の領域の分割
 /// （`WorkspaceSplitViewController`）とツールバー（`WorkspaceToolbar`）で構成する。
 ///
-/// ウィンドウの状態（WS-05）は `stateKeeper` が読み書きする。`prepare()` で状態を読んでレイアウトを当ててから、
-/// ウィンドウを出す。AppKit の復元に記録するのはフォルダの正規化パスだけ（`encodeRestorableState(with:)`）。
+/// ウィンドウの状態（WS-05）は `stateKeeper` が読み書きする。`prepare()` で状態を読んでレイアウトとツリーの展開状態を
+/// 当ててから、ウィンドウを出す。AppKit の復元に記録するのはフォルダの正規化パスだけ（`encodeRestorableState(with:)`）。
 ///
 /// 信頼の状態（WS-07）も `prepare()` で読み、制限モードの表示を当てる。記録がなければ、ウィンドウが画面に出てから
 /// 確認をシートで出す（`requestTrustDecisionIfNeeded()`。設計書 2.2）。
@@ -37,18 +37,22 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     /// 新しいウィンドウの中身の大きさ
     static let defaultContentSize = NSSize(width: 1100, height: 720)
 
+    /// - Parameter fileCommands: ファイルのコマンドが使うペーストボードと Finder に表示（テストで差し替える）
     init(
         session: WorkspaceSession,
         folderIdentity: WorkspaceFolder.Identity,
         stateKeeper: WorkspaceStateKeeper,
-        trustPolicy: WorkspaceTrustPolicy
+        trustPolicy: WorkspaceTrustPolicy,
+        fileCommands: FileCommandEnvironment = .live()
     ) {
         self.session = session
         self.folderIdentity = folderIdentity
         self.stateKeeper = stateKeeper
         self.trustPolicy = trustPolicy
         splitViewController = WorkspaceSplitViewController(
-            navigator: NavigatorViewController(navigators: NavigatorDescriptor.available(for: session)),
+            navigator: NavigatorViewController(
+                navigators: NavigatorDescriptor.available(for: session, fileCommands: fileCommands)
+            ),
             editorArea: EditorAreaViewController(),
             // インスペクタ（エージェントの対話パネル）の中身はフェーズ 3 で作る。中身のない領域と切り替えは出さない
             inspector: nil
@@ -87,6 +91,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     isolated deinit {
+        expandedPathsObservation?.cancel()
         trustObservation?.cancel()
     }
 
@@ -103,7 +108,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private(set) var isPrepared = false
     private var preparation: Task<Void, Never>?
 
-    /// 状態と信頼の記録を読み、レイアウトと制限モードの表示を当てて、以後の変化を保存するようにする。
+    /// ツリーの展開状態の購読。復元の後に始め、閉じるときに止める
+    private var expandedPathsObservation: Task<Void, Never>?
+
+    /// 状態と信頼の記録を読み、レイアウト、ツリーの展開状態、制限モードの表示を当てて、以後の変化を保存するようにする。
     /// ウィンドウを出す前に呼ぶ。2 回目以降の呼び出しは、最初の準備が終わるのを待つだけ。
     func prepare() async {
         if preparation == nil {
@@ -111,6 +119,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                 await stateKeeper.load()
                 splitViewController.apply(stateKeeper.windowState.layout)
                 splitViewController.onLayoutChange = { [weak self] in self?.recordLayout() }
+                self?.restoreFileTree()
                 await self?.prepareTrust()
             }
         }
@@ -123,6 +132,27 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         stateKeeper.update { state in
             splitViewController.captureLayout(into: &state.layout)
         }
+    }
+
+    /// ツリーの展開状態を復元し、以後の変化を保存する（WS-05、設計書 7.2）。
+    ///
+    /// 存在しなくなったフォルダは、親を読んだ時点でモデルが除く。購読を復元の後に始めるのは、
+    /// 読み込む前の空の集合で保存済みの状態を上書きしないため。選択とスクロール位置は保存しない。
+    private func restoreFileTree() {
+        let tree = session.fileTree
+        tree.restoreExpandedPaths(stateKeeper.windowState.fileTree.expandedPaths)
+        expandedPathsObservation = Task { [weak self] in
+            for await paths in Observations({ tree.expandedPaths }) {
+                guard let self else { return }
+                self.stateKeeper.update { $0.fileTree = FileTreeState(expandedPaths: paths) }
+            }
+        }
+    }
+
+    /// 購読がまだ届けていない変化も含めて、今の状態を写す（閉じるときと終了時。値が同じなら何もしない）
+    func recordCurrentState() {
+        guard isPrepared else { return }
+        stateKeeper.update { $0.fileTree = FileTreeState(expandedPaths: session.fileTree.expandedPaths) }
     }
 
     // MARK: - 信頼確認と制限モード（WS-07、設計書 2.2）
@@ -231,6 +261,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        recordCurrentState()
+        expandedPathsObservation?.cancel()
+        expandedPathsObservation = nil
         trustObservation?.cancel()
         trustObservation = nil
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ

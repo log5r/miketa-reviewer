@@ -40,7 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         )
         windowManager = WorkspaceWindowManager(
             stateStorage: stateStorage,
-            trustPolicy: configuration.trustPolicy(store: services.trustStore)
+            trustPolicy: configuration.trustPolicy(store: services.trustStore),
+            fileCommands: configuration.makeFileCommandEnvironment()
         )
         recentFoldersMenuController = RecentFoldersMenuController(store: services.recentFolders)
         super.init()

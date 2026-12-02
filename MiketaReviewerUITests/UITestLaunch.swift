@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 
@@ -9,6 +10,7 @@ import XCTest
 /// 前回のウィンドウの状態は `-ApplePersistenceIgnoreState YES` で読まない（AppKit は既存の状態に触れず、
 /// 新しい状態を一時的な場所に書く。設計書 10.2）。
 /// ログインシェルは `-MiketaResolveShellEnvironment NO` で実行しない。
+/// パスのコピーなどは `-MiketaPasteboardName` でテストごとのペーストボードに書かせ、ユーザーのクリップボードに触れない。
 /// 信頼確認（WS-07）で止まらないよう、既定で `-MiketaTrustWorkspaces YES` を付ける。信頼確認を確かめるテストだけが外す。
 /// テストの終わりに、アプリを終了して一時ディレクトリを消す。
 ///
@@ -26,6 +28,8 @@ final class UITestLaunch {
     let stateDirectory: URL
     /// 最近のフォルダの一覧のファイル（ユーザーの最近使った項目の代わり。設計書 2.2、10.2）
     let recentFoldersFile: URL
+    /// アプリがパスのコピーなどで書くペーストボードの名前（ユーザーのクリップボードの代わり。設計書 10.2）
+    let pasteboardName: String
     /// `makeApplication` で作ったアプリ。テストの終わりに終了する
     private var application: XCUIApplication?
 
@@ -43,10 +47,12 @@ final class UITestLaunch {
         userDefaultsFile = rootDirectory.appending(path: "UserDefaults.plist", directoryHint: .notDirectory)
         stateDirectory = rootDirectory.appending(path: "State", directoryHint: .isDirectory)
         recentFoldersFile = rootDirectory.appending(path: "recent-folders.json", directoryHint: .notDirectory)
+        pasteboardName = "MiketaReviewerUITests-\(unique)"
         try FileManager.default.createDirectory(at: workspaceFolder, withIntermediateDirectories: true)
 
         testCase.addTeardownBlock { @MainActor [self] in
             application?.terminate()
+            NSPasteboard(name: NSPasteboard.Name(pasteboardName)).releaseGlobally()
             try? FileManager.default.removeItem(at: rootDirectory)
         }
     }
@@ -70,6 +76,7 @@ final class UITestLaunch {
             "-MiketaResolveShellEnvironment", "NO",
             // ユーザーの最近使った項目に記録しない（設計書 10.2）
             "-MiketaRecentFoldersFile", recentFoldersFile.path(percentEncoded: false),
+            "-MiketaPasteboardName", pasteboardName,
         ]
         if trustingWorkspaces {
             arguments += ["-MiketaTrustWorkspaces", "YES"]
@@ -97,6 +104,33 @@ final class UITestLaunch {
     var savedRecentFolderPaths: [String] {
         guard let data = try? Data(contentsOf: recentFoldersFile) else { return [] }
         return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+    }
+
+    /// アプリがパスのコピーなどで書くペーストボード
+    var pasteboard: NSPasteboard {
+        NSPasteboard(name: NSPasteboard.Name(pasteboardName))
+    }
+
+    /// `relative`（末尾が `/` ならフォルダ）を開くためのフォルダに作る
+    func createItem(_ relative: String) throws {
+        if relative.hasSuffix("/") {
+            try FileManager.default.createDirectory(
+                at: workspaceFolder.appending(path: String(relative.dropLast()), directoryHint: .isDirectory),
+                withIntermediateDirectories: true
+            )
+        } else {
+            let url = workspaceFolder.appending(path: relative, directoryHint: .notDirectory)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("text\n".utf8).write(to: url)
+        }
+    }
+
+    /// 開くためのフォルダの、シンボリックリンクを解決した絶対パス（アプリのパスのコピーはこれを使う）
+    var resolvedWorkspacePath: String {
+        let path = workspaceFolder.path(percentEncoded: false)
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     /// 状態の保存先に書かれた `window-state.json`（ワークスペースごと）

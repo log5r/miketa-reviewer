@@ -27,37 +27,18 @@ struct NavigatorDescriptor {
     ///
     /// 仕様 3.1 の「変更」（フェーズ 2）と「検索」（NAV-02、P1）は、実装したときにここへ足す。
     /// 2 つ以上になると、ナビゲータの上部に切り替え（`NSSegmentedControl`）が出る。
-    static func available(for session: WorkspaceSession) -> [NavigatorDescriptor] {
-        [files(session: session)]
+    static func available(for session: WorkspaceSession, fileCommands: FileCommandEnvironment) -> [NavigatorDescriptor] {
+        [files(session: session, commands: fileCommands)]
     }
 
-    /// ファイルのナビゲータ。
-    static func files(session: WorkspaceSession) -> NavigatorDescriptor {
+    /// ファイルのナビゲータ（`FileNavigatorViewController`）。
+    static func files(session: WorkspaceSession, commands: FileCommandEnvironment) -> NavigatorDescriptor {
         NavigatorDescriptor(
             id: .files,
             title: String(localized: "Files", comment: "Name of the navigator that shows the file tree"),
             symbolName: "folder",
-            makeViewController: { FileNavigatorViewController(session: session) }
+            makeViewController: { FileNavigatorViewController(session: session, commands: commands) }
         )
-    }
-}
-
-/// ファイルのナビゲータの中身。ファイルツリー（`NSOutlineView`）は T08 で載せる。
-final class FileNavigatorViewController: NSViewController {
-    let session: WorkspaceSession
-
-    init(session: WorkspaceSession) {
-        self.session = session
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    override func loadView() {
-        view = NSView()
     }
 }
 

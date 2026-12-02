@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ProcessKit
 import WorkspaceKit
@@ -90,6 +91,21 @@ struct AppLaunchConfiguration {
     /// 起動時に開くフォルダが起動引数にあるか（ウェルカムウィンドウの判定に使う。設計書 2.2）
     var hasFoldersToOpenAtLaunch: Bool {
         !foldersToOpenAtLaunch.isEmpty
+    }
+
+    /// ファイルのコマンド（パスのコピー、Finder に表示。FT-05）が使うシステムとのやりとり（設計書 2.5、10.2）。
+    ///
+    /// - テストのホスト: 使い捨ての名前のペーストボード（ユーザーのクリップボードに触れない）
+    /// - `-MiketaPasteboardName` の指定あり: その名前のペーストボード
+    /// - それ以外: 一般のペーストボード
+    func makeFileCommandEnvironment() -> FileCommandEnvironment {
+        if isUnitTestHost {
+            return .live(pasteboard: .withUniqueName())
+        }
+        if let name = debugOptions.pasteboardName {
+            return .live(pasteboard: NSPasteboard(name: NSPasteboard.Name(name)))
+        }
+        return .live()
     }
 
     /// 通常の起動での状態の保存先のルート。バンドル ID は仮の値なので、フォルダ名はアプリ名で固定する

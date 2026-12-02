@@ -26,6 +26,8 @@ final class WorkspaceWindowManager {
 
     /// ウィンドウを前面に出す処理。テストでは画面に出さない処理に差し替える
     private let presentWindow: @MainActor (WorkspaceWindowController) -> Void
+    /// ファイルのコマンド（パスのコピー、Finder に表示）が使うシステムとのやりとり。各ウィンドウに渡す
+    private let fileCommands: FileCommandEnvironment
     private let logger = Logger(subsystem: AppLog.subsystem, category: "App.workspace")
     /// 次のウィンドウの左上を置く位置
     private var cascadePoint = NSPoint.zero
@@ -35,10 +37,12 @@ final class WorkspaceWindowManager {
     init(
         stateStorage: StateStorage,
         trustPolicy: WorkspaceTrustPolicy,
+        fileCommands: FileCommandEnvironment = .live(),
         presentWindow: @escaping @MainActor (WorkspaceWindowController) -> Void = WorkspaceWindowManager.showWindow
     ) {
         self.stateStorage = stateStorage
         self.trustPolicy = trustPolicy
+        self.fileCommands = fileCommands
         self.presentWindow = presentWindow
     }
 
@@ -91,7 +95,8 @@ final class WorkspaceWindowManager {
             session: session,
             folderIdentity: folder.identity,
             stateKeeper: WorkspaceStateKeeper(storage: stateStorage, workspaceID: folder.workspaceID),
-            trustPolicy: trustPolicy
+            trustPolicy: trustPolicy,
+            fileCommands: fileCommands
         )
         controller.onClose = { [weak self] closed in
             self?.windowDidClose(closed)
@@ -119,6 +124,7 @@ final class WorkspaceWindowManager {
 
     /// 開いているウィンドウと閉じたばかりのウィンドウの状態をすべて書き、終わるまで待つ（終了時。設計書 2.2）
     func saveAllWorkspaceStates() async {
+        windowControllers.forEach { $0.recordCurrentState() }
         let keepers = windowControllers.map(\.stateKeeper)
         keepers.forEach { $0.saveNow() }
         for keeper in keepers {

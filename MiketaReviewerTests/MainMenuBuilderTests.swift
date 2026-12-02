@@ -68,6 +68,29 @@ struct MainMenuBuilderTests {
         #expect(close.keyEquivalentModifierMask == .command)
     }
 
+    /// ファイルツリーのコマンド（FT-05、FT-06）。受け手はレスポンダチェーンのファイルツリー
+    @Test func fileMenuHasShowInFinderAndQuickLook() throws {
+        let fileMenu = try submenu(at: 1)
+        let reveal = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.showInFinder(_:))))
+        #expect(reveal.title == FileCommandTitles.showInFinder)
+        #expect(reveal.keyEquivalent == "r")
+        #expect(reveal.keyEquivalentModifierMask == [.command, .option])
+        let quickLook = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.toggleQuickLook(_:))))
+        #expect(quickLook.keyEquivalent == "y")
+        #expect(quickLook.keyEquivalentModifierMask == .command)
+    }
+
+    @Test func editMenuHasCopyPathCommands() throws {
+        let editMenu = try submenu(at: 2)
+        let copyPath = try #require(item(in: editMenu, action: #selector(FileNavigatorViewController.copyPath(_:))))
+        #expect(copyPath.title == FileCommandTitles.copyPath)
+        #expect(copyPath.keyEquivalent == "c")
+        #expect(copyPath.keyEquivalentModifierMask == [.command, .option])
+        let copyRelative = try #require(item(in: editMenu, action: #selector(FileNavigatorViewController.copyRelativePath(_:))))
+        #expect(copyRelative.keyEquivalent == "c")
+        #expect(copyRelative.keyEquivalentModifierMask == [.command, .option, .shift])
+    }
+
     @Test func editMenuHasStandardTextCommands() throws {
         let editMenu = try submenu(at: 2)
         let actions = editMenu.items.compactMap(\.action)

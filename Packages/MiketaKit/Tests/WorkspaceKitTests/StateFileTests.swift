@@ -114,6 +114,71 @@ struct StateFileTests {
         #expect(result.value.decodedFromVersion == 1)
     }
 
+    // MARK: - ツリーの展開状態（T08）
+
+    @Test func fileTreeStateRoundTrips() async throws {
+        var state = Self.sampleState
+        state.fileTree = FileTreeState(expandedPaths: [WorkspacePath("Sources")!, WorkspacePath("Sources/日本語")!])
+
+        try await file.save(state)
+        let result = await file.load()
+
+        #expect(result.outcome == .loaded)
+        #expect(result.value == state)
+    }
+
+    /// 展開状態は辞書順の相対パスの配列で書く（同じ状態から同じファイルができる）。
+    @Test func expandedPathsAreWrittenSorted() async throws {
+        let state = WindowState(layout: WindowLayout(), fileTree: FileTreeState(expandedPaths: [
+            WorkspacePath("b")!, WorkspacePath("a/c")!, WorkspacePath("a")!,
+        ]))
+
+        try await file.save(state)
+        let text = try #require(directory.read("window-state.json"))
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let fileTree = try #require(object["fileTree"] as? [String: Any])
+
+        #expect(fileTree["expandedPaths"] as? [String] == ["a", "a/c", "b"])
+    }
+
+    /// T03 までのファイル（`fileTree` がない）は、レイアウトを保ったまま展開なしで読める。
+    @Test func fileWithoutFileTreeStateOpensWithNothingExpanded() async throws {
+        try directory.write(#"{"formatVersion": 1, "layout": {"selectedNavigator": "files"}}"#, to: "window-state.json")
+
+        let result = await file.load()
+
+        #expect(result.outcome == .loaded)
+        #expect(result.value.layout.selectedNavigator == "files")
+        #expect(result.value.fileTree == FileTreeState())
+    }
+
+    /// 不正な相対パス、ルート、文字列でない要素は、その要素だけを捨てる。ファイルは退避しない。
+    @Test func invalidExpandedPathsAreDropped() async throws {
+        try directory.write(
+            #"{"formatVersion": 1, "fileTree": {"expandedPaths": ["Sources", "../outside", "/absolute", "", "a//b", 3, null, "Sources/Core"]}}"#,
+            to: "window-state.json"
+        )
+
+        let result = await file.load()
+
+        #expect(result.outcome == .loaded)
+        #expect(result.value.fileTree.expandedPaths == [WorkspacePath("Sources")!, WorkspacePath("Sources/Core")!])
+        #expect(directory.names() == ["window-state.json"])
+    }
+
+    /// 配列でない値は空として読む。ほかの項目は残る。
+    @Test func expandedPathsThatAreNotAnArrayBecomeEmpty() async throws {
+        try directory.write(
+            #"{"formatVersion": 1, "layout": {"selectedNavigator": "files"}, "fileTree": {"expandedPaths": "Sources"}}"#,
+            to: "window-state.json"
+        )
+
+        let result = await file.load()
+
+        #expect(result.value.fileTree == FileTreeState())
+        #expect(result.value.layout.selectedNavigator == "files")
+    }
+
     // MARK: - 退避
 
     @Test func futureVersionIsMovedAsideAndDefaultIsUsed() async throws {

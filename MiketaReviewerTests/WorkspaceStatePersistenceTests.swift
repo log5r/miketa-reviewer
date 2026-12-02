@@ -165,7 +165,10 @@ final class WorkspaceStatePersistenceTests {
         inspectorContent.view = NSView()
         let split = WorkspaceSplitViewController(
             navigator: NavigatorViewController(navigators: [
-                .files(session: WorkspaceSession(rootURL: temporaryDirectory, host: try LocalWorkspaceHost(folder: temporaryDirectory))),
+                .files(
+                    session: WorkspaceSession(rootURL: temporaryDirectory, host: try LocalWorkspaceHost(folder: temporaryDirectory)),
+                    commands: FileCommandEnvironment(pasteboard: .withUniqueName()) { _ in }
+                ),
             ]),
             editorArea: EditorAreaViewController(),
             inspector: inspectorContent

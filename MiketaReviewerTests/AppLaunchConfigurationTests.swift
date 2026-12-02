@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @testable import MiketaReviewer
 import ProcessKit
@@ -48,6 +49,30 @@ struct AppLaunchConfigurationTests {
         for value in ["yes", "1", "true", ""] {
             #expect(!DebugLaunchOptions(arguments: ["app", "-MiketaTrustWorkspaces", value]).trustsAllWorkspaces, "\(value)")
         }
+    }
+
+    @Test func pasteboardName() {
+        let options = DebugLaunchOptions(arguments: ["app", "-MiketaPasteboardName", "MiketaReviewerUITests-1234"])
+        #expect(options.pasteboardName == "MiketaReviewerUITests-1234")
+        #expect(DebugLaunchOptions(arguments: ["app", "-MiketaPasteboardName", ""]).pasteboardName == nil)
+    }
+
+    /// パスのコピー（FT-05）は、起動引数の名前のペーストボードに書く。テストのホストでは使い捨てのペーストボード
+    @MainActor
+    @Test func fileCommandsUseTheNamedPasteboard() {
+        var options = DebugLaunchOptions()
+        options.pasteboardName = "MiketaReviewerTests-\(UUID().uuidString)"
+        let named = AppLaunchConfiguration(isUnitTestHost: false, debugOptions: options).makeFileCommandEnvironment()
+        let host = AppLaunchConfiguration(isUnitTestHost: true, debugOptions: DebugLaunchOptions()).makeFileCommandEnvironment()
+        let normal = AppLaunchConfiguration(isUnitTestHost: false, debugOptions: DebugLaunchOptions()).makeFileCommandEnvironment()
+        defer {
+            named.pasteboard.releaseGlobally()
+            host.pasteboard.releaseGlobally()
+        }
+
+        #expect(named.pasteboard.name.rawValue == options.pasteboardName)
+        #expect(host.pasteboard.name != NSPasteboard.Name.general)
+        #expect(normal.pasteboard.name == NSPasteboard.Name.general)
     }
 
     @Test func pathWithSpacesAndNonASCIICharacters() {

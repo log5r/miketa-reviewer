@@ -17,6 +17,7 @@ import os
 /// | `-MiketaResolveShellEnvironment` | `YES` / `NO`（既定 `YES`） | `NO` ならログインシェルを実行せず、アプリの環境をシェル環境として使う |
 /// | `-MiketaTrustWorkspaces` | `YES` / `NO`（既定 `NO`） | `YES` なら開くフォルダをすべて信頼済みとして扱う。確認を出さず、信頼の記録を読み書きしない |
 /// | `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダをユーザーの最近使った項目でなく、そのファイルに読み書きする |
+/// | `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピーなどで、一般のペーストボードの代わりにその名前のペーストボードに書く |
 struct DebugLaunchOptions: Equatable {
     /// `-MiketaOpenFolder`: 起動時に開くフォルダ（指定した順）
     var foldersToOpen: [URL] = []
@@ -31,6 +32,8 @@ struct DebugLaunchOptions: Equatable {
     var trustsAllWorkspaces = false
     /// `-MiketaRecentFoldersFile`: 最近のフォルダの読み書き先のファイル（設計書 2.2、10.2）
     var recentFoldersFile: URL?
+    /// `-MiketaPasteboardName`: パスのコピー（FT-05）などで書くペーストボードの名前（設計書 10.2）
+    var pasteboardName: String?
 
     /// すべて既定値（何も指定しない）の起動引数。
     init() {}
@@ -92,6 +95,11 @@ struct DebugLaunchOptions: Equatable {
         "-MiketaRecentFoldersFile": { options, value in
             guard let url = absoluteFileURL(value, isDirectory: false) else { return false }
             options.recentFoldersFile = url
+            return true
+        },
+        "-MiketaPasteboardName": { options, value in
+            guard !value.isEmpty else { return false }
+            options.pasteboardName = value
             return true
         },
     ]

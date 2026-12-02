@@ -29,6 +29,8 @@ public final class WorkspaceSession {
     public var isTrusted: Bool {
         trust == .trusted
     }
+    /// ファイルを開く要求の受け手（設計 2.5）。1 つだけで、弱く持つ。T11 が開いている文書の一覧を設定する
+    @ObservationIgnored public weak var fileOpenHandler: (any FileOpenRequestHandling)?
 
     @ObservationIgnored private let startFeed: @Sendable () async throws -> AsyncStream<WorkspaceChange>
     @ObservationIgnored private var changeReceivers: [any WorkspaceChangeReceiving] = []
@@ -107,6 +109,12 @@ public final class WorkspaceSession {
     /// `close()` の後、監視の Task が終わるまで待つ（テスト用）
     public func waitUntilClosed() async {
         await lifecycleTask?.value
+    }
+
+    /// ファイルを開く要求を受け手に渡す（設計 2.5）。受け手がいなければ捨てる。
+    /// ツリー、クイックオープン、検索は、受け手の有無を見ずにここへ出す
+    public func requestOpen(_ request: FileOpenRequest) {
+        fileOpenHandler?.handleOpenRequest(request)
     }
 
     /// 変化を受け取る部品を足す。ファイルツリーの後に、足した順に渡す（開いている文書、索引の順に足す。設計 3.5）

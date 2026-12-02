@@ -116,6 +116,18 @@ struct MainMenuBuilder {
             action: #selector(WorkspaceWindowController.trustWorkspace(_:))
         )
         menu.addItem(.separator())
+        // 受け手はファイルツリー（T08）。選択がなければ無効。⌥⌘R は「Finder に表示」の慣習（VS Code の Reveal in Finder）。
+        // ⌘R は Finder の「囲んでいるフォルダで表示」と Xcode の実行に当たるので使わない
+        menu.addItem(
+            title: FileCommandTitles.showInFinder,
+            action: #selector(FileNavigatorViewController.showInFinder(_:)), key: "r", modifiers: [.command, .option]
+        )
+        // Finder と同じ ⌘Y。ツリーでは Space でも開閉する（FT-06）
+        menu.addItem(
+            title: FileCommandTitles.quickLook,
+            action: #selector(FileNavigatorViewController.toggleQuickLook(_:)), key: "y"
+        )
+        menu.addItem(.separator())
         // タブができるまでは標準どおりウィンドウを閉じる。⌘W と ⇧⌘W の規則（ED-01）は T12 で入れる
         menu.addItem(
             title: String(localized: "Close", comment: "File menu item"),
@@ -161,6 +173,16 @@ struct MainMenuBuilder {
         menu.addItem(
             title: String(localized: "Select All", comment: "Edit menu item"),
             action: #selector(NSText.selectAll(_:)), key: "a"
+        )
+        menu.addItem(.separator())
+        // 受け手はファイルツリー（T08）。⌥⌘C は Finder の「パス名をコピー」、⌥⇧⌘C は相対パス（VS Code と同じ組み合わせ）
+        menu.addItem(
+            title: FileCommandTitles.copyPath,
+            action: #selector(FileNavigatorViewController.copyPath(_:)), key: "c", modifiers: [.command, .option]
+        )
+        menu.addItem(
+            title: FileCommandTitles.copyRelativePath,
+            action: #selector(FileNavigatorViewController.copyRelativePath(_:)), key: "c", modifiers: [.command, .option, .shift]
         )
         return menu
     }
