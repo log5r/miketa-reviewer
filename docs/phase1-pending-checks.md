@@ -14,8 +14,12 @@
 | T02 | `WorkspaceLayoutUITests.testSidebarTogglesFromViewMenu` | 表示メニューの「サイドバーを非表示／表示」でナビゲータが消えて、また出る | 未実行 |
 | T02 | `WorkspaceLayoutUITests.testSidebarTogglesFromToolbar` | ツールバーのボタンで同じことができる | 未実行 |
 | T02 | `WorkspaceLayoutUITests.testNewWindowShowsEmptyEditorAreaWithoutInspector` | 中央に空の表示が出て、インスペクタのボタンとメニュー項目がない | 未実行 |
+| T03 | `WorkspaceStateUITests.testHiddenSidebarStaysHiddenAfterRelaunch` | サイドバーを隠して終了し、再起動すると、同じフォルダのウィンドウがサイドバーを隠したまま開く | 未実行 |
+| T03 | `WorkspaceStateUITests.testSidebarWidthIsRestoredAfterRelaunch` | 分割の幅を変えて終了し、再起動すると同じ幅で開く | 未実行 |
 
 T02 のテストには未検証の前提がある: 畳んだナビゲータがアクセシビリティの階層から消えること、標準のサイドバーのボタンに付けた識別子が画面上でも見えること。
+
+T03 のテストにも未検証の前提がある: 終了と再起動をまたいで AppKit の復元が UI テストから働くこと、アプリが UI テストのランナーの一時ディレクトリへ状態を書き込むときにアクセスの確認が出ないこと（T01 で確かめたのは読み出しだけ）。
 
 実行済み:
 
@@ -37,6 +41,13 @@ T02 のテストには未検証の前提がある: 畳んだナビゲータが�
 - [ ] ウィンドウを狭めるとサイドバーが折りたたまれる
 - [ ] ライト／ダーク
 - [ ] フルキーボードアクセスで領域間を移動できる（ツリーとエディタが載る T08・T11 の後で確かめる）
+
+### T03 ワークスペースの状態の永続化とウィンドウの復元
+
+- [ ] システム設定の「アプリケーションを終了するときにウインドウを閉じる」がオンなら復元しない
+- [ ] 複数ウィンドウの復元
+- [ ] 復元するフォルダが削除されていたときに、エラーで止まらずにそのウィンドウだけを開かない
+- [ ] 実際の Application Support に `workspace.json` と `window-state.json` ができ、UI テストの実行では増えない
 
 ### T10 エディタ部品
 
