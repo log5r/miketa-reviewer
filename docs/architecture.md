@@ -101,6 +101,7 @@ AppDelegate
 ```
 
 - アプリ全体で共有するのは `AppServices` の 4 つだけにする。グローバルなシングルトンは増やさない。ウィンドウ内の部品は `WorkspaceSession` を初期化時に受け取る。
+- 解決済みのシェル環境（4.2 の `ShellEnvironment`）は `AppServices.shellEnvironment` に持ち、`applicationWillFinishLaunching` で `start()` を呼んで取得を始める。起動はその完了を待たない。どのシェル環境を作るか（実際に取得する、アプリの環境で固定する）は `AppLaunchConfiguration.makeShellEnvironment()` が決める（10.2）。
 - 設定は `AppSettings`（`@MainActor @Observable final class`、アプリターゲット）にし、`AppServices.settings` として 1 つだけ持つ。値は `AppServices.userDefaults` に保存し、`UserDefaults.standard` を直接使わない。項目ごとに保存先のキーと既定値を持ち、読み込みと書き込みで不正な値を直す（範囲外は範囲に収める）。プロパティの `didSet` で保存する。項目を足すタスク（T13 の自動保存、T21 の外観）は、キー、`didSet` で保存するプロパティ、`init` の読み込みを足す。開いている部品は `Observations` で購読し、変更を即時に反映する（2.4）。
 - 同じフォルダかどうか（WS-02）は、実行中のウィンドウ同士では `URLResourceKey.fileResourceIdentifierKey` で比べる。永続化のキーには 7.1 の正規化パスを使う。
 - NSDocument は使わない。ウィンドウはフォルダに対応し、ファイルはウィンドウ内のタブである。そのため、NSDocument の「1 文書 1 ウィンドウ」のモデルと合わない。文書モデルは `WorkspaceKit` の自前の型にし、外部変更の検知（ED-04）はワークスペースのファイル監視から受ける。最近のフォルダは `NSDocumentController.shared.noteNewRecentDocumentURL(_:)` に記録し、標準の「最近使った項目」メニューを使う（11 章で要確認）。
@@ -554,16 +555,117 @@ extension ProcessRunning {
 
 ### 4.2 シェル環境の取得（`ShellEnvironment`、アプリ全体で 1 つ）
 
-1. シェルは passwd の値（`getpwuid`）を優先し、なければ `$SHELL` を使う。アプリの起動直後にバックグラウンドで `-l -i -c '/usr/bin/env -0 >&3'` を実行し、結果を fd 3 で受ける。標準入力は `/dev/null`、stdout と stderr はログへ回し、`DISABLE_AUTO_UPDATE=true` と識別用の変数を足す。fish には `-i` を付けず、nu と csh はそれぞれに合う引数を使う。
+1. シェルは passwd の値（`getpwuid`）を優先し、なければ `$SHELL` を使う。アプリの起動直後にバックグラウンドで `-l -i -c '/usr/bin/env -0 >/dev/fd/63'` を実行し、結果を専用の記述子（63 番。下記）で受ける。標準入力は `/dev/null`、stdout と stderr はログへ回し、`DISABLE_AUTO_UPDATE=true` と識別用の変数を足す。fish には `-i` を付けず、nu と csh はそれぞれに合う引数を使う（下の表）。
 2. タイムアウトは 10 秒とし、超えたらプロセスグループごと終了する。終了コードが 0 以外でも、NUL 区切りの結果を取り出せれば成功とみなす。得た環境から `SHLVL`、`PWD`、`_` を除く。
+
+シェルごとの引数と結果の受け方。シェルの種類は実行ファイルの名前で決める。
+
+| シェル | 引数 | 結果の受け方 |
+|---|---|---|
+| 下のどれでもない（zsh、bash、sh、ksh など） | `-l -i -c '/usr/bin/env -0 >/dev/fd/63'` | 記述子 63 |
+| fish | `-l -c '/usr/bin/env -0 >/dev/fd/63'` | 記述子 63 |
+| nu | `-l -e "^/bin/sh -c '/usr/bin/env -0 >/dev/fd/63'; exit"` | 記述子 63。nu の構文で番号を指定して出力を向けられるかを確かめていないので、sh を介す。`-e` は実行の後に対話に入るので `exit` で抜ける |
+| csh、tcsh | `-i -c '/usr/bin/printf %s 印; /usr/bin/env -0; /usr/bin/printf %s 印'` | 標準出力のうち、起動ごとに作る乱数の印に挟まれた部分（暫定） |
+
+- 記述子の渡し方（実機で確認。計画 8 章 C4）: 名前を消した一時ファイルを開き、swift-subprocess の `PlatformOptions.preSpawnProcessConfigurator` で `posix_spawn_file_actions_adddup2(その記述子, 63)` を足す。swift-subprocess は `POSIX_SPAWN_CLOEXEC_DEFAULT` で起動するので、file action で指定した記述子だけが子プロセスに渡る。元の記述子が渡す先と同じ番号のときは、`adddup2(n, n)` では close-on-exec が外れずに子プロセスに渡らない（実機）ので、`posix_spawn_file_actions_addinherit_np` を使う。シェルが終わってから一時ファイルを先頭から読む。パイプにしないのは、rc が起動した常駐プロセスが記述子を持ち続けても、読み終わりを待たずに済むためである。
+- 3 番でなく 63 番にする理由（実機）: macOS の `/bin/bash` と `/bin/sh`（bash 3.2）は、対話的なログインシェルとして起動すると 3〜19 番の記述子に close-on-exec を付ける（bash の `CLOSE_FDS_AT_LOGIN`）。そのため `-l -i` では 3 番が `env` に届かず、結果が空になる。20 番以上なら、bash、sh、zsh、ksh、dash のどれでも届いた。番号の書き方は `>&63` でなく `>/dev/fd/63` にする。zsh と dash のリダイレクトは 1 桁の番号しか書けないためである。
+- csh と tcsh は、子プロセスを起動するときに 3 以上の記述子をすべて閉じる（実機、`/bin/tcsh`。`/bin/csh` は同じ実行ファイル。3 番、25 番、63 番のどれも届かない）。そのため記述子では受けられない。暫定で、標準出力に結果を乱数の印で挟んで出させ、印の間だけを取り出す。rc が標準出力に出す雑音は印の外に出るので、結果に混ざらない（11 章）。
 3. 結果はメモリにだけキャッシュし、子プロセスの起動は解決を await する。設定画面（SET-06）から再取得できるようにする。
 4. 失敗したときは、`/usr/libexec/path_helper -s` → 既知のディレクトリ（`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` など）→ 手動指定の順に退避し、失敗の理由を設定画面に出す。
+
+API（T23）:
+
+```swift
+public final class ShellEnvironment: Sendable {   // アプリ全体で 1 つ（AppServices）。状態は Mutex で守る
+    public struct Configuration: Sendable {
+        public var shell: URL?                         // nil なら実行せずに退避する（shellNotFound）
+        public var baseEnvironment: ProcessEnvironment // シェルに渡す環境の基。実際にはアプリの環境
+        public var workingDirectory: URL               // シェルの作業ディレクトリ。実際にはホーム
+        public var timeout: Duration                   // 10 秒
+        public var terminationGracePeriod: Duration    // TERM から KILL までの猶予。2 秒
+        public var pathHelper: URL                     // /usr/libexec/path_helper
+        public var pathHelperTimeout: Duration         // 5 秒
+        public var knownDirectories: [URL]             // 退避で PATH の後ろに足す（存在するものだけ）
+        public init(shell: URL?, baseEnvironment: ProcessEnvironment, workingDirectory: URL, knownDirectories: [URL])
+        public static func current() -> Configuration  // 実際の値: passwd、ProcessInfo、ホーム
+        public static func loginShell(passwd: String?, environment: String?) -> URL?   // passwd を優先。絶対パスだけ
+    }
+    public init(configuration: Configuration)
+    public init(fixed environment: ProcessEnvironment)   // 解決済みで始め、シェルを実行しない（テスト、UI テストの起動）
+    public func start()                                  // 取得を始める。待たない。取得中か取得済みなら何もしない
+    public func resolved() async throws -> ResolvedShellEnvironment   // 取得済みならそれを、取得中なら待って返す。未開始なら始める
+    public func refresh() async throws -> ResolvedShellEnvironment    // 取得し直す（SET-06）。取得中ならその結果を待つ
+    public var latest: ResolvedShellEnvironment? { get }              // 最後の結果。待たない（設定画面の表示）
+}
+public struct ResolvedShellEnvironment: Sendable {
+    public enum Source: Sendable, Hashable {
+        case loginShell(URL)                  // ログインシェルから取得した
+        case fallback(ShellEnvironmentError)  // 取得に失敗して退避した。値は理由
+        case fixed                            // init(fixed:) で与えた
+    }
+    public var environment: ProcessEnvironment   // 子プロセスの環境の基（4.1 の CommandSpec.environment）
+    public var source: Source
+    public var resolvedAt: Date
+    public var duration: Duration                // 取得にかかった時間（退避を含む）
+}
+public enum ShellEnvironmentError: Error, Sendable, Hashable {
+    case shellNotFound                 // passwd にも $SHELL にも絶対パスのシェルがない
+    case launchFailed(ProcessError)    // シェルを起動できない
+    case timedOut(Duration)            // タイムアウトでプロセスグループを終了した
+    case noResult(TerminationStatus)   // 終わったが、結果を 1 つも取り出せなかった
+}
+```
+
+- 呼び出し側: 子プロセスを起動する部品（フェーズ 2 の `GitClient`、フェーズ 3 のエージェントの CLI）は `ShellEnvironment` を初期化時に受け取り、起動のたびに `try await shellEnvironment.resolved().environment` を基に `CommandSpec` を作る。取得済みなら待たずに返る。テストでは `ShellEnvironment(fixed:)` を渡す。プロトコルにはしない。
+- `resolved()` と `refresh()` が投げるのは `CancellationError` だけで、待っている側の Task のキャンセルで投げる。取得そのものは止めず、ほかに待っている呼び出しと後の呼び出しが結果を受け取る。取得の失敗は投げずに、退避した環境を `Source.fallback` として返す。
+- 取得の本体は `@concurrent` の関数で動く。`start()` は同期で呼べ、メインアクターを待たせない。
+- 環境: シェルに渡す環境は `baseEnvironment` に `DISABLE_AUTO_UPDATE=true` と識別用の `MIKETA_RESOLVING_SHELL_ENVIRONMENT=1` を足したもの。結果からは `SHLVL`、`PWD`、`_`、識別用の変数を除き、`DISABLE_AUTO_UPDATE` は `baseEnvironment` になかったときだけ除く。
+- 出力の上限は標準出力 16 MiB（csh の結果を含む）、標準エラーの末尾 64 KiB。記述子で受ける結果も 16 MiB までしか読まない。結果は NUL で区切った `名前=値` で、`=` のない項目と名前の空の項目は捨てる。
+- 退避の環境: `baseEnvironment` を基に、PATH を「`path_helper -s` の PATH（失敗すれば `baseEnvironment` の PATH）→ `knownDirectories` のうち存在するもの」の順に並べ、重複は前のほうを残す。`SHLVL`、`PWD`、`_` は退避の環境からも除く。既知のディレクトリは `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` の 3 つにする。退避でも見つからない実行ファイルは、手動指定（4.3）で補う。
+- ログはカテゴリ `ProcessKit.environment` に書く。取得の開始（シェルの種類）、結果（変数の数、終了の状態、かかった時間）、退避（理由と PATH の項目数）を記録し、結果の行は notice にする（Console.app で既定のまま見える）。シェルのパスは private、標準エラーの末尾は private で debug にする。環境変数の名前と値、標準出力は記録しない。
 
 ### 4.3 実行ファイルの探索と版（AG-14、AG-22、SET-05、SET-06）
 
 - `ExecutableLocator.locate(name:override:)` は、手動指定、解決済みの PATH の順に探す。結果として、パス、版、取得時刻を返す。版は `--version` で取り、タイムアウトは 5 秒にする。
 - git は、手動指定（SET-05）→ 解決済みの PATH → `/usr/bin/git` の順に探す。`/usr/bin/git` は xcselect のシムなので、実行する前に `xcode-select -p` の終了コードと、返ったディレクトリの存在を確かめる。未導入のときにインストールのダイアログを出さないためである。
 - npm で入れた CLI はスクリプトなので、子プロセスには解決済みの PATH も渡す。
+
+API（T23）:
+
+```swift
+public struct LocatedExecutable: Sendable, Hashable {
+    public enum Source: Sendable, Hashable {
+        case override                // 手動指定
+        case searchPath              // PATH から見つけた
+        case commandLineToolsShim    // PATH になく、最後に /usr/bin/git を使った（git だけ）
+    }
+    public var url: URL              // 見つけたパス。シンボリックリンクは解決しない
+    public var source: Source
+    public var version: String?      // `--version` の出力の最初の空でない行。取れなければ nil
+    public var locatedAt: Date
+}
+public struct ExecutableLocator: Sendable {
+    public struct Configuration: Sendable {
+        public var versionTimeout: Duration      // 5 秒
+        public var workingDirectory: URL         // 版を取るときの作業ディレクトリ。既定はホーム
+        public var gitShim: URL                  // /usr/bin/git
+        public var xcodeSelect: URL              // /usr/bin/xcode-select
+        public var xcodeSelectTimeout: Duration  // 5 秒
+        public init()
+    }
+    public init(configuration: Configuration = Configuration(), runner: any ProcessRunning = ProcessRunner())
+    /// 手動指定 → environment の PATH の順に探す（git は最後に gitShim）。見つからなければ nil
+    public func locate(name: String, override: URL?, environment: ProcessEnvironment) async throws -> LocatedExecutable?
+    /// `executable --version` の出力の最初の空でない行。0 以外の終了、タイムアウト、出力なしは nil
+    public func version(of executable: URL, environment: ProcessEnvironment) async throws -> String?
+}
+```
+
+- 呼び出し側: `let environment = try await shellEnvironment.resolved().environment` を得てから、`locate(name: "git", override: 設定の git のパス, environment: environment)` を呼ぶ。見つけたパスを `CommandSpec.executable` に、同じ `environment` を `CommandSpec.environment` の基にする。結果はキャッシュしない。保持と表示（SET-05、SET-06）は呼び出し側が持ち、シェル環境を再取得したら探し直す。
+- 手動指定は、絶対パスで実行できるファイルなら PATH より優先する。ない、絶対パスでない、実行できないときは、PATH に戻らずに `ProcessError.executableNotFound` か `.executableNotRunnable` を投げる（指定を誤ったことを設定画面に出すため）。
+- PATH は `environment` の `PATH` を `:` で区切り、空の項目と相対パスの項目を飛ばして前から探す。実行できるファイル（ディレクトリでない）の最初のものを返す。`name` に `/` を含むときは探さずに nil を返す。
+- `gitShim` と同じパスの候補（PATH の中、手動指定、最後の候補のどれでも）は、`xcode-select -p` が 0 で終わり、出力したディレクトリが存在するときだけ使う。確かめられなければ、PATH ではその候補を飛ばして次を探し、手動指定なら `executableNotRunnable` を投げ、最後の候補なら nil を返す。確かめる前に `gitShim` を実行しない。
+- 版の取得は `ProcessRunning.run` で行い、出力の上限は標準出力・標準エラーとも 64 KiB にする。タイムアウト（`ProcessError.timedOut`）、起動の失敗、0 以外の終了は版を nil にして、探索は失敗にしない。投げるのは `CancellationError` と手動指定の誤りだけである。標準出力が空なら標準エラーの最初の行を使う。
 
 ### 4.4 git 実行の共通の環境変数と引数
 
@@ -1122,6 +1224,7 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 - 純粋なロジックはユニットテストで確かめる。対象は、差分、行モデル、`IndexEdit`、git のパーサ、エージェントのコーデック、文書のエンコーディングと改行コード、`LineIndex`、永続化の形式の版、`WorkspacePath`、監視のイベントの分類とまとめ（3.5）である。
 - 差分エンジンは、git との突き合わせ（`--minimal` の変更行数との一致、histogram のハンク位置）、性質に基づくテスト（全部選ぶと新側、何も選ばないと旧側、2 回に分けてステージしても 1 回と同じ。生成器は種を固定した自前のもの）、バイト列の往復（CRLF、末尾の改行なし、Shift_JIS、UTF-16）で確かめる。
 - git を使う結合テストは、一時ディレクトリに作ったリポジトリで行う。ユーザーのグローバル設定に依存しないように、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、一時の `HOME`、作者の環境変数を設定する。
+- シェル環境の取得（4.2）と実行ファイルの探索（4.3）の結合テストは、一時ディレクトリに置いた偽のシェル、`path_helper`、`xcode-select`、実行ファイルを `Configuration` で注入する。ユーザーのログインシェルと rc、実際の `/usr/bin/git` は実行しない。
 - `TurnCoordinator` と `WorkspaceSession` は、偽の `SnapshotStore`、`AgentSession`、`TextBuffer` でテストする。
 - 実際の CLI を使うテスト（AG-29 の API キーでのログインを含む）は、環境変数 `MIKETA_LIVE_AGENT_TESTS=1` があるときだけ動かす。
 
@@ -1137,9 +1240,10 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 | `-MiketaOpenFolder` | 絶対パス | 起動時にそのフォルダを開く。複数回指定でき、指定した順に開く | T01 |
 | `-MiketaUserDefaultsPath` | 絶対パス（`.plist`） | 設定を `UserDefaults.standard` でなく、そのファイルに保存する | T01 |
 | `-MiketaStateDirectory` | 絶対パス（ディレクトリ） | 状態の保存先のルート（7.1、7.2）を Application Support の代わりにそのディレクトリにする。信頼の記録（T05）も含む | T03 |
+| `-MiketaResolveShellEnvironment` | `YES` / `NO`（既定 `YES`） | `NO` ならログインシェルを実行せず、アプリの環境をシェル環境として使う（4.2 の `init(fixed:)`）。UI テストはユーザーの rc を実行しないよう `NO` を渡す | T23 |
 
-- UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。
-- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、前回のウィンドウの状態を読まない（`WorkspaceWindowRestoration` も何も復元しない）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。
+- UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。また、ユーザーのログインシェルと rc を実行しないよう `-MiketaResolveShellEnvironment NO` を渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。
+- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。
 
 ### 10.3 性能
 
@@ -1182,6 +1286,9 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
 | 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。判定はモデルにあり、開き方は T11 で決める |
+| csh のシェル環境（4.2） | csh と tcsh は子プロセスに 3 以上の記述子を渡さない（実機）ので、仕様 10.8 の「専用の fd で受ける」が使えない | 暫定で標準出力を乱数の印で挟んで受ける（開発者に確認）。案はほかに、名前付きの一時ファイルへ書かせる、csh では取得せずに退避する |
+| nu と fish のシェル環境（4.2） | 開発機に nu と fish がなく、表の引数で実際に取得できるかを確かめていない。nu の `-e` と標準入力が `/dev/null` の組み合わせ、nu と fish から起動した子プロセスに記述子 63 が渡るか | 未確認。自動のテストは偽のシェルで引数だけを確かめる |
+| `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 は「`LANG` などを補う」とするが、値と範囲が決まっていない | 未決（開発者に確認）。いまは補わない。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する |
 
 ---
 
