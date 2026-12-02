@@ -1,0 +1,529 @@
+# MiketaReviewer アーキテクチャ設計書
+
+- 状態: ドラフト
+- 作成日: 2026-12-02
+- 前提: [機能仕様書](spec.md)（以下「仕様」）。要件 ID と節番号は仕様のものを指す
+- 対象環境: Xcode 27.2、Swift 6.4.2、macOS 27.2
+- 読者: 本設計に従って実装する開発者と AI エージェント
+
+本書は、仕様を実装するときの構成、境界、規則を定める。複数のセッションやエージェントが実装を分担しても設計がぶれないようにすることが目的である。仕様の内容は繰り返さない。本書と仕様が食い違う箇所は 12 章に挙げる。本書を変えずに実装を変えることはしない。設計を変える必要が出たら、先に本書を直す。
+
+確度の表記: 本書の事実の記述のうち「実機」は、対象環境で確認用のコードを動かして確かめたものである。
+
+---
+
+## 1. 層とモジュール
+
+### 1.1 構成
+
+ローカルの Swift パッケージ `Packages/MiketaKit` を 1 つ置き、その中をライブラリターゲットに分ける。アプリターゲット（AppKit）は UI だけを持つ。境界をコンパイル単位にする理由は 2 つある。UI の型がコアに漏れないようにすること、コアのテストを `swift test` だけで速く回せるようにすることである。
+
+| ターゲット | 責務 | 依存 | 対象 OS |
+|---|---|---|---|
+| `DiffCore` | 行差分、行内差分、ハンク化、差分の行モデル（文脈・追加・削除・詰め行・折りたたみ・ハンク見出し・コメント・ファイル見出し）の組み立て、選択行から新しいインデックス内容を作る純粋関数。I/O なし | なし | 全 OS |
+| `GitKit` | Git の領域モデル（状態、変更、ブランチ、コミットなど）、`GitClient` と `SnapshotStore` のプロトコル、git の機械可読出力のパーサ（純粋関数） | `DiffCore` | 全 OS |
+| `AgentKit` | プロバイダ非依存のエージェントモデル: `AgentProvider`、`AgentSession`、イベント、権限要求と応答、機能の有無。行単位の送受信の抽象（`LineTransport`）と、その上の改行区切り JSON の送受信と要求・応答の対応付け（`JSONLineChannel`） | なし | 全 OS |
+| `WorkspaceKit` | ワークスペースのモデル: `WorkspaceHost` プロトコル、`WorkspaceSession`、ファイルツリーのモデル、テキスト文書のモデル（エンコーディングと改行コードの検出・保持、ディスクとの照合）、レビューのモデル（コメント、確認済み、変更セット）、`TurnCoordinator`、ワークスペース状態の永続化、信頼の記録 | `DiffCore`、`GitKit`、`AgentKit` | 全 OS |
+| `SyntaxKit` | tree-sitter によるハイライタ、言語の登録、取り込んだ文法 | tree-sitter、swift-tree-sitter、`MiketaGrammars` | 全 OS |
+| `ProcessKit` | 子プロセスの実行（swift-subprocess を包む薄い層）、ログインシェルからの環境の取得とキャッシュ、実行ファイルの探索 | swift-subprocess | macOS |
+| `GitCLI` | `GitClient` の git コマンド実装、インデックスへの書き込み（blob 方式）、スナップショットの記録・比較・復元・掃除 | `GitKit`、`DiffCore`、`ProcessKit` | macOS |
+| `AgentClaudeCode` | Claude Code のプロトコルのコーデック（純粋）とプロバイダ実装。`LongRunningProcess` を `LineTransport` として渡す | `AgentKit`、`ProcessKit` | macOS |
+| `AgentCodex` | Codex app-server のコーデック（純粋）とプロバイダ実装。`LongRunningProcess` を `LineTransport` として渡す | `AgentKit`、`ProcessKit` | macOS |
+| `LocalHost` | `WorkspaceHost` のローカル実装（FileManager、FSEvents、上の macOS 実装の組み立て） | `WorkspaceKit`、`ProcessKit`、`GitCLI`、`AgentClaudeCode`、`AgentCodex` | macOS |
+
+依存の向きは一方向にする。アプリ → `LocalHost` → macOS の実装（`GitCLI`、`AgentClaudeCode`、`AgentCodex`、`ProcessKit`）→ モデル（`WorkspaceKit`、`GitKit`、`AgentKit`、`DiffCore`）の順で、`SyntaxKit` はアプリが直接使う。モデルのターゲット（対象 OS が「全 OS」のもの）は AppKit / UIKit を import しない。外部依存は tree-sitter 一式、swift-subprocess、Sparkle（アプリターゲットのみ、公開配布の前に導入）に限る（7.8）。それ以外は作る。
+
+tree-sitter の文法は、別のローカルパッケージ `Packages/MiketaGrammars` に取り込む。言語ごとに C ターゲット（`parser.c`、`scanner.c`）とクエリのリソースを持たせ、取り込み元のリビジョンは `scripts/update-grammars.sh` とその固定ファイルで管理する。
+
+### 1.2 ターゲットを作る時期
+
+ターゲットは必要になったフェーズ（仕様 9 章）で作り、依存は相手のターゲットを作った時点で足す。例外として、実装に入る前のプロジェクトの骨組みの段階で、`WorkspaceKit`、`ProcessKit`、`LocalHost` の 3 つとそのテストターゲットを空に近い形で作り、依存の配線を先に確かめる。`SyntaxKit` は文法の取り込みが要るので、フェーズ 1 の作業として作る。フェーズ 1 は `WorkspaceKit`、`SyntaxKit`、`ProcessKit` の一部（シェル環境、短命な実行）、`LocalHost` の一部（ファイル、FSEvents）。フェーズ 2 は `DiffCore`、`GitKit`、`GitCLI`、`ProcessKit` の残り。フェーズ 3 は `AgentKit`、`AgentClaudeCode`、スナップショット、`TurnCoordinator`。フェーズ 4 は `AgentCodex`。
+
+### 1.3 iOS でのビルド可能性の保ち方（7.14）
+
+SwiftPM には、ターゲット単位で対象 OS を限る指定がない。`platforms` はパッケージ全体の最低版で、`.when(platforms:)` は依存と設定の条件にしか使えない（PackageDescription 6.4 のインターフェースで確認）。そこで、プロダクトを OS で分ける。
+
+```swift
+// swift-tools-version: 6.4
+let package = Package(
+    name: "MiketaKit",
+    platforms: [.macOS("27.2"), .iOS("27.2")],
+    products: [
+        // 全 OS。iOS でのビルド検査はこのプロダクトだけを対象にする
+        .library(name: "MiketaCore", targets: ["DiffCore", "GitKit", "AgentKit", "WorkspaceKit", "SyntaxKit"]),
+        // macOS 専用
+        .library(name: "MiketaMac", targets: ["ProcessKit", "GitCLI", "AgentClaudeCode", "AgentCodex", "LocalHost"]),
+    ],
+    // dependencies、targets は省略。全ターゲットに共通の swiftSettings は 3.1
+    swiftLanguageModes: [.v6]
+)
+```
+
+- iOS のビルド検査は `xcodebuild build -scheme MiketaCore -destination 'generic/platform=iOS'` で行う（10.4）。実機では、swift-subprocess（iOS の最低版を 99.0 と宣言している）が同じパッケージにあっても `MiketaCore` は iOS 向けにビルドでき、`MiketaMac` は期待どおり失敗した。
+- macOS 専用ターゲットのソースを `#if os(macOS)` で囲む必要はない。全 OS のターゲットが macOS 専用ターゲットに依存しないことは、上の検査で担保する。
+
+---
+
+## 2. アプリの構成（AppKit）
+
+### 2.1 ライフサイクル
+
+- ライフサイクルは AppKit にする。現在の SwiftUI の `App` と `WindowGroup` はやめる。1 ウィンドウ 1 フォルダの管理（WS-01、WS-02）、ウィンドウの復元（WS-05）、標準のウィンドウタブ（WS-09）、メニューバーの網羅とレスポンダチェーンによるコマンドの有効・無効（NFR-08）は、AppKit のほうが素直に書けるためである。
+- エントリポイントは `@main enum AppMain { static func main() }` とし、その中で `NSApplication.shared` に `AppDelegate` を設定して `run()` する。`NSApplicationDelegate` に `@main` を付けると `NSApplicationMain` が使われ、nib を置かない本構成では delegate が設定されない（実機）。
+- Info.plist で `CFBundleDocumentTypes` に `public.folder`（役割は Viewer）を宣言する。Dock へのドロップ（WS-01）と「最近使った項目」に要る。
+- メインメニューはコードで組み立てる（`MainMenuBuilder`）。xib を使わない理由は次のとおり。差分がレビューしやすいこと、エージェントが安全に編集できること、コマンドの定義と同じ場所に書けることである。文字列は `String(localized:)` で String Catalog に載せる。`NSApp.windowsMenu`、`servicesMenu`、`helpMenu` を設定する。全画面やウィンドウタブなど、AppKit が自動で足す項目は重複させない。
+- コマンドはすべてセレクタで定義する。メニュー項目とツールバー項目は target を nil にしてレスポンダチェーンへ送り、有効・無効は受け手の `validateMenuItem(_:)` と `validateUserInterfaceItem(_:)` で決める。同じコマンドをメニューとツールバーで別々に実装しない。
+
+### 2.2 ウィンドウとセッション
+
+```
+AppDelegate
+ ├─ AppServices（アプリ全体で 1 つ）: 設定、最近のフォルダ、信頼の記録、解決済みのシェル環境
+ └─ WorkspaceWindowManager: フォルダの同一性 → WorkspaceWindowController（WS-02）
+      └─ WorkspaceWindowController（ウィンドウごと）
+           └─ WorkspaceSession（WorkspaceKit。ホスト、ファイルツリー、文書、Git、エージェント、レビューを束ねる）
+```
+
+- アプリ全体で共有するのは `AppServices` の 4 つだけにする。グローバルなシングルトンは増やさない。ウィンドウ内の部品は `WorkspaceSession` を初期化時に受け取る。
+- 同じフォルダかどうか（WS-02）は、実行中のウィンドウ同士では `URLResourceKey.fileResourceIdentifierKey` で比べる。永続化のキーには 7.1 の正規化パスを使う。
+- NSDocument は使わない。ウィンドウはフォルダに対応し、ファイルはウィンドウ内のタブである。そのため、NSDocument の「1 文書 1 ウィンドウ」のモデルと合わない。文書モデルは `WorkspaceKit` の自前の型にし、外部変更の検知（ED-04）はワークスペースのファイル監視から受ける。最近のフォルダは `NSDocumentController.shared.noteNewRecentDocumentURL(_:)` に記録し、標準の「最近使った項目」メニューを使う（11 章で要確認）。
+- ウィンドウの復元（WS-05、NFR-08）には AppKit の仕組み（`restorationClass`、`encodeRestorableState(with:)`）を使い、記録するのはフォルダのパスだけにする。タブやレイアウトは 7 章の永続化から読む。こうすると、システム設定の「アプリ終了時にウィンドウを閉じる」が尊重される。`applicationSupportsSecureRestorableState` は true を返す。
+- ウィンドウタブ（WS-09）は `tabbingMode` と `tabbingIdentifier` で有効にする。
+- 終了時は `applicationShouldTerminate` で `.terminateLater` を返す。未保存の確認（ED-09）、エージェントのプロセスの終了、状態の保存を済ませてから `reply(toApplicationShouldTerminate:)` を呼ぶ。
+
+### 2.3 ビューの構成
+
+| 領域 | 部品 |
+|---|---|
+| 全体 | `NSSplitViewController`。ナビゲータは `NSSplitViewItem(sidebarWithViewController:)`、インスペクタは `inspectorWithViewController:` |
+| ナビゲータ | 上部の切り替え（ファイル／変更／検索）は `NSSegmentedControl`。ツリーは `NSOutlineView`（FT） |
+| 中央 | 縦の `NSSplitView`（上: タブ領域、下: 下部パネル。下部パネルは P1）。ファイルのタブバーは AppKit に相当する標準部品がないので、Xcode に倣った軽いビューを作る。中身の切り替えは `NSTabViewController`（`tabStyle = .unspecified`）に任せる |
+| エディタ | NSTextView のサブクラスとガター（8.1） |
+| 差分ビューア | view-based の `NSTableView`（8.2） |
+| エージェントの対話パネル | 会話は view-based の `NSTableView` で、1 行が 1 項目（発言、思考、ツール呼び出し、計画、権限要求）に当たる。本文は選択可能な読み取り専用の NSTextView に入れる。Markdown は Foundation の解析（`AttributedString(markdown:)` と `PresentationIntent`）を使い、自前で NSAttributedString に整形する。コードブロックは `SyntaxKit` で塗る。ストリーミング中は最後の項目だけを作り直し、`noteHeightOfRows(withIndexesChanged:)` を呼ぶ。入力欄は NSTextView のサブクラスにし、`hasMarkedText()` が真の間は Return で送信しない（AG-04） |
+| ツールバー | `NSToolbar`。分割に揃える位置に `NSTrackingSeparatorToolbarItem` を置く |
+| 設定 | 標準の設定ウィンドウの体裁（`NSTabViewController` の `tabStyle = .toolbar`、ウィンドウの `toolbarStyle = .preference`）。各ペインの中身は SwiftUI を `NSHostingController` で載せる（SET-01） |
+
+会話の表示に SwiftUI や WKWebView を使わない理由は次のとおり。長い会話でも行の仮想化が効くこと、テキストの選択と VoiceOver を標準の挙動で得られること、ハイライタを差分ビューアと共有できることである。
+
+### 2.4 UI とモデルの接続
+
+- モデルは `@MainActor @Observable final class` にして、`WorkspaceKit` に置く。仕様 NFR-14 の「ビューモデル」はこれに当たる。バックグラウンドへは `Sendable` な値（struct）の写しを渡す。
+- AppKit は Observation の変更を自動で追跡する（実機、macOS 27.2）。`NSView.layout()`、`NSView.draw(_:)`、`NSViewController.viewWillLayout()` の中で読んだ `@Observable` のプロパティが変わると、そのメソッドが再実行される。Info.plist のキーは要らず、読んでいないプロパティの変化では再実行されなかった。UIKit 26 の `updateProperties()` に当たるメソッドは AppKit にない。
+- 規則:
+  - ラベル、ボタンの状態、バッジのような単純な反映は、`viewWillLayout()` か `layout()` でモデルを読み、サブビューのプロパティを設定する。重い処理はここに書かない。
+  - 表やアウトラインのように集合を扱うものは、layout で `reloadData()` しない。`Observations`（macOS 26 以降の AsyncSequence）で購読し、前後の差を求めて行を挿入・削除・更新する。購読の Task はビューコントローラの寿命に結び付け、消えるときにキャンセルする。
+  - KVO、Combine、NotificationCenter をモデルの変更通知に使わない。
+
+---
+
+## 3. 並行処理の規則
+
+### 3.1 言語モードと既定の隔離
+
+- アプリターゲット: Swift 6 言語モード（`SWIFT_VERSION = 6.0`）。既定のアクター隔離は MainActor、`SWIFT_APPROACHABLE_CONCURRENCY = YES`（現在の設定のまま）。言語モードの変更（現在は 5.0）は、プロジェクトの骨組みを作る作業で行う。
+- パッケージ: Swift 6 言語モードで、既定の隔離はなし（`defaultIsolation` を指定しない）。全ターゲットで `NonisolatedNonsendingByDefault` と `InferIsolatedConformances` を有効にし、アプリと意味をそろえる。
+- 実機で確かめた挙動: この設定では、`nonisolated` の async 関数は呼び出し元のアクター上で動く（メインアクターから呼ぶとメインスレッドで動く）。メインアクターの外で動かすことを保証するのは `@concurrent` だけである。
+
+### 3.2 重い処理
+
+- I/O はすべて async にする。重い計算（差分、パース、ファイル走査、エンコーディングの判定）の入口は `@concurrent` を付けた async 関数にする（例は 8.3）。メインアクターから同期で呼べる重い API は作らない。
+- 長い計算は一定の間隔（例: 数千行ごと）で `Task.checkCancellation()` を呼ぶ（NFR-04）。UI は新しい要求を出すときに前の Task をキャンセルする。
+- 共有する可変状態はアクターか `Mutex`（Synchronization）で守る。`@unchecked Sendable` は `ProcessKit` の低水準の包みに限る。
+
+### 3.3 git の実行
+
+- リポジトリごとに 1 つのアクター（`GitRepositoryExecutor`、`GitCLI` 内）が git の実行を仲介する。状態の読み取りは `GIT_OPTIONAL_LOCKS=0` を付け、並行に走らせてよい。
+- インデックスや作業ツリーを変える操作とスナップショットの操作は直列化する。アクターは await のところで再入するので、アクターにするだけでは async の操作は直列にならない。アクター内に直列キューを持ち、前の操作の Task を待ってから次を始める。
+- エージェントなど外部のプロセスも git を実行する。`index.lock` で失敗したら短い間隔で数回やり直し、それでも失敗すれば GIT-08 のエラーにする。
+
+### 3.4 ファイル変更の流れ
+
+```
+FSEvents（latency 0.1〜0.3 秒）
+  ├─ 作業ツリー内 ─→ まとめる（NFR-03）─→ ファイルツリー・開いている文書（ED-04）を更新 ─→ UI
+  └─ .git 内 ─────→ 無視する名前を除く ─→ リポジトリ状態の再読込（status、ブランチ）─→ UI
+```
+
+- `.git` 内の `objects/`、`*.lock`、`FETCH_HEAD`、`COMMIT_EDITMSG`、`miketa/`（スナップショットの一時インデックス）は無視する。自分の操作で再読込が繰り返されないようにするためである。
+- `MustScanSubDirs` を受けたら、そのサブツリーを走査し直す。ワークツリーでは `.git` がファイルになるので、実体の git ディレクトリも監視する。
+
+### 3.5 長命な子プロセス
+
+エージェントの CLI は長時間動くので、イベントを `AsyncSequence` で流す。消費側はメインアクターの Task で `for await` する。終了はプロセスグループごとに行い、TERM の後、猶予を過ぎたら KILL する。
+
+---
+
+## 4. プロセス実行の層（`ProcessKit`）
+
+### 4.1 API
+
+```swift
+public struct CommandSpec: Sendable {   // 実行ファイル、引数、環境（解決済みのシェル環境が基）、作業ディレクトリ、標準入力（nil は /dev/null）
+    public var executable: URL; public var arguments: [String]; public var environment: ProcessEnvironment
+    public var workingDirectory: URL; public var standardInput: Data?
+}
+public protocol ProcessRunning: Sendable {
+    /// 短命な実行。出力の上限とタイムアウトを持ち、キャンセルでプロセスグループを終了する
+    func run(_ spec: CommandSpec, limits: OutputLimits, timeout: Duration) async throws -> CommandResult
+    /// 長命な実行。標準入力への書き込みと、行単位の読み取り
+    func launch(_ spec: CommandSpec) async throws -> any LongRunningProcess
+}
+public protocol LongRunningProcess: Sendable {
+    var stdoutLines: AsyncThrowingStream<Data, any Error> { get }
+    var stderrLines: AsyncThrowingStream<Data, any Error> { get }
+    func write(_ data: Data) async throws
+    func terminate(grace: Duration) async -> TerminationStatus
+}
+```
+
+改行区切り JSON の送受信は `ProcessKit` に置かず、`AgentKit` の `JSONLineChannel`（6.3）に置く。`LongRunningProcess` を `LineTransport` として包む役は、macOS 側（`AgentClaudeCode`、`AgentCodex`）が持つ。
+
+- 実装は swift-subprocess 1.0.2 を使う。どちらの実行でも、`PlatformOptions` で `createSession = true`（端末から切り離す）にし、`teardownSequence` に `.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep:)` を指定する。
+- 短命な実行の既定値は、出力の上限が 64 MiB、タイムアウトが 60 秒にする。fetch / pull / push だけは、タイムアウトの代わりにユーザーのキャンセルで止める。
+
+### 4.2 シェル環境の取得（`ShellEnvironment`、アプリ全体で 1 つ）
+
+1. シェルは passwd の値（`getpwuid`）を優先し、なければ `$SHELL` を使う。アプリの起動直後にバックグラウンドで `-l -i -c '/usr/bin/env -0 >&3'` を実行し、結果を fd 3 で受ける。標準入力は `/dev/null`、stdout と stderr はログへ回し、`DISABLE_AUTO_UPDATE=true` と識別用の変数を足す。fish には `-i` を付けず、nu と csh はそれぞれに合う引数を使う。
+2. タイムアウトは 10 秒とし、超えたらプロセスグループごと終了する。終了コードが 0 以外でも、NUL 区切りの結果を取り出せれば成功とみなす。得た環境から `SHLVL`、`PWD`、`_` を除く。
+3. 結果はメモリにだけキャッシュし、子プロセスの起動は解決を await する。設定画面（SET-06）から再取得できるようにする。
+4. 失敗したときは、`/usr/libexec/path_helper -s` → 既知のディレクトリ（`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` など）→ 手動指定の順に退避し、失敗の理由を設定画面に出す。
+
+### 4.3 実行ファイルの探索と版（AG-14、AG-22、SET-05、SET-06）
+
+- `ExecutableLocator.locate(name:override:)` は、手動指定、解決済みの PATH の順に探す。結果として、パス、版、取得時刻を返す。版は `--version` で取り、タイムアウトは 5 秒にする。
+- git は、手動指定（SET-05）→ 解決済みの PATH → `/usr/bin/git` の順に探す。`/usr/bin/git` は xcselect のシムなので、実行する前に `xcode-select -p` の終了コードと、返ったディレクトリの存在を確かめる。未導入のときにインストールのダイアログを出さないためである。
+- npm で入れた CLI はスクリプトなので、子プロセスには解決済みの PATH も渡す。
+
+### 4.4 git 実行の共通の環境変数と引数
+
+| 指定 | 値 | 目的 |
+|---|---|---|
+| 継承した `GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_OBJECT_DIRECTORY`、`GIT_COMMON_DIR`、`GIT_CONFIG_*`、`GIT_CONFIG_PARAMETERS` | 除く | シェルの環境が対象のリポジトリや設定を変えないようにする |
+| `LANG`、`LC_ALL` | `en_US.UTF-8` | 出力の言語と文字コードを固定する |
+| `GIT_TERMINAL_PROMPT` | `0` | 端末での問い合わせを無効にする |
+| `GIT_EDITOR` | `true` | エディタ待ちで止まらないようにする（メッセージは常に引数か標準入力で渡す） |
+| `--no-pager`、`-c color.ui=false` | ― | ページャと色を無効にする（ユーザー設定の `color.ui=always` への対策） |
+| `GIT_LITERAL_PATHSPECS` | `1` | アプリが渡すパスを常に文字どおりに扱う |
+| `GIT_OPTIONAL_LOCKS` | `0` | 状態の読み取りに限って付ける |
+| 出力の形式 | `-z`、`--porcelain=v2` など | 機械可読の出力だけを解析する。差分を出すコマンドには `--no-ext-diff --no-textconv` を付ける |
+
+- フックを止める設定は、スナップショットの記録と復元に限って付ける（5.4）。ユーザーの操作（コミットなど）ではフックを動かす（GIT-26）。
+- credential helper と ssh-agent はユーザーの設定のまま使い、置き換えない（GIT-07）。プロセスを端末から切り離すので、P0 では ssh も端末で問い合わせずに失敗し、アプリは原因と対処を示す。
+- GIT-33（P1）では、askpass ヘルパーを `Contents/Helpers` に同梱する（Developer ID と Hardened Runtime で署名）。git の実行に `GIT_ASKPASS` と `SSH_ASKPASS`（ヘルパー）、`SSH_ASKPASS_REQUIRE=force`、`DISPLAY=:0`、起動ごとのトークンとソケットのパスを足す。ヘルパーはユーザー専用ディレクトリの 0600 の Unix ソケットでアプリに問い合わせ、アプリはそのウィンドウのシートで尋ねる。起点が `.background` の実行（4.5）ではヘルパーを渡さず、尋ねずに失敗させる。答えは保存しない（NFR-12）。
+
+### 4.5 実行したコマンドの記録（GIT-24）
+
+- git の実行はすべて `CommandRecord`（開始時刻、所要時間、実行ファイル、引数、作業ディレクトリ、終了コード、stdout と stderr の末尾各 64 KiB、起点 `.user` / `.background` / `.snapshot`）として `CommandLog`（ワークスペースごと、直近 1000 件の環状バッファ）に記録する。
+- 環境変数の値と標準入力の内容は記録しない。エージェントの標準入出力もここには記録しない（会話の記録は 6.5）。
+
+---
+
+## 5. Git の層
+
+### 5.1 `GitClient` の範囲
+
+利用側が必要な機能だけに依存できるように、領域ごとのプロトコルに分ける。`GitClient` はその合成にする。テストの偽物は、使う領域のプロトコルだけを実装すればよい。
+
+```swift
+public protocol GitStatusReading: Sendable {
+    func status() async throws -> RepositoryStatus     // porcelain v2、ブランチ、ahead/behind、進行中の操作
+    func readBlob(_ source: BlobSource, path: RepoPath) async throws -> Data   // HEAD、インデックス、リビジョン
+}
+public protocol GitIndexWriting: Sendable {
+    func stage(_ paths: [RepoPath]) async throws; func unstage(_ paths: [RepoPath]) async throws
+    func writeIndexEntry(_ entry: IndexEdit.Result, expected: ObjectID?) async throws   // blob 方式（5.3）
+    func discard(_ request: DiscardRequest) async throws
+}
+// GitCommitting、GitBranching、GitRemoteOperating も同じ形。fetch / pull / push は進捗の AsyncThrowingStream を返す
+public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting & GitBranching & GitRemoteOperating
+```
+
+- フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
+- Git リポジトリでないフォルダでは、`WorkspaceHost` が `GitClient` を返さない（WS-06）。
+
+### 5.2 パーサ
+
+- パーサは入力の `Data` から領域モデルを返す純粋関数にして、`GitKit` に置く。対象は `status --porcelain=v2 -z --branch`、`ls-files -s -z`、`for-each-ref`（区切りは `%00`）、`diff-tree -r -z -M --name-status`、`log -z`（P1）など。
+- パスは `-z` の出力をバイト列として受け取り、UTF-8 として解釈できないものも失わないように `RepoPath`（生のバイト列と表示用の文字列）で持つ。
+- テストは、実際の git から採った出力の固定例（`Tests/GitKitTests/Fixtures/`）で行う。
+
+### 5.3 インデックスへの書き込み（blob 方式）
+
+選択行のステージ・アンステージ（DF-15）は、`DiffCore` の `IndexEdit` で新しいインデックスの内容を丸ごと作り、blob として書く。パッチは使わない。
+
+1. 内容の出どころで書き方を分ける。作業ツリー側の内容は `git hash-object -w --stdin --path=<p>` で書き、git の変換を通す。HEAD とインデックスから作った内容は `--no-filters` で書く。
+2. 書く直前に `git ls-files -s -z -- <p>` を実行し、インデックスの項目が計算時と同じ oid かを確かめる。違えば書かずに `GitError.indexChanged` を返し、UI は差分を計算し直す。
+3. `git update-index --cacheinfo <mode>,<oid>,<p>` で登録する。新規の項目には `--add` を付け、新規ファイルを全部アンステージするときは `--force-remove` を使う。モードは現在の値を保つ。
+4. ファイル単位の操作（新規、削除、名前変更、モード、バイナリ）は、git の通常のコマンド（`add`、`rm --cached`、`restore --staged` など）で行う。
+5. 空白を無視して表示しているときは、表示したハンクの範囲を元のバイト列のまま置き換える。
+6. 破棄（GIT-03、DF-15）は、`pre-discard` のスナップショットを記録したうえで、アプリが作業ツリーのファイルを元のエンコーディングと改行コードのまま書き戻す。
+
+手順 2 と 3 の間に外部のプロセスが割り込むと上書きしうる。この窓は狭いので許容し、既知の限界として扱う。
+
+### 5.4 スナップショット（`SnapshotStore`）
+
+プロトコルは `GitKit`、実装 `GitSnapshotStore` は `GitCLI` に置く。
+
+```swift
+public protocol SnapshotStore: Sendable {
+    func record(_ kind: SnapshotKind, scope: SnapshotScope) async throws -> Snapshot
+    func changes(from: Snapshot, to: Snapshot) async throws -> [TreeChange]   // ツリー同士の比較
+    func restore(_ snapshot: Snapshot, paths: [RepoPath]?) async throws        // nil は全体（RV-06、P1）
+    func prune(_ policy: RetentionPolicy) async throws        // ほかに list(scope:)、removeAll(worktree:)（GIT-22）
+}
+public enum SnapshotKind: String, Sendable { case turnStart = "turn-start", turnEnd = "turn-end",
+    preDiscard = "pre-discard", preReset = "pre-reset", preRestore = "pre-restore", humanSave = "human-save" }   // humanSave は RV-12（P1）
+```
+
+- 参照の名前は `refs/miketa/<wt-id>/<scope>/<連番>-<kind>` にする。wt-id は、主ワークツリーなら `main`、それ以外は `.git/worktrees/` の下の名前である。scope はエージェントのセッション ID、セッションに属さないものは `local` にする。`refs/worktree/` は使わない（別のワークツリーの gc でスナップショットが消えるため）。
+- 記録の手順は次のとおり。`$GITDIR/miketa/` に本物のインデックスの複製を一時インデックスとして作り、`add -u`、未追跡ファイルの `add`、`write-tree`、`commit-tree`（親は HEAD、HEAD がなければ親なし）、`update-ref` の順に実行する。最後に一時インデックスを消す。起動時には、残っている一時インデックスを掃除する。
+- 記録と復元の git 実行に限って、次を付ける: `core.hooksPath=/dev/null`、`core.splitIndex=false`（`GIT_CONFIG_COUNT` で渡す）、作者とコミッタの名前・メール（`MiketaReviewer` / `miketa@invalid`）。LFS のフィルタのために、PATH は解決済みのものを渡す。
+- 未追跡ファイルは `ls-files -z -o --exclude-standard --exclude-from=<アプリ専用の除外>` で列挙し、サイズの上限（既定 10 MB）を超えるものと、末尾が `/` のもの（ネストしたリポジトリ）を除く。除外したファイルはコミットメッセージの trailer に書き、UI に出す。アプリ専用の除外はワークスペースの状態の中（7.1）に置き、ユーザーの `core.excludesFile` には触れない。
+- 比較はツリー同士で行う（`diff-tree -r -M -z --name-status <start> <end>`）。`git diff <snap>` は、ユーザーのインデックスを通すので不正確になり、使わない。
+- 復元は次のとおり。ファイル単位は `git restore --source=<snap> --worktree -- <paths>` で行い、スナップショットにもインデックスにもないパスはゴミ箱へ移す。全体の復元では、先に `pre-restore` を記録し、その一時インデックスで `read-tree -m -u <now> <snap>^{tree}` を実行する。
+- 掃除（RV-13、P1。P0 の間は参照が溜まるだけで、掃除しない）は次のとおり。参照の削除は `update-ref --stdin` でまとめて行う。保持期間は、ターンのものが 14 日、破棄・reset・復元の前のものが 30 日である。LFS を使うリポジトリでは、どちらも 7 日にする。掃除はワークスペースを開いたときと、開いている間は 1 日 1 回行う。アプリは gc を実行しない。
+
+---
+
+## 6. エージェントの層
+
+### 6.1 プロバイダとセッション
+
+```swift
+public protocol AgentProvider: Sendable {
+    var id: AgentProviderID { get }                          // .claudeCode、.codex
+    func detect() async -> AgentDetection                    // パス、版、対応範囲との比較、ログイン状態（AG-14、AG-22）
+    func listSessions(cwd: URL) async throws -> [AgentSessionSummary]   // AG-10
+    func startSession(_ config: AgentSessionConfig) async throws -> any AgentSession
+    func resumeSession(_ id: AgentSessionID, config: AgentSessionConfig) async throws -> any AgentSession
+}
+public protocol AgentSession: AnyObject, Sendable {
+    var id: AgentSessionID { get }
+    var capabilities: AgentCapabilities { get }              // 初期化の応答から作る（AG-28）
+    var events: AsyncStream<AgentEvent> { get }
+    func prompt(_ content: [PromptContent]) async throws -> TurnID   // 受理されたら返る。完了はイベントで知る
+    func respond(to request: PermissionRequestID, with decision: PermissionDecision) async throws
+    func interrupt() async throws
+    func setMode(_ mode: AgentModeID) async throws
+    func setModel(_ model: AgentModelID, effort: ReasoningEffort?) async throws
+    func close() async
+}
+```
+
+- `AgentCapabilities` は、モードとモデルの候補、途中での切り替えの可否、思考の表示の可否、スラッシュコマンドの一覧などを持つ。UI はこれを見て出し分ける。プロバイダの種類で分岐しない。
+- 権限の選択肢は、ACP と同じく「今回だけ許可／常に許可／今回は拒否／常に拒否」と、拒否の理由（任意）で表す。Codex で理由を本文として続けて送る変換（AG-06）は、`AgentCodex` の中で行う。
+
+### 6.2 イベント
+
+ACP の `session/update` の区分に合わせる。
+
+```swift
+public enum AgentEvent: Sendable {
+    case turnStarted(TurnID)
+    case messageChunk(ContentChunk)            // agent_message_chunk
+    case thoughtChunk(ContentChunk)            // agent_thought_chunk
+    case toolCall(ToolCall)                    // tool_call（kind、title、locations、diff を含む content）
+    case toolCallUpdate(ToolCallUpdate)        // tool_call_update（status、content）
+    case plan(Plan)                            // plan
+    case permissionRequest(PermissionRequest)  // session/request_permission に当たる
+    case usage(UsageUpdate), capabilitiesChanged(AgentCapabilities)   // AG-21、AG-28
+    case turnEnded(TurnID, StopReason)         // end_turn、cancelled、refusal など
+    case unknown(RawMessage)                   // 未知の種類。捨てずに記録して続行する（AG-28）
+    case terminated(AgentTermination)
+}
+```
+
+- 各イベントは `raw: RawMessage?`（受け取った JSON のバイト列）を持ち、プロバイダ固有の情報を失わない。
+- 編集の提案の差分（AG-07）は、`ToolCall` の content の差分項目（パス、旧テキスト、新テキスト）で表す。Claude Code では、権限要求の input からこれを作る。
+
+### 6.3 送受信、コーデック、テスト
+
+```swift
+/// 行単位の送受信の抽象。macOS では LongRunningProcess を包んだ実装を AgentClaudeCode / AgentCodex が作る
+public protocol LineTransport: Sendable {
+    var incomingLines: AsyncThrowingStream<Data, any Error> { get }
+    func send(line: Data) async throws
+    func close() async
+}
+/// 改行区切り JSON の送受信と要求・応答の対応付け（JSON-RPC 形式と Claude Code の制御プロトコルの両方の土台）
+public actor JSONLineChannel {
+    public init(transport: any LineTransport)
+    public func send(_ message: Data) async throws
+    public func request(id: MessageID, _ message: Data) async throws -> Data
+    public var incoming: AsyncStream<IncomingMessage> { get }   // 通知と相手からの要求
+}
+```
+
+- `JSONLineChannel` を全 OS の `AgentKit` に置き、`ProcessKit` に依存させないのは、将来の iOS のリモートホスト（仕様 6.1 の A）で、ソケットなど別の `LineTransport` の上でそのまま再利用するためである。
+- コーデック（行 ↔ メッセージの型）は、状態を持たない純粋関数にする。テストの固定例には、実際の CLI から採った記録を使い、個人情報（パス、ユーザー名、本文）は置き換えておく。
+- プロバイダの結合テストは、記録を再生する偽の CLI（パッケージ内の実行ターゲット `FakeAgentCLI`）を相手にする。ログインせずに、プロセスの経路まで含めて回せる。
+
+### 6.4 ターンの境界（`TurnCoordinator`）
+
+`TurnCoordinator` は `WorkspaceKit` に置き、`AgentSession`、`SnapshotStore`、文書の保存、通知を、すべてプロトコル越しに使う。プラットフォームに依存せず、偽物でテストできるようにするためである。通知（AG-11）は `TurnNotifying` プロトコルにし、アプリが通知センターと Dock のバッジで実装する。
+
+```
+[P0] 送信: 信頼の確認（WS-07）→ 未保存の文書を保存（ED-08。失敗したら送信しない）
+           → turn-start を記録（Git リポジトリのときだけ）→ session.prompt
+[P0] ターン中: 権限要求が来たら通知（AG-11）
+[P0] 終了（turnEnded）: turn-end を記録 → changes(start, end) → HEAD の比較 → TurnSummary（AG-13）→ 通知（AG-11）
+[P1] ターン中: アプリ内のエディタで保存するときは、前後に human-save を記録して区間を分ける（RV-12）
+```
+
+- P0 の範囲: 開始時と終了時の記録と、開始時と終了時で HEAD が違う場合の警告。ターン中の人間の編集は「このターンでの変更」に混ざることを許容する。スナップショットの記録に失敗したら、送信を止めて理由を示す。ユーザーが選べば、スナップショットなしで送信できる。
+- P1 の範囲（RV-12）: `human-save` による区間の分割と、`TurnSummary` での区別。ツール呼び出し（編集系）の locations に含まれるパスを「エージェントのツールで変更」、それ以外を「その他（シェル・外部）」として印を付ける。
+- 信頼されていないワークスペースでは、セッションを開始しない（WS-07）。この判定は `TurnCoordinator` ではなく、セッションを作る `WorkspaceSession` で行う。
+
+### 6.5 会話の記録
+
+- Claude Code のセッションは、アプリ側に索引（ID、題名、日時）と、受け取ったイベントの記録（`raw` をそのまま並べた JSON Lines）を持つ（4.6、AG-10）。保存先は 7.1 に従う。
+- Codex は CLI の `thread/list` と `thread/read` を使い、アプリ側には索引だけを持つ。
+
+---
+
+## 7. 永続化
+
+### 7.1 場所と形式
+
+```
+~/Library/Application Support/MiketaReviewer/
+├─ trust.json                    信頼の記録（正規化パス → 判定、日時）
+└─ workspaces/<SHA-256(正規化パス) の 16 進>/
+   ├─ workspace.json             元のパス、作成日時、最後に開いた日時
+   ├─ window-state.json          タブ、レイアウト、サイドバーの選択（WS-05）
+   ├─ agent-sessions.json        エージェントのセッションの索引
+   ├─ transcripts/<session-id>.jsonl   会話の記録（6.5）
+   ├─ review-comments.json       レビューコメント（RV-08、P1。P0 はメモリ上だけ）
+   ├─ reviewed.json              確認済みマーク（RV-05、P1）
+   ├─ buffers/                   未保存バッファの復元用データ（ED-16、P1）
+   └─ snapshot-exclude           スナップショットのアプリ専用の除外（5.4）
+```
+
+- 正規化パスは `realpath(3)` で得た絶対パスにする。
+- JSON のファイルは、先頭に `formatVersion` を持つ。JSON Lines のファイルは、1 行目を版を含む見出し行にする。読めない版のファイルは消さずに退避し、既定の状態で開く。
+- 書き込みは一時ファイルに書いてから置き換える（アトミック）。ウィンドウの状態は、変更をまとめて保存し、閉じるときと終了時にも保存する。
+- 最近のフォルダは `NSDocumentController` が管理する（2.2）。設定は UserDefaults に置く。パッケージは UserDefaults を直接読まず、設定値を引数で受け取る。
+- リポジトリの中には何も置かない。例外はスナップショットの隠し参照と、記録中の一時インデックスである（7.10）。
+- 状態はパスに結び付くので、フォルダが移動されると、移動先は新しいワークスペースとして扱われる。WS-11 では移動・削除を検知してウィンドウを閉じるよう案内するだけにし、状態の引き継ぎはしない。元のパスに戻せば状態も戻る。
+
+---
+
+## 8. エディタと差分ビューア
+
+### 8.1 エディタ（7.15）
+
+- `CodeTextView: NSTextView` は `NSTextView(usingTextLayoutManager: false)` で TextKit 1 の構成にし、`layoutManager.allowsNonContiguousLayout = true` にする。不可視文字（ED-12）は NSLayoutManager のサブクラスで描く。
+- ガターは `NSRulerView` のサブクラスにし、行番号と変更マーカー（ED-07）を描く。マーカーをクリックすると、差分ビューアの部品を入れた `NSPopover` を出す。
+- 行頭オフセットの表（`LineIndex`、UTF-16 単位、二分探索）は `WorkspaceKit` に置き、編集ごとに差分で更新する。
+- TextKit のエンジンに依存する部分は、次のプロトコルの裏に隔てる。将来 TextKit 2 に移るときは、これの実装を差し替える。
+
+```swift
+@MainActor protocol TextEngineAdapter: AnyObject {
+    func lineFragmentRect(forLine line: Int) -> CGRect?      // ガターの位置
+    func visibleCharacterRange() -> NSRange
+    func applyHighlights(_ runs: [HighlightRun], in range: NSRange, theme: SyntaxTheme)
+    func scrollToLine(_ line: Int)
+}
+```
+
+- ハイライトは textStorage の前景色の属性で塗る（10 万行の全体で約 0.1 秒）。開いたときは、まず表示範囲を塗り、残りは分割して塗る。編集後は、増分パースで変わった範囲だけクエリをかけ直す。temporary attributes と rendering attributes は使わない。
+- テキスト文書のモデル（`TextDocument`、`WorkspaceKit`）は、エンコーディング、BOM、改行コード、インデントの種類、ディスク上の指紋（更新時刻、サイズ、内容のハッシュ）を持つ。バッファ本体は持たず、`TextBuffer` プロトコル（アプリが textStorage で実装する）越しに読み書きする。バッファの中は LF にそろえ、保存時に元の改行コードとエンコーディングへ戻す。
+- 巨大ファイル（ED-15）の暫定の閾値は「10 万行超、または 4 MB 超、または最長の行が 1 万文字超」にする。超えたら、ハイライト、変更マーカー、折り返しを止めて開く。
+
+### 8.2 差分ビューア
+
+行モデルは `DiffCore` で組み立て、アプリは描画と操作だけを持つ。
+
+```swift
+public struct DiffRowBuilder: Sendable {   // DiffLayout は .sideBySide / .inline
+    public func rows(for diff: FileDiff, layout: DiffLayout, context: Int,
+                     expansions: ExpansionState, comments: [CommentAnchor]) -> [DiffRow]
+}
+```
+
+- 並列とインラインは、同じ `LineDiff` から `layout` を変えて組み立て直す。並列表示は 1 つのテーブルの左右の列で表す。左右の整列（DF-05）は詰め行で行い、スクロールは構造上同期する。
+- 行の高さはコメント行を除いて固定にし、コメント行の高さが変わったら `noteHeightOfRows` を呼ぶ。文字単位の選択、コピー、検索（`NSTextFinderClient`）は自作する。行範囲の選択（DF-15、DF-16）にはテーブルの行選択を使う。
+- VoiceOver では、各行に「追加」「削除」と行番号を含むラベルを付ける（NFR-09）。
+- 差分エンジンは histogram を既定にする。共通の先頭と末尾を除く処理、計算量の上限、キャンセル、全体の時間切れを持つ。時間切れのときは「ファイル全体が変更」として表示し、近似であることを UI に出す。行内差分は表示中のブロックだけを遅延して計算する。
+- DF-10（差分内での編集）の方式は未定（11 章）。
+
+### 8.3 ハイライタの共有
+
+```swift
+public protocol SyntaxHighlighting: Sendable {
+    @concurrent func parse(_ text: String, language: LanguageID) async throws -> SyntaxTree
+    @concurrent func reparse(_ tree: SyntaxTree, edit: TextEdit, newText: String) async throws -> SyntaxTree
+    func highlights(_ tree: SyntaxTree, in range: Range<Int>) -> [HighlightRun]   // UTF-16 範囲とトークン種別
+}
+```
+
+- エディタ、差分ビューア、会話のコードブロックで共有する。差分の旧側は 1 回パースした木を保持し、表示する行の範囲にだけクエリをかける。新側が作業ツリーで、同じファイルをエディタで開いていれば、その木を使う。
+- トークン種別から色への対応（`SyntaxTheme`）はアプリが持ち、ライト／ダークとコントラストの設定に追従する。
+
+---
+
+## 9. エラー、ログ、ローカライズ
+
+- エラーはモジュールごとの enum（`ProcessError`、`GitError`、`AgentError`、`WorkspaceError` など）にする。公開 API は型を付けない `throws` にし、投げるのはそのモジュールのエラーか `CancellationError` に限る。キャンセルはエラーとして表示しない。
+- `GitError.commandFailed` は、`CommandRecord`（引数、終了コード、出力）を持つ。UI のアラートには「詳細を表示」を付け、git の出力をそのまま確認できるようにする（GIT-08）。
+- パッケージは、ユーザーに見せる文字列を持たない。エラーを文言にするのはアプリの `ErrorPresenter` である。
+- ログは `os.Logger` で書く。サブシステムは `Bundle.main.bundleIdentifier`、カテゴリはモジュール名と領域にする（例: `GitCLI.exec`、`AgentClaudeCode.codec`、`WorkspaceKit.fs`）。パス、プロンプト、ファイルの内容は既定の private のまま記録し、`.public` にしない。
+- 利用状況やクラッシュの情報は送信しない（NFR-13）。文字列は String Catalog（`Localizable.xcstrings`）に置く。開発言語は現在の設定（en）のままとし、日本語を追加する（NFR-10）。
+
+---
+
+## 10. テストの方針
+
+### 10.1 パッケージ
+
+- テストは Swift Testing で書く。`swift test --package-path Packages/MiketaKit` で回す。このツールチェーンで Swift Testing のテストが `swift test` から実行されることは、実機で確かめた。
+- 純粋なロジックはユニットテストで確かめる。対象は、差分、行モデル、`IndexEdit`、git のパーサ、エージェントのコーデック、文書のエンコーディングと改行コード、`LineIndex`、永続化の形式の版である。
+- 差分エンジンは、git との突き合わせ（`--minimal` の変更行数との一致、histogram のハンク位置）、性質に基づくテスト（全部選ぶと新側、何も選ばないと旧側、2 回に分けてステージしても 1 回と同じ。生成器は種を固定した自前のもの）、バイト列の往復（CRLF、末尾の改行なし、Shift_JIS、UTF-16）で確かめる。
+- git を使う結合テストは、一時ディレクトリに作ったリポジトリで行う。ユーザーのグローバル設定に依存しないように、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、一時の `HOME`、作者の環境変数を設定する。
+- `TurnCoordinator` と `WorkspaceSession` は、偽の `SnapshotStore`、`AgentSession`、`TextBuffer` でテストする。
+- 実際の CLI を使うテスト（AG-29 の API キーでのログインを含む）は、環境変数 `MIKETA_LIVE_AGENT_TESTS=1` があるときだけ動かす。
+
+### 10.2 アプリ
+
+- Xcode のテストターゲットとして、`MiketaReviewerTests`（ユニット）と `MiketaReviewerUITests`（UI）を置く。ユニットテストの対象は、ウィンドウ管理（WS-02）、メニューの有効・無効、モデルとビューの接続である。
+- UI テストの対象フローは NFR-16 である。テスト用のリポジトリは setUp で作る。起動引数でそのフォルダを開き、信頼確認を済ませた扱いにする。この起動引数は DEBUG ビルドでだけ受け付ける。
+
+### 10.3 性能
+
+- Swift Testing には計測の API がない（Testing のインターフェースで確認）。性能テストは別のテストターゲット `PerformanceTests` にし、`ContinuousClock` で測って上限と比べる。`-c release` で、環境変数 `MIKETA_PERF=1` のときだけ動かす（`.enabled(if:)`）。
+- 対象は、差分（1 万行と 10 万行、最悪ケースを含む。NFR-02）、行モデルの組み立て、パース、スナップショットの記録である。
+
+### 10.4 実行コマンド
+
+```sh
+swift test --package-path Packages/MiketaKit                                  # パッケージのテスト
+MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter PerformanceTests
+(cd Packages/MiketaKit && xcodebuild build -scheme MiketaCore -destination 'generic/platform=iOS')  # iOS のビルド検査
+xcodebuild test -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS'
+```
+
+---
+
+## 11. 未決事項と要確認
+
+| 項目 | 内容 | 推奨・現状 |
+|---|---|---|
+| DF-10 の方式 | 差分ビュー内で編集する方法 | 未決。案は、ハンクの範囲にエディタを一時的に重ねる方式と、エディタのタブで開く方式 |
+| バンドル ID とチーム ID | 現在は仮の値 | 公開配布の前に正式な値へ変える。ログのサブシステム、TCC の許可、Sparkle が依存する |
+| 並列表示の長い行 | 横スクロールを左右で同期するか、独立させるか、折り返すか | 未決 |
+| 改行コードの混在 | ED-05 で混在ファイルを保存するときの扱い | 推奨は、読み込み時にバナーで知らせ、保存時は多数派にそろえるかを尋ねること |
+| 差分ビューアの文字選択 | macOS 27 の `NSTextSelectionManager` が使えるか | 未検証 |
+| 最近のフォルダ | NSDocument なしで `noteNewRecentDocumentURL(_:)` にフォルダを記録できるか | 要確認（実装時に確かめる） |
+| Observation の自動追跡 | 確かめたのは `layout()`、`draw(_:)`、`viewWillLayout()` の 3 つ | `updateConstraints()` などほかのメソッドと、公式文書の記述は未確認 |
+| TCC（NFR-17） | 子プロセスが保護フォルダに触れたときのプロンプト | 用途説明は NFR-17 のとおり Info.plist に用意する。プロンプトが実際にどう出るかは要確認 |
+| スナップショット | reftable 形式での挙動、改行が混在するファイルの復元、LFS の実体の保持、インデックスを 2 つ目の親として記録する案 | 未確認 |
+| 差分の後処理 | git のインデントヒューリスティックとスライダー処理を、LGPL に当たらない形で書き直す手順 | 法的な確認はしていない |
+| 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
+| CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
+
+---
+
+## 12. 仕様との差分
+
+現時点で差分はない。差分が生じたらここに挙げ、仕様か本書を直して解消する。

@@ -4,6 +4,7 @@
 - 作成日: 2026-12-02
 - 対象: MiketaReviewer（macOS / iOS / iPadOS 用のコードレビュー向けエディタ）
 - 読者: 本アプリの開発者、および本仕様に基づいて実装する AI エージェント
+- 関連文書: [アーキテクチャ設計書](architecture.md)（本仕様を実装するときの構成、境界、規則）
 
 本書は、ユーザーが挙げた当初要件と、それに対する追加提案・見直し事項をまとめたものである。要判断事項（7 章）は、7.2（iOS / iPadOS の方式）を除いて 2026-12-02 に決定済みで、本文はその決定を前提に書いている。7.8（サードパーティ依存の方針）と 7.15（エディタ本体の土台）は、技術調査（10.4〜10.8）の結果を受けて決めた。未決の 7.2 の結論によって、iOS / iPadOS に関する記述が変わることがある。
 
@@ -70,7 +71,7 @@ AI エージェントがコードを書き、人間がそれをレビューす�
 
 ### 2.3 UI 技術
 
-- macOS: AppKit を主体にする（NSSplitViewController、NSOutlineView、NSToolbar）。エディタは TextKit 1 の NSTextView（NSLayoutManager、非連続レイアウト。7.15）、差分ビューアは行モデルを描く view-based の NSTableView（4.4）とする。設定画面や単純なパネルなど、適した箇所に SwiftUI を使う。
+- macOS: AppKit を主体にする（NSSplitViewController、NSOutlineView、NSToolbar）。エディタは TextKit 1 の NSTextView（NSLayoutManager、非連続レイアウト。7.15）、差分ビューアは行モデルを描く view-based の NSTableView（4.4）とする。設定画面や単純なパネルなど、適した箇所に SwiftUI を使う。アプリのライフサイクルは AppKit（`NSApplicationDelegate`）とし、構成の詳細はアーキテクチャ設計書（`architecture.md`）に定める。
 - iOS / iPadOS: SwiftUI と UIKit。
 
 ### 2.4 構成の方針
@@ -441,7 +442,7 @@ JetBrains 固有の概念であるチェンジリスト、シェルブ、ロー�
 
 | ID | 要件 | 優先度 | 由来 | 備考 |
 |---|---|---|---|---|
-| SET-01 | 標準の設定ウィンドウ（⌘,） | P0 | 追加 | SwiftUI の Settings シーンが適する |
+| SET-01 | 標準の設定ウィンドウ（⌘,） | P0 | 追加 | 標準の設定ウィンドウの体裁を AppKit で作り、各ペインの中身は SwiftUI を載せる（設計書 2.3） |
 | SET-02 | 一般: 外観、自動保存 | P0 | 追加 | ED-08 |
 | SET-03 | エディタ: フォント、タブ幅、折り返し、不可視文字 | P0 | 追加 | |
 | SET-04 | 差分: 既定のレイアウト、空白の扱い、文脈行数、行内差分の粒度 | P0 | 追加 | DF-01、DF-02、DF-04、DF-08 |
