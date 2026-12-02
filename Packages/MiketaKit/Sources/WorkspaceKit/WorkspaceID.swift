@@ -31,8 +31,30 @@ public struct WorkspaceID: Hashable, Sendable {
     }
 }
 
-/// `WorkspaceKit` のエラー（設計書 9 章）。骨組みの段階では正規化の失敗だけを持つ。
+/// `WorkspaceKit` のエラー（設計書 9 章）。ユーザーに見せる文字列は持たない。
 public enum WorkspaceError: Error, Equatable, Sendable {
     /// `realpath(3)` が失敗した。値はそのときの `errno`
     case pathResolutionFailed(errno: Int32)
+
+    // ファイル系（設計書 3.5）
+    /// 項目がない
+    case itemNotFound(WorkspacePath)
+    /// 作成・移動・複製の先が既にある。`.absent` の書き込みで既にある
+    case itemExists(WorkspacePath)
+    /// ディレクトリであるべきものがディレクトリでない
+    case notADirectory(WorkspacePath)
+    /// 読み書きの対象が通常のファイルでない（ディレクトリなど）
+    case notARegularFile(WorkspacePath)
+    /// 権限がない
+    case permissionDenied(WorkspacePath)
+    /// 読み込みの上限を超えた。値はファイルのサイズ
+    case fileTooLarge(WorkspacePath, size: Int64)
+    /// 書き込みの前提（`.unchanged`）が崩れた。読み込み中に変わり続けた
+    case modifiedOnDisk(WorkspacePath)
+    /// ゴミ箱に移せない（ゴミ箱のないボリュームなど）
+    case trashUnavailable(WorkspacePath)
+    /// 監視を始められない
+    case watchUnavailable
+    /// ほかのファイルシステムのエラー（容量不足、読み取り専用など）。値は `errno`
+    case fileSystemFailed(WorkspacePath, errno: Int32)
 }
