@@ -153,6 +153,12 @@ struct MainMenuBuilder {
             action: #selector(NSSplitViewController.toggleSidebar(_:)), key: "s", modifiers: [.command, .control]
         )
         menu.addItem(.separator())
+        // 受け手はレスポンダチェーン上のエディタ（T10）。エディタがなければ無効になる
+        menu.addItem(
+            title: String(localized: "Wrap Lines", comment: "View menu item that toggles line wrapping in the editor"),
+            action: #selector(CodeTextView.toggleLineWrapping(_:)), key: "l", modifiers: [.command, .control, .shift]
+        )
+        menu.addItem(.separator())
         // 明示的に置くと、AppKit は同じ項目を足さず、タイトル（フルスクリーンにする／解除する）を状態に合わせて変える
         menu.addItem(
             title: String(localized: "Enter Full Screen", comment: "View menu item"),

@@ -101,7 +101,7 @@
       }
     },
     "Editor" : {
-      "comment" : "Accessibility label of the center area of the window",
+      "comment" : "Accessibility label of the center area of the window, and of the code editor's text area",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -173,6 +173,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ほかを隠す"
+          }
+        }
+      }
+    },
+    "Line Numbers" : {
+      "comment" : "Accessibility label of the editor's line number gutter",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行番号"
           }
         }
       }
@@ -371,6 +382,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ウインドウ"
+          }
+        }
+      }
+    },
+    "Wrap Lines" : {
+      "comment" : "View menu item that toggles line wrapping in the editor",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行を折り返す"
           }
         }
       }

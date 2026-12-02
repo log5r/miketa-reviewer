@@ -9,8 +9,11 @@ final class AppServices {
     /// 設定を保存する UserDefaults。設定のモデルはこれを読み書きし、`UserDefaults.standard` を直接使わない。
     /// テストでは起動引数で保存先を差し替える（`AppLaunchConfiguration.makeUserDefaults()`）
     let userDefaults: UserDefaults
+    /// 設定（T10 でエディタの項目を足した。自動保存は T13、外観と設定ウィンドウは T21）
+    let settings: AppSettings
 
     init(userDefaults: UserDefaults) {
         self.userDefaults = userDefaults
+        settings = AppSettings(userDefaults: userDefaults)
     }
 }
