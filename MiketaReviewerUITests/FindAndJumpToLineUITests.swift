@@ -59,17 +59,17 @@ final class FindAndJumpToLineUITests: XCTestCase {
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    /// ⌘F でエディタに検索バーが出て、⌥⌘F で置換の欄も出る。「Done」で閉じる。
-    /// 置換の結果（入力が要る）は手で確かめる（クラスの説明）
+    /// ツリーでファイルを開いた直後（フォーカスはツリー）に ⌘F を押すと、エディタに検索バーが出て、⌥⌘F で置換の欄も出る。
+    /// 「Done」で閉じる。置換の結果（入力が要る）は手で確かめる（クラスの説明）
     @MainActor
     func testFindBarAppearsWithReplaceField() throws {
         let launch = try UITestLaunch(for: self)
         let (app, window) = try launchWindow(launch, files: ["a.txt": "alpha beta alpha"])
-        row("a.txt", in: window).doubleClick()
+        row("a.txt", in: window).click()
         let editor = textView(in: window)
         XCTAssertTrue(waitForValue(of: editor, toBe: "alpha beta alpha"))
-        editor.click()
 
+        // フォーカスはツリーのまま。検索の項目はウィンドウの段が受けてエディタへ渡す
         app.typeKey("f", modifierFlags: .command)
         let searchField = window.searchFields.firstMatch
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))

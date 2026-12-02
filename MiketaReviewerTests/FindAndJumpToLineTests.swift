@@ -328,7 +328,7 @@ final class FindAndJumpToLineTests {
 
         // タブがない
         #expect(!controller.validateMenuItem(item))
-        #expect(controller.lineJumpTextView == nil)
+        #expect(controller.selectedEditorTextView == nil)
 
         // バイナリの案内
         _ = try await open("image.png", in: controller)
@@ -337,7 +337,7 @@ final class FindAndJumpToLineTests {
         // エディタ
         let text = try await open("a.txt", in: controller)
         #expect(controller.validateMenuItem(item))
-        #expect(controller.lineJumpTextView === text.editor?.textView)
+        #expect(controller.selectedEditorTextView === text.editor?.textView)
         await tearDown()
     }
 
@@ -346,7 +346,7 @@ final class FindAndJumpToLineTests {
         let folder = try makeFolder(["a.txt": Data("one\r\ntwo\rthree\nfour".utf8)])
         let controller = try await openWindow(folder)
         let documentController = try await open("a.txt", in: controller)
-        let textView = try #require(controller.lineJumpTextView)
+        let textView = try #require(controller.selectedEditorTextView)
         let window = try #require(controller.window)
         // フォーカスはエディタの外
         window.makeFirstResponder(nil)
@@ -358,6 +358,78 @@ final class FindAndJumpToLineTests {
         controller.moveInsertionPoint(of: textView, toLine: 3)
         #expect(textView.selectedRange() == NSRange(location: 15, length: 0))
         _ = documentController
+        await tearDown()
+    }
+
+    // MARK: - 検索の項目をウィンドウの段で受ける（フォーカスがツリーにあるとき）
+
+    /// ウィンドウの中のファイルツリー
+    private func outlineView(in controller: WorkspaceWindowController) throws -> NSOutlineView {
+        func find(_ view: NSView) -> NSOutlineView? {
+            if let outline = view as? NSOutlineView { return outline }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        let contentView = try #require(controller.window?.contentView)
+        contentView.layoutSubtreeIfNeeded()
+        return try #require(find(contentView))
+    }
+
+    /// ツリーが最初の応答者のとき、検索の項目はウィンドウの段が受け、エディタの標準の検証に従う。
+    /// 送るとエディタが最初の応答者になり、同じ項目がエディタに届く。検索ペーストボードに書かない「検索バーを隠す」で確かめる
+    /// （検索バーを出すと同じ内容が書き戻されるため。設計書 10.2）
+    @Test func findCommandsFromTheTreeGoToTheSelectedEditor() async throws {
+        let folder = try makeFolder(["a.txt": Data("alpha beta".utf8)])
+        let controller = try await openWindow(folder)
+        _ = try await open("a.txt", in: controller)
+        let textView = try #require(controller.selectedEditorTextView)
+        let window = try #require(controller.window)
+        let outline = try outlineView(in: controller)
+        #expect(window.makeFirstResponder(outline))
+        let action = #selector(NSResponder.performTextFinderAction(_:))
+        // ツリーは応えないので、応答者チェーンの最後のウィンドウのコントローラが受ける
+        #expect(Self.responder(for: action, in: window) === controller)
+
+        // 有効・無効はエディタの標準の検証の結果
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        #expect(controller.validateMenuItem(Self.finderItem(.showFindInterface)))
+        #expect(controller.validateMenuItem(Self.finderItem(.showReplaceInterface)))
+        #expect(controller.validateMenuItem(Self.finderItem(.nextMatch)))
+        #expect(!controller.validateMenuItem(Self.finderItem(.setSearchString)))
+        textView.setSelectedRange(NSRange(location: 0, length: 5))
+        #expect(controller.validateMenuItem(Self.finderItem(.setSearchString)))
+        // 「選択部分へジャンプ」はウィンドウの段では受けない（フォーカスのあるビューの選択が対象）
+        #expect(!controller.responds(to: #selector(NSResponder.centerSelectionInVisibleArea(_:))))
+
+        // 送ると、エディタが最初の応答者になってから同じ項目がエディタに届く
+        let findPasteboardChangeCount = NSPasteboard(name: .find).changeCount
+        controller.performTextFinderAction(Self.finderItem(.hideFindInterface))
+        #expect(window.firstResponder === textView)
+        #expect(!(textView.enclosingScrollView?.isFindBarVisible ?? true))
+        #expect(NSPasteboard(name: .find).changeCount == findPasteboardChangeCount)
+
+        // エディタが最初の応答者になったので、以後はエディタが先に受ける
+        #expect(Self.responder(for: action, in: window) === textView)
+        await tearDown()
+    }
+
+    /// 選択中のタブがエディタを出していなければ、ウィンドウの段の検索の項目は無効
+    @Test func findCommandsAtTheWindowAreDisabledWithoutAnEditor() async throws {
+        let folder = try makeFolder([
+            "a.txt": Data("alpha".utf8),
+            "image.png": Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x00, 0x00, 0x0D]),
+        ])
+        let controller = try await openWindow(folder)
+        let tags: [NSTextFinder.Action] = [.showFindInterface, .showReplaceInterface, .nextMatch, .previousMatch, .setSearchString]
+
+        // タブがない
+        #expect(tags.allSatisfy { !controller.validateMenuItem(Self.finderItem($0)) })
+        // バイナリの案内
+        _ = try await open("image.png", in: controller)
+        #expect(controller.selectedEditorTextView == nil)
+        #expect(tags.allSatisfy { !controller.validateMenuItem(Self.finderItem($0)) })
+        // エディタ
+        _ = try await open("a.txt", in: controller)
+        #expect(controller.validateMenuItem(Self.finderItem(.showFindInterface)))
         await tearDown()
     }
 

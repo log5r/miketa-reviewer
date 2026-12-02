@@ -199,7 +199,8 @@ struct MainMenuBuilder {
     /// 編集 > 検索（T19。仕様 ED-03、設計書 2.3）。項目、並び、ショートカットは TextEdit と同じ。
     ///
     /// 検索の項目は `performTextFinderAction(_:)` を `NSTextFinder.Action` のタグで送り、受け手（最初の応答者の
-    /// `CodeTextView`）の標準の検証で有効・無効が決まる。行へ移動の受け手はワークスペースのウィンドウ
+    /// `CodeTextView`）の標準の検証で有効・無効が決まる。フォーカスがエディタの外にあるときは、ワークスペースのウィンドウが
+    /// 受けて選択中のエディタへ渡す。行へ移動の受け手はワークスペースのウィンドウ
     private func makeFindMenu() -> NSMenu {
         let menu = NSMenu(title: String(localized: "Find", comment: "Edit menu item that opens the Find submenu"))
         let finderActions: [(title: String, action: NSTextFinder.Action, key: String, modifiers: NSEvent.ModifierFlags)] = [
