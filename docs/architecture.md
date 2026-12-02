@@ -113,7 +113,7 @@ AppDelegate
 
 - `WorkspaceWindowManager` は状態の保存先（`StateStorage`、7.2）を初期化時に受け取り、ウィンドウごとに `WorkspaceStateKeeper`（7.2）を作って `WorkspaceWindowController` に渡す。`WorkspaceSession` には持たせない。後続のタスク（T08 のツリーの展開、T11 のタブ）は、ウィンドウのコントローラが持つ `stateKeeper` を通して読み書きする。
 - フォルダを開く入口は `openWorkspace(at:) async`。同じフォルダの判定（WS-02）とウィンドウの登録は最初の待ちの前に行い、状態を読んでレイアウトを当ててから前面に出す（ちらつかせない）。読み込みの間に同じフォルダが開かれたら、同じウィンドウの準備を待ってから前面に出す。
-- AppKit の復元: ウィンドウの `restorationClass` は `WorkspaceWindowRestoration`、`identifier` は `workspace-window`。`WorkspaceWindowController.encodeRestorableState(with:)` が記録するのは正規化パス（キー `workspaceFolderPath`）だけで、ウィンドウの位置と大きさは AppKit が自分で記録する。復元では `WorkspaceWindowManager.restoreWorkspace(at:) async` でウィンドウを作って状態を当て、完了ハンドラに渡す（前面には出さない。AppKit が出す）。フォルダが消えていたら、アラートを出さずに完了ハンドラに nil を渡す。完了ハンドラはどの場合も 1 回だけ呼ぶ。完了ハンドラは `applicationDidFinishLaunching` の後に呼ばれうる（AppKit のヘッダ。全ウィンドウの復元が済むと `NSApplication.didFinishRestoringWindowsNotification` が出る）。ウェルカムウィンドウの判定（T04）はこの前後関係を考える。
+- AppKit の復元: ウィンドウの `restorationClass` は `WorkspaceWindowRestoration`、`identifier` は `workspace-window`。`WorkspaceWindowController.encodeRestorableState(with:)` が記録するのは正規化パス（キー `workspaceFolderPath`）だけで、ウィンドウの位置と大きさは AppKit が自分で記録する。復元では `WorkspaceWindowManager.restoreWorkspace(at:) async` でウィンドウを作って状態を当て、完了ハンドラに渡す（前面には出さない。AppKit が出す）。フォルダが消えていたら、アラートを出さずに完了ハンドラに nil を渡す。完了ハンドラはどの場合も 1 回だけ呼ぶ。完了ハンドラは `applicationDidFinishLaunching` の後に呼ばれうる（AppKit のヘッダ。全ウィンドウの復元が済むと `NSApplication.didFinishRestoringWindowsNotification` が出る）。ウェルカムウィンドウの判定（T04）はこの前後関係に従う（下の「起動時の順序とウェルカムウィンドウ」）。
 - ウィンドウの位置と大きさは、再起動の復元では AppKit に任せ、フォルダごとには保存しない（WS-05 の範囲にないため）。閉じたフォルダを開き直すと、既定の位置（中央、2 つ目以降はずらす）に既定の大きさで開く。
 - レイアウト（ナビゲータの種類、サイドバーとインスペクタの開閉と幅）は `WorkspaceSplitViewController` の `captureLayout(into:)` と `apply(_:)` で写す。変化は `NSSplitView.didResizeSubviewsNotification`（分割のビューの通知。モデルの変更通知ではない）とナビゲータの切り替えで知り、`stateKeeper.update` に渡す。ドラッグ中の連続した変化は `WorkspaceStateKeeper` がまとめる。インスペクタのない構成では、保存されたインスペクタの値を読み書きしない。インスペクタはフェーズ 3 まで出さないので、フェーズ 1・2 ではインスペクタの値は保存ファイルに残るだけで、画面には作用しない（ファイルにあれば読んだまま書き戻す）。
 - 閉じるとき（`windowWillClose`）は待たずに保存を始め、管理側が終わるまでその保存を持つ。
@@ -146,7 +146,22 @@ AppDelegate
   - ファイル > 最近使った項目を開く（Open Recent）のサブメニューは、`RecentFoldersMenuController`（`NSMenuDelegate`）が開くたびに `RecentFolderStore` から作り直す。項目はフォルダのアイコンと表示名で、表示名が重なれば親フォルダの名前を添える。項目の action は `openRecentFolder(_:)`（`representedObject` がフォルダの URL）、最後に区切りと「メニューを消去」（`clearRecentFolders(_:)`。一覧が空なら無効）を置く。受け手は `AppDelegate`。
   - 記録するのは、`WorkspaceWindowManager.openWorkspace(at:)` でフォルダを開いたとき（⌘O、Dock へのドロップ、Finder から開く要求、最近使った項目、ウェルカムウィンドウ、起動引数。T05 の確認もこの入口で働く）。開いているフォルダを前面に出したときも記録し直し、一覧の先頭に移す。AppKit の復元（`restoreWorkspace(at:)`）では記録しない（利用者が開く操作ではなく、開いたときに記録済みのため）。`WorkspaceWindowManager` は `onDidOpenWorkspace` で開いたことを知らせ、記録は `AppDelegate` が行う。
   - 存在しないフォルダ（消した、外部ボリュームが外れている、フォルダでなくなった）は、メニューとウェルカムウィンドウに出さない。一覧からは消さない（ボリュームを戻せばまた出る）。
-  - 捨てた案: 非公開のメソッドで AppKit の特別なメニューに指定する（非公開 API で、将来の OS で動かなくなるおそれがある）。このサブメニューだけを nib に置いて読み込む（メニューをコードで組み立てる 2.1 の方針から外れ、nib のメニューをコードのメニューに差し込む手間に見合わない）。一覧も自前の保存（UserDefaults など）にする（Dock のメニューに出なくなり、システム設定の最近使った項目の数にも従わなくなる）。
+  - 捨てた案（最近のフォルダ）: 非公開のメソッドで AppKit の特別なメニューに指定する（非公開 API で、将来の OS で動かなくなるおそれがある）。このサブメニューだけを nib に置いて読み込む（メニューをコードで組み立てる 2.1 の方針から外れ、nib のメニューをコードのメニューに差し込む手間に見合わない）。一覧も自前の保存（UserDefaults など）にする（Dock のメニューに出なくなり、システム設定の最近使った項目の数にも従わなくなる）。
+
+起動時の順序とウェルカムウィンドウ（T04。WS-04）:
+
+- 確かめたこと（実機、macOS 27.2。各フックの呼ばれた順を記録する試験用のアプリで。復元の完了ハンドラは遅らせて呼んだ）:
+  - 開くものがない起動: `applicationWillFinishLaunching` → `NSApplication.didFinishRestoringWindowsNotification` → `applicationDidFinishLaunching`。`applicationShouldOpenUntitledFile(_:)` は呼ばれない。
+  - Finder や Dock から開く要求での起動（復元なし）: `didFinishRestoringWindowsNotification` → `application(_:open:)` → `applicationDidFinishLaunching`。
+  - 復元のある起動: `NSWindowRestoration.restoreWindow` は `applicationDidFinishLaunching` より前に呼ばれ、完了ハンドラはその後になりうる。すべての完了ハンドラの後に `didFinishRestoringWindowsNotification` が出る。開く要求が同時にあると、`application(_:open:)` は `applicationDidFinishLaunching` の後、通知の直後に届く。復元がウィンドウを 1 つも返さなくても（完了ハンドラに nil）同じ順になる。
+  - どの場合も、`applicationDidFinishLaunching` と `didFinishRestoringWindowsNotification` の両方が来てからメインキューに予約した処理より前に、起動時の `application(_:open:)` が届いた。
+  - `applicationDidFinishLaunching` の `launchIsDefaultUserInfoKey` は、開くものがない起動と `-ApplePersistenceIgnoreState YES` の起動で true、開く要求か復元があると false。復元したウィンドウが結果として 0 になったことは分からないので、判定には使わない。
+  - 起動中に Dock のアイコンを押す（試験では `open -a` で同じ Apple Event を送った）と、`applicationShouldHandleReopen(_:hasVisibleWindows:)` が呼ばれる。しまってある（Dock に入れた）ウィンドウだけのときも `hasVisibleWindows` は true で、true を返すと AppKit がそのウィンドウを戻す。見えているウィンドウがないときに true を返すと、`applicationShouldOpenUntitledFile(_:)` に進む。
+- 判定は UI から切り離した `WelcomeWindowPolicy` に置き、起動時の出来事を待ち合わせるのは `LaunchWelcomeGate` にする。
+  - 起動時: `applicationDidFinishLaunching` と `didFinishRestoringWindowsNotification` の両方が来たら、メインキューの次の周回で 1 回だけ判定する。次のどれかに当たれば出さない: ユニットテストのホスト、起動引数 `-MiketaOpenFolder` がある、開く要求（`application(_:open:)`）を受けた、ワークスペースのウィンドウがある（復元したか、開いている途中）。開く要求で開けなかった（アラートを出した）ときも出さない。
+  - Dock のアイコンを押したとき: ユニットテストのホストでなく、`hasVisibleWindows` が false で、ワークスペースのウィンドウもないときに出して false を返す。それ以外は true を返し、AppKit に任せる（しまってあるウィンドウを戻す）。
+  - ウィンドウ > MiketaReviewer へようこそ（⇧⌘1）でいつでも出せる。
+- ウェルカムウィンドウ（`WelcomeWindowController`）は単純なパネルなので、中身は SwiftUI を `NSHostingController` で載せる（2.3 の方針）。フォルダのドロップは、中身を包む AppKit のビューで受け、フォルダでないものはドロップの前に断る。フォルダを開いたとき（`WorkspaceWindowManager.onDidOpenWorkspace`）に閉じる。AppKit の復元の対象にしない（`isRestorable = false`。次の起動で出すかは上の判定で決める）。
 
 ### 2.3 ビューの構成
 
