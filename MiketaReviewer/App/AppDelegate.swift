@@ -7,7 +7,7 @@ import WorkspaceKit
 /// アプリ全体で共有する `AppServices` と、フォルダとウィンドウを対応させる `WorkspaceWindowManager` を持つ。
 /// `@main` は付けない。エントリポイントは `AppMain`（付けると `NSApplicationMain` が使われ、nib のない
 /// 本構成では delegate が設定されない。実機）。
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let configuration: AppLaunchConfiguration
     let services: AppServices
     let windowManager: WorkspaceWindowManager
@@ -16,6 +16,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let errorPresenter = ErrorPresenter()
     /// ヘルプ > 謝辞 のウィンドウ。初めて開くときに作り、以後は使い回す
     private var acknowledgmentsWindowController: AcknowledgmentsWindowController?
+    /// ファイル > 最近使った項目を開く の中身を作る（NSMenu は delegate を弱く参照するので、ここで保持する）
+    private let recentFoldersMenuController: RecentFoldersMenuController
+    /// ウェルカムウィンドウ（WS-04）。初めて出すときに作り、以後は使い回す
+    private(set) var welcomeWindowController: WelcomeWindowController?
+    /// 起動時にウェルカムウィンドウを出すかの判定を、起動時の出来事の後に 1 回だけ呼ぶ（設計書 2.2）
+    private(set) lazy var launchWelcomeGate = LaunchWelcomeGate { [weak self] receivedOpenRequest in
+        self?.evaluateWelcomeWindowAtLaunch(receivedOpenRequest: receivedOpenRequest)
+    }
     /// 終了の流れ。段階は `makeTerminationFlow()` で組み立てる
     private(set) lazy var terminationFlow = makeTerminationFlow()
     /// 動いている終了の流れ
@@ -27,13 +35,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services = AppServices(
             userDefaults: configuration.makeUserDefaults(),
             shellEnvironment: configuration.makeShellEnvironment(),
-            stateStorage: stateStorage
+            stateStorage: stateStorage,
+            recentFolders: configuration.makeRecentFolderStore()
         )
         windowManager = WorkspaceWindowManager(
             stateStorage: stateStorage,
             trustPolicy: configuration.trustPolicy(store: services.trustStore)
         )
+        recentFoldersMenuController = RecentFoldersMenuController(store: services.recentFolders)
         super.init()
+        windowManager.onDidOpenWorkspace = { [weak self] controller in
+            self?.workspaceDidOpen(controller)
+        }
     }
 
     // MARK: - NSApplicationDelegate
@@ -41,23 +54,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // ログインシェルからの環境の取得を、できるだけ早く始める。バックグラウンドで動き、起動は待たない（設計書 4.2）
         services.shellEnvironment.start()
-        MainMenuBuilder().install(in: NSApplication.shared)
+        let mainMenu = MainMenuBuilder().install(in: NSApplication.shared)
+        mainMenu.openRecentMenu.delegate = recentFoldersMenuController
+        // 復元の完了ハンドラが遅れると、この通知は applicationDidFinishLaunching の後に来る（設計書 2.2）
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(didFinishRestoringWindows(_:)),
+            name: NSApplication.didFinishRestoringWindowsNotification, object: nil
+        )
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         openFolders(configuration.foldersToOpenAtLaunch)
+        launchWelcomeGate.noteDidFinishLaunching()
     }
 
-    /// Dock アイコンへのドロップや Finder から開く要求（WS-01）。Info.plist の `CFBundleDocumentTypes` で
-    /// フォルダ（`public.folder`）だけを受け付けると宣言している。
+    @objc private func didFinishRestoringWindows(_ notification: Notification) {
+        launchWelcomeGate.noteDidFinishRestoringWindows()
+    }
+
+    /// Dock アイコンへのドロップ、Finder や Dock のメニューの最近使った項目から開く要求（WS-01）。
+    /// Info.plist の `CFBundleDocumentTypes` でフォルダ（`public.folder`）だけを受け付けると宣言している。
     func application(_ application: NSApplication, open urls: [URL]) {
+        launchWelcomeGate.noteOpenRequest()
         openFolders(urls)
     }
 
     /// ワークスペースには「無題」の状態がないので、AppKit に無題の書類を作らせない。
-    /// 開くものがないときに何を出すか（ウェルカムウィンドウ）は T04 で決める。
+    /// 開くものがないときは、代わりにウェルカムウィンドウを出す（`applicationShouldHandleReopen`、起動時の判定）。
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// ウィンドウがないときに Dock のアイコンを押したら、ウェルカムウィンドウを出す（WS-04。設計書 2.2）。
+    /// それ以外は AppKit に任せる（しまってあるウィンドウを戻す）。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        let state = WelcomeWindowPolicy.ReopenState(
+            isUnitTestHost: configuration.isUnitTestHost,
+            hasVisibleWindows: hasVisibleWindows,
+            hasWorkspaceWindows: !windowManager.windowControllers.isEmpty
+        )
+        guard WelcomeWindowPolicy.shouldShowOnReopen(state) else { return true }
+        showWelcomeWindow(nil)
+        return false
     }
 
     /// ウィンドウの復元（NFR-08）の記録は、安全な復号だけで読む（設計書 2.2）。
@@ -92,6 +130,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// ファイル > 最近使った項目を開く の項目（WS-01）。項目の `representedObject` がフォルダの URL
+    @objc func openRecentFolder(_ sender: Any?) {
+        guard let url = (sender as? NSMenuItem)?.representedObject as? URL else { return }
+        openFolders([url])
+    }
+
+    /// ファイル > 最近使った項目を開く > メニューを消去
+    @objc func clearRecentFolders(_ sender: Any?) {
+        services.recentFolders.clear()
+        welcomeWindowController?.model.reload()
+    }
+
+    /// ウィンドウ > MiketaReviewer へようこそ（WS-04）。ウェルカムウィンドウを前面に出す
+    @objc func showWelcomeWindow(_ sender: Any?) {
+        let controller = welcomeWindowController ?? makeWelcomeWindowController()
+        welcomeWindowController = controller
+        controller.present()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(clearRecentFolders(_:)):
+            return !services.recentFolders.folderURLs.isEmpty
+        default:
+            return true
+        }
+    }
+
     /// ヘルプ > 謝辞（NFR-18）。第三者のライセンス表記のウィンドウを前面に出す。
     @objc func showAcknowledgments(_ sender: Any?) {
         do {
@@ -107,6 +173,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - フォルダを開く
 
     /// `urls` のフォルダを、渡された順にそれぞれのウィンドウで開く。開けなかったものはアラートで知らせる。
+    /// どの入口（⌘O、ドロップ、最近使った項目、ウェルカムウィンドウ、起動引数）も `openWorkspace(at:)` を通す。
+    /// `.git` のないフォルダも同じように開き、警告を出さない（WS-06）。
     private func openFolders(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         Task {
@@ -115,9 +183,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     try await windowManager.openWorkspace(at: url)
                 } catch {
                     errorPresenter.present(error)
+                    // 消えた最近のフォルダを選んだときなど。一覧を作り直して、存在しないものを外す
+                    welcomeWindowController?.model.reload()
                 }
             }
         }
+    }
+
+    /// フォルダを開いた（`openWorkspace(at:)`）。最近のフォルダに記録し、ウェルカムウィンドウを閉じる（設計書 2.2）
+    private func workspaceDidOpen(_ controller: WorkspaceWindowController) {
+        services.recentFolders.noteFolder(controller.session.rootURL)
+        welcomeWindowController?.close()
+    }
+
+    // MARK: - ウェルカムウィンドウ（WS-04）
+
+    /// 起動時の出来事がそろった後に、`LaunchWelcomeGate` から 1 回だけ呼ばれる
+    private func evaluateWelcomeWindowAtLaunch(receivedOpenRequest: Bool) {
+        let state = WelcomeWindowPolicy.LaunchState(
+            isUnitTestHost: configuration.isUnitTestHost,
+            hasLaunchArgumentFolders: configuration.hasFoldersToOpenAtLaunch,
+            receivedOpenRequest: receivedOpenRequest,
+            hasWorkspaceWindows: !windowManager.windowControllers.isEmpty
+        )
+        if WelcomeWindowPolicy.shouldShowAtLaunch(state) {
+            showWelcomeWindow(nil)
+        }
+    }
+
+    private func makeWelcomeWindowController() -> WelcomeWindowController {
+        let model = WelcomeModel(
+            store: services.recentFolders,
+            openFolders: { [weak self] urls in self?.openFolders(urls) },
+            showOpenPanel: { [weak self] in self?.openFolder(nil) }
+        )
+        return WelcomeWindowController(model: model)
     }
 
     // MARK: - 終了

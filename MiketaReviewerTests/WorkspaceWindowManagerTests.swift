@@ -268,4 +268,88 @@ final class WorkspaceWindowManagerTests {
         #expect(window.accessibilityIdentifier() == WorkspaceWindowController.windowAccessibilityIdentifier)
         #expect(!window.isReleasedWhenClosed)
     }
+
+    // MARK: - 開いたことの知らせ（T04。最近のフォルダへの記録、ウェルカムウィンドウを閉じる）
+
+    /// 開いたとき（開いていたフォルダを前面に出したときも）に、前面に出した後で知らせる。
+    @Test func openingNotifiesAfterPresentingIncludingExistingWindow() async throws {
+        defer { await closeAll() }
+        let folder = try makeFolder("Project")
+        var opened: [(controller: WorkspaceWindowController, presentedCount: Int)] = []
+        manager.onDidOpenWorkspace = { [unowned self] controller in
+            opened.append((controller, presented.count))
+        }
+
+        let first = try await manager.openWorkspace(at: folder)
+        let second = try await manager.openWorkspace(at: folder)
+
+        #expect(opened.count == 2)
+        #expect(opened.allSatisfy { $0.controller === first && first === second })
+        #expect(opened.map(\.presentedCount) == [1, 2])
+    }
+
+    /// まだ判定していないフォルダを開くと、ウィンドウを出し、開いたことを知らせ（ウェルカムウィンドウが閉じる）、
+    /// その後で信頼の確認を求める（T05 と組み合わせたときの順序。確認とウェルカムウィンドウが重ならない）。
+    @Test func openingNotifiesBeforeAskingForTrust() async throws {
+        let storage = StateStorage(rootURL: temporaryDirectory.appending(path: "TrustState", directoryHint: .isDirectory))
+        let prompter = FakeTrustPrompter()
+        prompter.holdsDecision = true
+        var events: [String] = []
+        let trustingManager = WorkspaceWindowManager(
+            stateStorage: storage,
+            trustPolicy: .ask(store: WorkspaceTrustStore(storage: storage), prompter: prompter)
+        ) { _ in events.append("present(asked: \(prompter.decisionRequests.count))") }
+        trustingManager.onDidOpenWorkspace = { _ in events.append("opened(asked: \(prompter.decisionRequests.count))") }
+
+        let controller = try await trustingManager.openWorkspace(at: try makeFolder("Untrusted"))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while prompter.decisionRequests.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(events == ["present(asked: 0)", "opened(asked: 0)"])
+        #expect(prompter.decisionRequests == [controller.window?.title])
+
+        // 片付け: 確認に答えずに閉じ、始まった状態の保存が終わるまで待つ
+        prompter.answerPendingDecision(nil)
+        controller.window?.close()
+        await trustingManager.saveAllWorkspaceStates()
+    }
+
+    /// AppKit の復元は利用者が開く操作ではないので、知らせない（最近のフォルダに記録しない）。
+    @Test func restoringDoesNotNotify() async throws {
+        defer { await closeAll() }
+        let folder = try makeFolder("Project")
+        var openedCount = 0
+        manager.onDidOpenWorkspace = { _ in openedCount += 1 }
+
+        _ = try await manager.restoreWorkspace(at: folder)
+
+        #expect(openedCount == 0)
+        #expect(manager.windowControllers.count == 1)
+    }
+
+    /// 開けなかったときは知らせない。
+    @Test func failingToOpenDoesNotNotify() async {
+        var openedCount = 0
+        manager.onDidOpenWorkspace = { _ in openedCount += 1 }
+        let missing = temporaryDirectory.appending(path: "Missing", directoryHint: .isDirectory)
+
+        _ = try? await manager.openWorkspace(at: missing)
+
+        #expect(openedCount == 0)
+    }
+
+    /// `.git` のないフォルダも、ほかのフォルダと同じように開く（WS-06）。
+    @Test func folderWithoutGitOpens() async throws {
+        defer { await closeAll() }
+        let folder = try makeFolder("Plain Folder")
+        try Data("hello".utf8).write(to: folder.appending(path: "README.txt", directoryHint: .notDirectory))
+
+        let controller = try await manager.openWorkspace(at: folder)
+
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: ".git").path(percentEncoded: false)))
+        #expect(controller.window?.title == "Plain Folder")
+        #expect(presented.count == 1)
+    }
 }

@@ -72,6 +72,26 @@ struct AppLaunchConfiguration {
         debugOptions.trustsAllWorkspaces ? .assumeTrusted : .ask(store: store, prompter: WorkspaceTrustAlert())
     }
 
+    /// 最近のフォルダの読み書き先（設計書 2.2、10.2）。
+    ///
+    /// - テストのホスト: メモリの上だけ（ユーザーの最近使った項目に触れない）
+    /// - `-MiketaRecentFoldersFile` の指定あり: そのファイル
+    /// - それ以外: ユーザーの最近使った項目（`NSDocumentController`）
+    func makeRecentFolderStore() -> any RecentFolderStore {
+        if isUnitTestHost {
+            return InMemoryRecentFolderStore()
+        }
+        if let file = debugOptions.recentFoldersFile {
+            return FileRecentFolderStore(fileURL: file)
+        }
+        return SystemRecentFolderStore()
+    }
+
+    /// 起動時に開くフォルダが起動引数にあるか（ウェルカムウィンドウの判定に使う。設計書 2.2）
+    var hasFoldersToOpenAtLaunch: Bool {
+        !foldersToOpenAtLaunch.isEmpty
+    }
+
     /// 通常の起動での状態の保存先のルート。バンドル ID は仮の値なので、フォルダ名はアプリ名で固定する
     static var applicationSupportStateDirectory: URL {
         URL.applicationSupportDirectory.appending(path: "MiketaReviewer", directoryHint: .isDirectory)

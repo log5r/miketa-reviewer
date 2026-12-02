@@ -12,6 +12,17 @@
         }
       }
     },
+    "%@ — %@" : {
+      "comment" : "Recent folder menu item when two folders have the same name. The arguments are the folder name and its parent folder name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ — %2$@"
+          }
+        }
+      }
+    },
     "About %@" : {
       "comment" : "App menu item. The argument is the app name",
       "localizations" : {
@@ -52,6 +63,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "キャンセル"
+          }
+        }
+      }
+    },
+    "Clear Menu" : {
+      "comment" : "Last item of File > Open Recent that clears the list",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メニューを消去"
           }
         }
       }
@@ -265,6 +287,17 @@
         }
       }
     },
+    "No Recent Folders" : {
+      "comment" : "Shown in the welcome window when there are no recent folders",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近使ったフォルダはありません"
+          }
+        }
+      }
+    },
     "Only folders can be opened. To open a file, open the folder that contains it." : {
       "comment" : "Alert detail when a file was given instead of a folder",
       "localizations" : {
@@ -287,6 +320,17 @@
         }
       }
     },
+    "Open Folder…" : {
+      "comment" : "Button in the welcome window that shows the panel to choose a folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを開く…"
+          }
+        }
+      }
+    },
     "Open in Restricted Mode" : {
       "comment" : "Default button of the alert shown when a folder is opened for the first time",
       "localizations" : {
@@ -294,6 +338,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "制限モードで開く"
+          }
+        }
+      }
+    },
+    "Open Recent" : {
+      "comment" : "File menu item that shows the recent folders",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近使った項目を開く"
           }
         }
       }
@@ -327,6 +382,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ を終了"
+          }
+        }
+      }
+    },
+    "Recent Folders" : {
+      "comment" : "Accessibility label of the recent folders list in the welcome window",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近使ったフォルダ"
           }
         }
       }
@@ -474,6 +540,28 @@
         }
       }
     },
+    "Version %@" : {
+      "comment" : "Version shown in the welcome window. The argument is the version",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バージョン %@"
+          }
+        }
+      }
+    },
+    "Version %@ (%@)" : {
+      "comment" : "Version shown in the welcome window. The arguments are the version and the build number",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バージョン %1$@ (%2$@)"
+          }
+        }
+      }
+    },
     "View" : {
       "comment" : "Menu title",
       "localizations" : {
@@ -481,6 +569,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "表示"
+          }
+        }
+      }
+    },
+    "Welcome to %@" : {
+      "comment" : "Title of the welcome window and the Window menu item that shows it. The argument is the app name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ へようこそ"
           }
         }
       }
@@ -503,6 +602,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "行を折り返す"
+          }
+        }
+      }
+    },
+    "You can also drag a folder here to open it." : {
+      "comment" : "Hint below the Open Folder button in the welcome window",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダをここにドラッグして開くこともできます。"
           }
         }
       }

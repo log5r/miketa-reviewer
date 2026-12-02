@@ -18,12 +18,23 @@ final class AppServices {
     let shellEnvironment: ShellEnvironment
     /// 信頼の記録（T05、設計書 7.3）。すべてのウィンドウで共有する
     let trustStore: WorkspaceTrustStore
+    /// 最近のフォルダ（T04。設計書 2.2）。テストでは起動引数でファイルかメモリに差し替える
+    /// （`AppLaunchConfiguration.makeRecentFolderStore()`）
+    let recentFolders: any RecentFolderStore
 
-    /// - Parameter stateStorage: 状態の保存先。信頼の記録（`trust.json`）もここに置く
-    init(userDefaults: UserDefaults, shellEnvironment: ShellEnvironment, stateStorage: StateStorage) {
+    /// - Parameters:
+    ///   - stateStorage: 状態の保存先。信頼の記録（`trust.json`）もここに置く
+    ///   - recentFolders: 最近のフォルダ。省くとメモリの上だけの一覧になる（ユーザーの最近使った項目に触れない）
+    init(
+        userDefaults: UserDefaults,
+        shellEnvironment: ShellEnvironment,
+        stateStorage: StateStorage,
+        recentFolders: any RecentFolderStore = InMemoryRecentFolderStore()
+    ) {
         self.userDefaults = userDefaults
         settings = AppSettings(userDefaults: userDefaults)
         self.shellEnvironment = shellEnvironment
         trustStore = WorkspaceTrustStore(storage: stateStorage)
+        self.recentFolders = recentFolders
     }
 }

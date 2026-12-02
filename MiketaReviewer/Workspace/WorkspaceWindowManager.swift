@@ -18,6 +18,11 @@ final class WorkspaceWindowManager {
     let stateStorage: StateStorage
     /// 信頼の扱い（WS-07、設計書 2.2）
     let trustPolicy: WorkspaceTrustPolicy
+    /// `openWorkspace(at:)` でフォルダを開いた（既に開いていたウィンドウを前面に出したときも）後に呼ばれる。
+    /// `AppDelegate` が最近のフォルダへの記録とウェルカムウィンドウを閉じるのに使う（設計書 2.2）。
+    /// AppKit の復元（`restoreWorkspace(at:)`）では呼ばない。ウィンドウを前面に出した後、信頼の確認（T05）より前に
+    /// 呼ぶので、ウェルカムウィンドウが閉じてから確認のシートが出る
+    var onDidOpenWorkspace: (@MainActor (WorkspaceWindowController) -> Void)?
 
     /// ウィンドウを前面に出す処理。テストでは画面に出さない処理に差し替える
     private let presentWindow: @MainActor (WorkspaceWindowController) -> Void
@@ -49,6 +54,7 @@ final class WorkspaceWindowManager {
         let controller = try windowController(forOpening: url)
         await controller.prepare()
         presentWindow(controller)
+        onDidOpenWorkspace?(controller)
         controller.requestTrustDecisionIfNeeded()
         return controller
     }

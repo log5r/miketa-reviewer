@@ -17,6 +17,8 @@ struct MainMenuBuilder {
         let servicesMenu: NSMenu
         let windowsMenu: NSMenu
         let helpMenu: NSMenu
+        /// ファイル > 最近使った項目を開く のサブメニュー。中身は `RecentFoldersMenuController` が開くたびに作る（設計書 2.2）
+        let openRecentMenu: NSMenu
     }
 
     /// メニューに出すアプリの名前
@@ -48,17 +50,21 @@ struct MainMenuBuilder {
     /// メニューを組み立てる。`NSApplication` には設定しない。
     func build() -> MainMenu {
         let servicesMenu = NSMenu(title: String(localized: "Services", comment: "Menu title"))
+        let openRecentMenu = makeOpenRecentMenu()
         let windowsMenu = makeWindowMenu()
         let helpMenu = makeHelpMenu()
 
         let menu = NSMenu(title: "")
         menu.addSubmenuItem(makeAppMenu(servicesMenu: servicesMenu))
-        menu.addSubmenuItem(makeFileMenu())
+        menu.addSubmenuItem(makeFileMenu(openRecentMenu: openRecentMenu))
         menu.addSubmenuItem(makeEditMenu())
         menu.addSubmenuItem(makeViewMenu())
         menu.addSubmenuItem(windowsMenu)
         menu.addSubmenuItem(helpMenu)
-        return MainMenu(menu: menu, servicesMenu: servicesMenu, windowsMenu: windowsMenu, helpMenu: helpMenu)
+        return MainMenu(
+            menu: menu, servicesMenu: servicesMenu, windowsMenu: windowsMenu, helpMenu: helpMenu,
+            openRecentMenu: openRecentMenu
+        )
     }
 
     // MARK: - 各メニュー
@@ -95,12 +101,13 @@ struct MainMenuBuilder {
         return menu
     }
 
-    private func makeFileMenu() -> NSMenu {
+    private func makeFileMenu(openRecentMenu: NSMenu) -> NSMenu {
         let menu = NSMenu(title: String(localized: "File", comment: "Menu title"))
         menu.addItem(
             title: String(localized: "Open…", comment: "File menu item that opens a folder"),
             action: #selector(AppDelegate.openFolder(_:)), key: "o"
         )
+        menu.addSubmenuItem(openRecentMenu)
         menu.addItem(.separator())
         // 受け手はワークスペースのウィンドウ。制限モード（未確認を含む）のときだけ有効（WS-07、設計書 2.2）。
         // 使う機会が少ないので、ショートカットは付けない
@@ -114,6 +121,13 @@ struct MainMenuBuilder {
             title: String(localized: "Close", comment: "File menu item"),
             action: #selector(NSWindow.performClose(_:)), key: "w"
         )
+        return menu
+    }
+
+    /// 最近使った項目を開く（WS-01）。組み立てた時点では「メニューを消去」だけを置く
+    private func makeOpenRecentMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "Open Recent", comment: "File menu item that shows the recent folders"))
+        RecentFoldersMenuController.populateEmpty(menu)
         return menu
     }
 
@@ -183,6 +197,12 @@ struct MainMenuBuilder {
         menu.addItem(
             title: String(localized: "Zoom", comment: "Window menu item"),
             action: #selector(NSWindow.performZoom(_:))
+        )
+        menu.addItem(.separator())
+        // ウェルカムウィンドウ（WS-04）。Xcode の「Xcode へようこそ」と同じショートカット
+        menu.addItem(
+            title: WelcomeStrings.windowTitle(appName: appName),
+            action: #selector(AppDelegate.showWelcomeWindow(_:)), key: "1", modifiers: [.command, .shift]
         )
         menu.addItem(.separator())
         menu.addItem(

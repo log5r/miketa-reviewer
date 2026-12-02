@@ -16,6 +16,7 @@ import os
 /// | `-MiketaStateDirectory` | 絶対パス（ディレクトリ） | 状態の保存先のルートを Application Support の代わりにそのディレクトリにする |
 /// | `-MiketaResolveShellEnvironment` | `YES` / `NO`（既定 `YES`） | `NO` ならログインシェルを実行せず、アプリの環境をシェル環境として使う |
 /// | `-MiketaTrustWorkspaces` | `YES` / `NO`（既定 `NO`） | `YES` なら開くフォルダをすべて信頼済みとして扱う。確認を出さず、信頼の記録を読み書きしない |
+/// | `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダをユーザーの最近使った項目でなく、そのファイルに読み書きする |
 struct DebugLaunchOptions: Equatable {
     /// `-MiketaOpenFolder`: 起動時に開くフォルダ（指定した順）
     var foldersToOpen: [URL] = []
@@ -28,6 +29,8 @@ struct DebugLaunchOptions: Equatable {
     var resolvesShellEnvironment = true
     /// `-MiketaTrustWorkspaces`: 開くフォルダをすべて信頼済みとして扱う（設計書 2.2、10.2）
     var trustsAllWorkspaces = false
+    /// `-MiketaRecentFoldersFile`: 最近のフォルダの読み書き先のファイル（設計書 2.2、10.2）
+    var recentFoldersFile: URL?
 
     /// すべて既定値（何も指定しない）の起動引数。
     init() {}
@@ -84,6 +87,11 @@ struct DebugLaunchOptions: Equatable {
         "-MiketaTrustWorkspaces": { options, value in
             guard let flag = boolean(value) else { return false }
             options.trustsAllWorkspaces = flag
+            return true
+        },
+        "-MiketaRecentFoldersFile": { options, value in
+            guard let url = absoluteFileURL(value, isDirectory: false) else { return false }
+            options.recentFoldersFile = url
             return true
         },
     ]
