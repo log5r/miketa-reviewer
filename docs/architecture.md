@@ -501,6 +501,15 @@ public protocol SyntaxHighlighting: Sendable {
 - Xcode のテストターゲットとして、`MiketaReviewerTests`（ユニット）と `MiketaReviewerUITests`（UI）を置く。ユニットテストの対象は、ウィンドウ管理（WS-02）、メニューの有効・無効、モデルとビューの接続である。
 - UI テストの対象フローは NFR-16 である。テスト用のリポジトリは setUp で作る。起動引数でそのフォルダを開き、信頼確認を済ませた扱いにする。この起動引数は DEBUG ビルドでだけ受け付ける。
 - テストがユーザーの状態を読み書きしないよう、同じく DEBUG ビルドでだけ受け付ける起動引数で、次を切り替えられるようにする: 状態の保存先（Application Support の代わりの一時ディレクトリ。信頼の記録を含む）、UserDefaults の保存先、最近のフォルダへの記録の有無。
+- DEBUG の起動引数は、アプリの `DebugLaunchOptions` の 1 か所で解釈する。形式は UserDefaults の引数ドメインと同じ `-名前 値` の組にし（真偽値は `YES` / `NO`）、名前は `-Miketa` で始める。Release ビルドでは読まない。引数を足すタスクは、`DebugLaunchOptions` のプロパティと解釈の 1 行を足し、次の表に行を足す。
+
+| 引数 | 値 | 意味 | 足したタスク |
+|---|---|---|---|
+| `-MiketaOpenFolder` | 絶対パス | 起動時にそのフォルダを開く。複数回指定でき、指定した順に開く | T01 |
+| `-MiketaUserDefaultsPath` | 絶対パス（`.plist`） | 設定を `UserDefaults.standard` でなく、そのファイルに保存する | T01 |
+
+- UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。
+- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults には一時ファイルを使い、前回のウィンドウの状態を読まない。起動時の処理を足すタスクは、この判定に従う。
 
 ### 10.3 性能
 
