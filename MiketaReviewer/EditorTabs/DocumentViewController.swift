@@ -18,8 +18,10 @@ final class DocumentViewController: NSViewController {
     let commands: FileCommandEnvironment
     private let iconProvider: FileTreeIconProvider
 
-    /// 読み込み中の印を出すまでの時間（テストでは変える）
-    var loadingIndicatorDelay: Duration = .milliseconds(300)
+    /// 読み込み中の印を出すまでの時間
+    var loadingIndicatorDelay = DocumentLoadingView.defaultDelay
+    /// 読み込み中の印を出すまでの待ち（テストでは手で進める待ちに替える）
+    var loadingIndicatorSleep: DocumentLoadingView.Sleep = DocumentLoadingView.taskSleep
 
     /// いま出している見せ方
     private(set) var presentation: DocumentPresentation?
@@ -27,8 +29,14 @@ final class DocumentViewController: NSViewController {
     private(set) var editor: CodeEditorView?
     /// 案内（バイナリ、読めないテキスト、開けなかった）
     private(set) var noticeView: FileNoticeView?
-    /// 読み込み中の表示
-    private(set) var loadingView: DocumentLoadingView?
+    /// 読み込み中の表示。外したら、印を出す待ちを止める
+    private(set) var loadingView: DocumentLoadingView? {
+        didSet {
+            if oldValue !== loadingView {
+                oldValue?.cancelReveal()
+            }
+        }
+    }
     /// エディタの上のバナー
     let bannerStack = NSStackView()
     /// 読み込み中の表示、エディタ、案内を入れる所
@@ -163,7 +171,7 @@ final class DocumentViewController: NSViewController {
     }
 
     private func showLoading() {
-        let loading = DocumentLoadingView(delay: loadingIndicatorDelay)
+        let loading = DocumentLoadingView(delay: loadingIndicatorDelay, sleep: loadingIndicatorSleep)
         loadingView = loading
         noticeView = nil
         setContent(loading)

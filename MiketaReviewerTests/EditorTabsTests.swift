@@ -251,11 +251,90 @@ final class EditorTabsTests {
         #expect(controller.noticeView == nil)
     }
 
+    // MARK: - 読み込み中の表示（手で進める待ちで、実時間に依存しない）
+
     @Test func loadingIndicatorAppearsOnlyAfterTheDelay() async throws {
-        let view = DocumentLoadingView(delay: .milliseconds(50))
-        #expect(!view.isShowingIndicator)
+        let sleeper = ManualSleeper()
+        let view = DocumentLoadingView(sleep: sleeper.sleep)
         #expect(view.accessibilityIdentifier() == DocumentLoadingView.accessibilityIdentifierValue)
-        try await waitUntil { view.isShowingIndicator }
+
+        // 遅れの前は出ない
+        await sleeper.waitUntilSleeping()
+        #expect(sleeper.requested == [.milliseconds(300)])
+        #expect(!view.isShowingIndicator)
+
+        // 遅れの後に出る
+        sleeper.fire()
+        await view.waitForReveal()
+        #expect(view.isShowingIndicator)
+    }
+
+    /// 読み込み中のタブの画面。読み込みは `gate` を開くまで終わらない（実時間に依存しない）
+    private func makeLoadingController(
+        _ fixture: EditorTabsFixture, path relative: String, sleeper: ManualSleeper, gate: ReadGate
+    ) throws -> (DocumentViewController, OpenDocuments, DocumentLoadingView) {
+        let documents = OpenDocuments(
+            content: HeldFileContents(base: fixture.session.host, gate: gate),
+            makeTextDocument: TextStorageBuffer.makeDocument(decoded:diskFingerprint:)
+        )
+        let document = documents.open(path(relative), presentation: .pinned)
+        let controller = DocumentViewController(
+            document: document,
+            documents: documents,
+            settings: fixture.settings,
+            locator: WorkspaceFileLocator(session: fixture.session),
+            commands: FileCommandEnvironment(pasteboard: fixture.pasteboard) { _ in },
+            iconProvider: FileTreeIconProvider()
+        )
+        controller.loadingIndicatorSleep = sleeper.sleep
+        _ = controller.view
+        return (controller, documents, try #require(controller.loadingView))
+    }
+
+    @Test func loadingIndicatorAppearsWhenReadingTakesLongerThanTheDelay() async throws {
+        defer { tearDown() }
+        let fixture = try makeFixture(["a.txt": "a"])
+        let sleeper = ManualSleeper()
+        let gate = ReadGate()
+        let (controller, documents, loading) = try makeLoadingController(fixture, path: "a.txt", sleeper: sleeper, gate: gate)
+
+        // 遅れの前は出ない
+        await sleeper.waitUntilSleeping()
+        #expect(sleeper.requested == [DocumentLoadingView.defaultDelay])
+        #expect(!loading.isShowingIndicator)
+
+        // 読み終える前に遅れが過ぎたら出る
+        sleeper.fire()
+        await loading.waitForReveal()
+        #expect(loading.isShowingIndicator)
+
+        // 読み終えたらエディタに替わる
+        await gate.open()
+        await documents.waitForPendingLoads()
+        controller.applyModelChanges()
+        #expect(controller.loadingView == nil)
+        #expect(controller.editor?.textView.string == "a")
+    }
+
+    @Test func loadingIndicatorDoesNotAppearWhenReadingFinishesFirst() async throws {
+        defer { tearDown() }
+        let fixture = try makeFixture(["a.txt": "a"])
+        let sleeper = ManualSleeper()
+        let gate = ReadGate()
+        let (controller, documents, loading) = try makeLoadingController(fixture, path: "a.txt", sleeper: sleeper, gate: gate)
+        await sleeper.waitUntilSleeping()
+
+        // 遅れの前に読み終える
+        await gate.open()
+        await documents.waitForPendingLoads()
+        controller.applyModelChanges()
+        #expect(controller.loadingView == nil)
+        #expect(loading.superview == nil)
+
+        // 後から時間が来ても出さない
+        sleeper.fire()
+        await loading.waitForReveal()
+        #expect(!loading.isShowingIndicator)
     }
 
     // MARK: - 改行コードの混在（ED-05）

@@ -105,8 +105,7 @@ final class EditorTabsRestorationTests {
         let a = try #require(documents.document(at: path("a.txt")))
         documents.select(a)
         await documents.waitForPendingLoads()
-        // 購読が変化を保存の対象に写す
-        try await waitUntil { first.stateKeeper.windowState.openDocuments.selectedPath == path("a.txt") }
+        // 閉じるときの recordCurrentState() が今の一覧を写す（購読の非同期の配送を待たない。実時間に依存させない）
         await close(first)
 
         let saved = await stateFile(for: folder).load().value.openDocuments

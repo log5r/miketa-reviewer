@@ -135,13 +135,24 @@ final class FileNoticeView: NSView {
 }
 
 /// 読み込み中の表示（設計書 8.1）。0.3 秒たっても読み終わらなければ回る印を出す（速い読み込みでちらつかせない）
+///
+/// 待ちは注入できる（`Sleep`）。テストは手で進める待ちを渡し、実時間に依存せずに確かめる。
 final class DocumentLoadingView: NSView {
     static let accessibilityIdentifierValue = "document-loading"
+    /// 印を出すまでの時間の既定値
+    static let defaultDelay: Duration = .milliseconds(300)
+
+    /// 指定した時間だけ待つ。待ちを止めたら（Task のキャンセル）投げてよい
+    typealias Sleep = @MainActor (Duration) async throws -> Void
+    /// 実時間で待つ
+    static let taskSleep: Sleep = { duration in
+        try await Task.sleep(for: duration)
+    }
 
     let indicator = NSProgressIndicator()
     private var revealTask: Task<Void, Never>?
 
-    init(delay: Duration) {
+    init(delay: Duration = DocumentLoadingView.defaultDelay, sleep: @escaping Sleep = DocumentLoadingView.taskSleep) {
         super.init(frame: .zero)
         indicator.style = .spinning
         indicator.controlSize = .regular
@@ -159,10 +170,12 @@ final class DocumentLoadingView: NSView {
         setAccessibilityIdentifier(Self.accessibilityIdentifierValue)
         revealTask = Task { [weak self] in
             do {
-                try await Task.sleep(for: delay)
+                try await sleep(delay)
             } catch {
                 return
             }
+            // 待ちの間に止めた（読み終えた）なら出さない
+            guard !Task.isCancelled else { return }
             self?.revealIndicator()
         }
     }
@@ -179,6 +192,16 @@ final class DocumentLoadingView: NSView {
     /// 印を出しているか
     var isShowingIndicator: Bool {
         !indicator.isHidden
+    }
+
+    /// 印を出す待ちを止める（読み終えて、この表示を外すとき）
+    func cancelReveal() {
+        revealTask?.cancel()
+    }
+
+    /// 印を出すかどうかが決まるまで待つ（テスト用。待ちが終わるか止まった後に返る）
+    func waitForReveal() async {
+        await revealTask?.value
     }
 
     private func revealIndicator() {
