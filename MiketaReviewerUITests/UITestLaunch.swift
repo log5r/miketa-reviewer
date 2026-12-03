@@ -144,11 +144,11 @@ final class UITestLaunch {
 
     /// ワークスペースのウィンドウ
     static func workspaceWindows(of app: XCUIApplication) -> XCUIElementQuery {
-        app.windows.matching(identifier: workspaceWindowIdentifier)
+        app.windows.matching(exactIdentifier: workspaceWindowIdentifier)
     }
 
     /// ウェルカムウィンドウ
     static func welcomeWindow(of app: XCUIApplication) -> XCUIElement {
-        app.windows.matching(identifier: welcomeWindowIdentifier).firstMatch
+        app.windows.element(identifiedBy: welcomeWindowIdentifier)
     }
 }

@@ -33,7 +33,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
     @MainActor
     func testSidebarTogglesFromViewMenu() throws {
         let (app, window) = try launchWorkspaceWindow()
-        let navigator = window.groups[Self.navigatorIdentifier]
+        let navigator = window.groups.element(identifiedBy: Self.navigatorIdentifier)
         XCTAssertTrue(navigator.waitForExistence(timeout: 5))
         let viewMenu = app.menuBars.menuBarItems["View"]
 
@@ -50,9 +50,9 @@ final class WorkspaceLayoutUITests: XCTestCase {
     @MainActor
     func testSidebarTogglesFromToolbar() throws {
         let (_, window) = try launchWorkspaceWindow()
-        let navigator = window.groups[Self.navigatorIdentifier]
+        let navigator = window.groups.element(identifiedBy: Self.navigatorIdentifier)
         XCTAssertTrue(navigator.waitForExistence(timeout: 5))
-        let toggle = window.buttons[Self.toggleSidebarIdentifier]
+        let toggle = window.buttons.element(identifiedBy: Self.toggleSidebarIdentifier)
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
 
         toggle.click()
@@ -68,9 +68,9 @@ final class WorkspaceLayoutUITests: XCTestCase {
     func testNewWindowShowsEmptyEditorAreaWithoutInspector() throws {
         let (app, window) = try launchWorkspaceWindow()
 
-        XCTAssertTrue(window.groups[Self.editorAreaIdentifier].waitForExistence(timeout: 5))
-        XCTAssertTrue(window.staticTexts[Self.editorAreaEmptyStateIdentifier].exists)
-        XCTAssertFalse(window.buttons[Self.toggleInspectorIdentifier].exists)
+        XCTAssertTrue(window.groups.element(identifiedBy: Self.editorAreaIdentifier).waitForExistence(timeout: 5))
+        XCTAssertTrue(window.staticTexts.element(identifiedBy: Self.editorAreaEmptyStateIdentifier).exists)
+        XCTAssertFalse(window.buttons.element(identifiedBy: Self.toggleInspectorIdentifier).exists)
 
         app.menuBars.menuBarItems["View"].click()
         XCTAssertFalse(app.menuItems["Show Inspector"].exists)

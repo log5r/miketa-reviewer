@@ -36,13 +36,13 @@ final class SettingsWindowUITests: XCTestCase {
         app.launch()
         let window = UITestLaunch.workspaceWindows(of: app).firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
-        XCTAssertTrue(window.outlines[Self.outlineIdentifier].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.outlines.element(identifiedBy: Self.outlineIdentifier).waitForExistence(timeout: 5))
         return window
     }
 
     @MainActor
     private func settingsWindows(of app: XCUIApplication) -> XCUIElementQuery {
-        app.windows.matching(identifier: Self.settingsWindowIdentifier)
+        app.windows.matching(exactIdentifier: Self.settingsWindowIdentifier)
     }
 
     /// ⌘, で設定ウィンドウを開く
@@ -107,7 +107,7 @@ final class SettingsWindowUITests: XCTestCase {
 
         paneButton("Editor", in: settings).click()
         XCTAssertTrue(waitForTitle(of: settings, toBe: "Editor"))
-        XCTAssertTrue(settings.checkBoxes[Self.wrapLinesIdentifier].waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.checkBoxes.element(identifiedBy: Self.wrapLinesIdentifier).waitForExistence(timeout: 5))
 
         // ⌘W は設定ウィンドウ（キーウィンドウ）だけを閉じる
         app.typeKey("w", modifierFlags: .command)
@@ -128,12 +128,12 @@ final class SettingsWindowUITests: XCTestCase {
         let app = makeApplication(launch)
         let window = launchWindow(app)
 
-        let row = window.outlines[Self.outlineIdentifier].descendants(matching: .any).matching(identifier: "long.txt").firstMatch
+        let row = window.outlines.element(identifiedBy: Self.outlineIdentifier).descendant(identifiedBy: "long.txt")
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.click()
-        let textView = window.textViews.matching(identifier: Self.textViewIdentifier).firstMatch
+        let textView = window.textViews.element(identifiedBy: Self.textViewIdentifier)
         XCTAssertTrue(textView.waitForExistence(timeout: 5))
-        let editor = window.scrollViews.matching(identifier: Self.editorIdentifier).firstMatch
+        let editor = window.scrollViews.element(identifiedBy: Self.editorIdentifier)
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         // 既定では折り返すので、横のスクロールバーはない
         XCTAssertFalse(hasHorizontalScrollBar(editor))
@@ -142,7 +142,7 @@ final class SettingsWindowUITests: XCTestCase {
         let editorPane = paneButton("Editor", in: settings)
         XCTAssertTrue(editorPane.waitForExistence(timeout: 5))
         editorPane.click()
-        let wrapLines = settings.checkBoxes[Self.wrapLinesIdentifier]
+        let wrapLines = settings.checkBoxes.element(identifiedBy: Self.wrapLinesIdentifier)
         XCTAssertTrue(wrapLines.waitForExistence(timeout: 5))
         XCTAssertTrue(waitForValue(of: wrapLines, toBe: 1))
 

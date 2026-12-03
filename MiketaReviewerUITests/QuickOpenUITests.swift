@@ -43,25 +43,25 @@ final class QuickOpenUITests: XCTestCase {
 
         let window = UITestLaunch.workspaceWindows(of: app).firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
-        XCTAssertTrue(window.outlines[Self.outlineIdentifier].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.outlines.element(identifiedBy: Self.outlineIdentifier).waitForExistence(timeout: 5))
 
         app.typeKey("o", modifierFlags: [.command, .shift])
-        let field = app.descendants(matching: .any).matching(identifier: Self.fieldIdentifier).firstMatch
+        let field = app.descendant(identifiedBy: Self.fieldIdentifier)
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         // フォーカスは検索フィールドにある
         app.typeText("qtarg")
-        let row = app.descendants(matching: .any).matching(identifier: Self.resultPrefix + target).firstMatch
+        let row = app.descendant(identifiedBy: Self.resultPrefix + target)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
 
         app.typeKey(.return, modifierFlags: [])
-        let tab = window.descendants(matching: .any).matching(identifier: Self.tabBarIdentifier).firstMatch
-            .descendants(matching: .any).matching(identifier: "editor-tab:\(target)").firstMatch
+        let tab = window.descendant(identifiedBy: Self.tabBarIdentifier)
+            .descendant(identifiedBy: "editor-tab:\(target)")
         XCTAssertTrue(tab.waitForExistence(timeout: 5))
-        let panel = app.descendants(matching: .any).matching(identifier: Self.panelIdentifier).firstMatch
+        let panel = app.descendant(identifiedBy: Self.panelIdentifier)
         XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
 
         // 開いたタブのエディタにフォーカスが移っている（打った文字が先頭に入る）
-        let editor = window.textViews.matching(identifier: Self.textViewIdentifier).firstMatch
+        let editor = window.textViews.element(identifiedBy: Self.textViewIdentifier)
         XCTAssertTrue(waitForValue(of: editor, toBe: "let x = 1"))
         app.typeText("!")
         XCTAssertTrue(waitForValue(of: editor, toBe: "!let x = 1"))

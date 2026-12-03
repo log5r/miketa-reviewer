@@ -39,26 +39,26 @@ final class EditorTabsUITests: XCTestCase {
         app.launch()
         let window = UITestLaunch.workspaceWindows(of: app).firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
-        XCTAssertTrue(window.outlines[Self.outlineIdentifier].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.outlines.element(identifiedBy: Self.outlineIdentifier).waitForExistence(timeout: 5))
         return window
     }
 
     /// ツリーの相対パスの行
     @MainActor
     private func row(_ path: String, in window: XCUIElement) -> XCUIElement {
-        let row = window.outlines[Self.outlineIdentifier].descendants(matching: .any).matching(identifier: path).firstMatch
+        let row = window.outlines.element(identifiedBy: Self.outlineIdentifier).descendant(identifiedBy: path)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         return row
     }
 
     @MainActor
     private func tabBar(in window: XCUIElement) -> XCUIElement {
-        window.descendants(matching: .any).matching(identifier: Self.tabBarIdentifier).firstMatch
+        window.descendant(identifiedBy: Self.tabBarIdentifier)
     }
 
     @MainActor
     private func tab(_ path: String, in window: XCUIElement) -> XCUIElement {
-        tabBar(in: window).descendants(matching: .any).matching(identifier: "editor-tab:\(path)").firstMatch
+        tabBar(in: window).descendant(identifiedBy: "editor-tab:\(path)")
     }
 
     /// タブの数（XCUITest は `tabGroup` の中の `radioButton` を `.tab` として返す）
@@ -77,7 +77,7 @@ final class EditorTabsUITests: XCTestCase {
     /// 選択中のタブのテキストビュー（選択中でないタブのビューは階層に入らない）
     @MainActor
     private func textView(in window: XCUIElement) -> XCUIElement {
-        window.textViews.matching(identifier: Self.textViewIdentifier).firstMatch
+        window.textViews.element(identifiedBy: Self.textViewIdentifier)
     }
 
     @MainActor
@@ -188,7 +188,7 @@ final class EditorTabsUITests: XCTestCase {
         row("image.png", in: window).click()
 
         XCTAssertTrue(tab("image.png", in: window).waitForExistence(timeout: 5))
-        let notice = window.descendants(matching: .any).matching(identifier: "binary-file-notice").firstMatch
+        let notice = window.descendant(identifiedBy: "binary-file-notice")
         XCTAssertTrue(notice.waitForExistence(timeout: 5))
         XCTAssertTrue(window.buttons["Quick Look"].exists)
         XCTAssertTrue(window.buttons["Open with Default App"].exists)

@@ -30,20 +30,20 @@ final class FindAndJumpToLineUITests: XCTestCase {
         app.launch()
         let window = UITestLaunch.workspaceWindows(of: app).firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
-        XCTAssertTrue(window.outlines[Self.outlineIdentifier].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.outlines.element(identifiedBy: Self.outlineIdentifier).waitForExistence(timeout: 5))
         return (app, window)
     }
 
     @MainActor
     private func row(_ path: String, in window: XCUIElement) -> XCUIElement {
-        let row = window.outlines[Self.outlineIdentifier].descendants(matching: .any).matching(identifier: path).firstMatch
+        let row = window.outlines.element(identifiedBy: Self.outlineIdentifier).descendant(identifiedBy: path)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         return row
     }
 
     @MainActor
     private func textView(in window: XCUIElement) -> XCUIElement {
-        window.textViews.matching(identifier: Self.textViewIdentifier).firstMatch
+        window.textViews.element(identifiedBy: Self.textViewIdentifier)
     }
 
     @MainActor
@@ -104,7 +104,7 @@ final class FindAndJumpToLineUITests: XCTestCase {
         // 行番号を入れて Return（欄の初期値は全体が選ばれている）
         app.typeKey("l", modifierFlags: .command)
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
-        let field = sheet.textFields[Self.lineFieldIdentifier]
+        let field = sheet.textFields.element(identifiedBy: Self.lineFieldIdentifier)
         XCTAssertTrue(field.exists)
         XCTAssertEqual(field.value as? String, "1")
         app.typeText("3")

@@ -21,7 +21,7 @@ final class WelcomeWindowUITests: XCTestCase {
     @MainActor
     private func recentFolderRow(named name: String, in window: XCUIElement) -> XCUIElement {
         window.descendants(matching: .any)
-            .matching(identifier: Identifier.recentFolderRow)
+            .matching(exactIdentifier: Identifier.recentFolderRow)
             .matching(NSPredicate(format: "label == %@", name))
             .firstMatch
     }
@@ -35,9 +35,9 @@ final class WelcomeWindowUITests: XCTestCase {
 
         let welcome = UITestLaunch.welcomeWindow(of: app)
         XCTAssertTrue(welcome.waitForExistence(timeout: 10))
-        XCTAssertTrue(welcome.buttons[Identifier.openFolderButton].exists)
+        XCTAssertTrue(welcome.buttons.element(identifiedBy: Identifier.openFolderButton).exists)
         // 最近のフォルダの一覧は空
-        XCTAssertTrue(welcome.descendants(matching: .any)[Identifier.noRecentFolders].exists)
+        XCTAssertTrue(welcome.descendant(identifiedBy: Identifier.noRecentFolders).exists)
         XCTAssertEqual(UITestLaunch.workspaceWindows(of: app).count, 0)
     }
 

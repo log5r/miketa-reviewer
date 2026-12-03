@@ -36,7 +36,7 @@ final class WorkspaceStateUITests: XCTestCase {
         let app = launch.makeApplication()
         app.launchArguments += ["-AppleLanguages", "(en)"]
         var window = self.launch(app)
-        let navigator = window.groups[Self.navigatorIdentifier]
+        let navigator = window.groups.element(identifiedBy: Self.navigatorIdentifier)
         XCTAssertTrue(navigator.waitForExistence(timeout: 5))
 
         app.menuBars.menuBarItems["View"].click()
@@ -48,12 +48,12 @@ final class WorkspaceStateUITests: XCTestCase {
         window = self.launch(app)
         XCTAssertEqual(window.title, launch.workspaceFolderName)
         XCTAssertEqual(UITestLaunch.workspaceWindows(of: app).count, 1)
-        XCTAssertFalse(window.groups[Self.navigatorIdentifier].waitForExistence(timeout: 2))
+        XCTAssertFalse(window.groups.element(identifiedBy: Self.navigatorIdentifier).waitForExistence(timeout: 2))
 
         // 表示し直せる（隠す前の幅に戻る）
         app.menuBars.menuBarItems["View"].click()
         app.menuItems["Show Sidebar"].click()
-        XCTAssertTrue(window.groups[Self.navigatorIdentifier].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.groups.element(identifiedBy: Self.navigatorIdentifier).waitForExistence(timeout: 5))
     }
 
     /// 分割の幅を変えて終了し、再起動すると同じ幅で開く。
@@ -63,7 +63,7 @@ final class WorkspaceStateUITests: XCTestCase {
         let app = launch.makeApplication()
         app.launchArguments += ["-AppleLanguages", "(en)"]
         var window = self.launch(app)
-        let navigator = window.groups[Self.navigatorIdentifier]
+        let navigator = window.groups.element(identifiedBy: Self.navigatorIdentifier)
         XCTAssertTrue(navigator.waitForExistence(timeout: 5))
         let originalWidth = navigator.frame.width
 
@@ -77,7 +77,7 @@ final class WorkspaceStateUITests: XCTestCase {
         quit(app)
 
         window = self.launch(app)
-        let restored = window.groups[Self.navigatorIdentifier]
+        let restored = window.groups.element(identifiedBy: Self.navigatorIdentifier)
         XCTAssertTrue(restored.waitForExistence(timeout: 5))
         XCTAssertEqual(restored.frame.width, changedWidth, accuracy: 2)
     }

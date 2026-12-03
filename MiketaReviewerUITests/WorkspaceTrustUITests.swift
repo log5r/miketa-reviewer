@@ -44,7 +44,7 @@ final class WorkspaceTrustUITests: XCTestCase {
     /// 制限モードの表示
     @MainActor
     private func restrictedModeIndicator(in app: XCUIApplication) -> XCUIElement {
-        app.buttons[Self.restrictedModeIndicator]
+        app.buttons.element(identifiedBy: Self.restrictedModeIndicator)
     }
 
     /// 初めて開くと、制限モードで開くか信頼するかを選ぶ確認がウィンドウのシートで出る。
@@ -56,8 +56,8 @@ final class WorkspaceTrustUITests: XCTestCase {
 
         let sheet = trustPrompt(in: window)
         XCTAssertTrue(sheet.waitForExistence(timeout: 5), "The trust prompt should appear for a folder opened for the first time")
-        XCTAssertTrue(sheet.buttons[Button.restrictedMode].exists)
-        XCTAssertTrue(sheet.buttons[Button.trust].exists)
+        XCTAssertTrue(sheet.buttons.element(identifiedBy: Button.restrictedMode).exists)
+        XCTAssertTrue(sheet.buttons.element(identifiedBy: Button.trust).exists)
         let name = launch.workspaceFolderName
         let title = sheet.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", name, name)).firstMatch
         XCTAssertTrue(title.exists, "The prompt should name the folder")
@@ -72,7 +72,7 @@ final class WorkspaceTrustUITests: XCTestCase {
         let sheet = trustPrompt(in: window)
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
 
-        sheet.buttons[Button.trust].click()
+        sheet.buttons.element(identifiedBy: Button.trust).click()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         XCTAssertFalse(restrictedModeIndicator(in: app).exists)
         app.typeKey("q", modifierFlags: .command)
@@ -94,7 +94,7 @@ final class WorkspaceTrustUITests: XCTestCase {
         let sheet = trustPrompt(in: window)
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
 
-        sheet.buttons[Button.restrictedMode].click()
+        sheet.buttons.element(identifiedBy: Button.restrictedMode).click()
 
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         let indicator = restrictedModeIndicator(in: app)
@@ -112,7 +112,7 @@ final class WorkspaceTrustUITests: XCTestCase {
         let window = self.launch(app)
         let sheet = trustPrompt(in: window)
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
-        sheet.buttons[Button.restrictedMode].click()
+        sheet.buttons.element(identifiedBy: Button.restrictedMode).click()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         let indicator = restrictedModeIndicator(in: app)
         XCTAssertTrue(indicator.waitForExistence(timeout: 5))
@@ -120,7 +120,7 @@ final class WorkspaceTrustUITests: XCTestCase {
         indicator.click()
         let confirmation = window.sheets.firstMatch
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
-        confirmation.buttons[Button.confirmTrust].click()
+        confirmation.buttons.element(identifiedBy: Button.confirmTrust).click()
 
         XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         XCTAssertTrue(indicator.waitForNonExistence(timeout: 5), "The Restricted Mode indicator should disappear after trusting")

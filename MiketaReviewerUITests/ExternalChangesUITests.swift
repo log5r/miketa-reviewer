@@ -41,31 +41,31 @@ final class ExternalChangesUITests: XCTestCase {
         app.launch()
         let window = UITestLaunch.workspaceWindows(of: app).firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
-        XCTAssertTrue(window.outlines[Self.outlineIdentifier].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.outlines.element(identifiedBy: Self.outlineIdentifier).waitForExistence(timeout: 5))
         return window
     }
 
     /// ツリーの行をダブルクリックして固定のタブで開き、エディタに内容が出るまで待つ
     @MainActor
     private func openInTab(_ path: String, expecting contents: String, in window: XCUIElement) -> XCUIElement {
-        let row = window.outlines[Self.outlineIdentifier].descendants(matching: .any).matching(identifier: path).firstMatch
+        let row = window.outlines.element(identifiedBy: Self.outlineIdentifier).descendant(identifiedBy: path)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.doubleClick()
         XCTAssertTrue(tab(path, in: window).waitForExistence(timeout: 5))
-        let editor = window.textViews.matching(identifier: Self.textViewIdentifier).firstMatch
+        let editor = window.textViews.element(identifiedBy: Self.textViewIdentifier)
         XCTAssertTrue(waitForValue(of: editor, toBe: contents))
         return editor
     }
 
     @MainActor
     private func tab(_ path: String, in window: XCUIElement) -> XCUIElement {
-        window.descendants(matching: .any).matching(identifier: Self.tabBarIdentifier).firstMatch
-            .descendants(matching: .any).matching(identifier: "editor-tab:\(path)").firstMatch
+        window.descendant(identifiedBy: Self.tabBarIdentifier)
+            .descendant(identifiedBy: "editor-tab:\(path)")
     }
 
     @MainActor
     private func banner(_ identifier: String, in window: XCUIElement) -> XCUIElement {
-        window.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        window.descendant(identifiedBy: identifier)
     }
 
     /// 末尾に `text` を打ち、エディタに出るまで待つ

@@ -26,7 +26,7 @@ final class FileTreeUITests: XCTestCase {
         app.launch()
         let window = UITestLaunch.workspaceWindows(of: app).firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
-        let outline = window.outlines[Self.outlineIdentifier]
+        let outline = window.outlines.element(identifiedBy: Self.outlineIdentifier)
         XCTAssertTrue(outline.waitForExistence(timeout: 5))
         return outline
     }
@@ -34,7 +34,7 @@ final class FileTreeUITests: XCTestCase {
     /// 相対パスの行
     @MainActor
     private func row(_ path: String, in outline: XCUIElement) -> XCUIElement {
-        outline.descendants(matching: .any).matching(identifier: path).firstMatch
+        outline.descendant(identifiedBy: path)
     }
 
     /// 行を選び、→ キーで展開する（モデルを通して展開し、子を読んでから行が入る）
