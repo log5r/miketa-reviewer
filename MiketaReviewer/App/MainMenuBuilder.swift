@@ -1,4 +1,5 @@
 import AppKit
+import DiffCore
 
 /// メインメニューをコードで組み立てる（設計書 2.1、NFR-08）。
 ///
@@ -320,6 +321,11 @@ struct MainMenuBuilder {
         menu.addItem(
             title: String(localized: "Wrap Lines", comment: "View menu item that toggles line wrapping in the editor"),
             action: #selector(CodeTextView.toggleLineWrapping(_:)), key: "l", modifiers: [.command, .control, .shift]
+        )
+        // 受け手は応答チェーン上の差分ビュー（T42。設計書 8.2）。題名は差分ビューの検証が今のレイアウトに合わせて変える
+        menu.addItem(
+            title: DiffPresentation.toggleLayoutTitle(current: .sideBySide),
+            action: #selector(DiffViewController.toggleDiffLayout(_:))
         )
         menu.addItem(.separator())
         // 明示的に置くと、AppKit は同じ項目を足さず、タイトル（フルスクリーンにする／解除する）を状態に合わせて変える

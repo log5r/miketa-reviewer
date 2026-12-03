@@ -4,8 +4,9 @@ import AppKit
 ///
 /// 項目は左から次の順に並べる。
 /// 1. サイドバーの切り替え（標準の項目）と、サイドバーの区切り（`NSTrackingSeparatorToolbarItem`）
-/// 2. 状態の表示（`statusItemIdentifiers`）。制限モードの表示（T05）。Git とエージェントの項目（フェーズ 2・3）もここに足す
-/// 3. インスペクタの区切りと切り替え（標準の項目）。インスペクタがあるときだけ
+/// 2. 差分のレイアウトの切り替え（T42。差分ビューを見せている間だけ出す）
+/// 3. 状態の表示（`statusItemIdentifiers`）。制限モードの表示（T05）。Git とエージェントの項目（フェーズ 2・3）もここに足す
+/// 4. インスペクタの区切りと切り替え（標準の項目）。インスペクタがあるときだけ
 ///
 /// 標準の切り替えの項目は、target を nil にして `toggleSidebar(_:)`／`toggleInspector(_:)` を送る。
 /// 表示メニューの項目と同じセレクタである（設計書 2.1）。
@@ -19,6 +20,8 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
     static let restrictedModeItemIdentifier = NSToolbarItem.Identifier("restrictedMode")
     /// 制限モードの表示のボタンの識別子（NFR-09）
     static let restrictedModeAccessibilityIdentifier = "toolbar-restricted-mode"
+    /// 差分のレイアウトの切り替え（仕様 3.1、設計書 8.2）
+    static let diffLayoutItemIdentifier = NSToolbarItem.Identifier("diffLayout")
 
     let toolbar: NSToolbar
     /// インスペクタの切り替えと区切りを置くか
@@ -43,7 +46,7 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
     /// 並べる項目（左から）。
     var itemIdentifiers: [NSToolbarItem.Identifier] {
         var identifiers: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
-        let trailing = statusItemIdentifiers + (hasInspector ? [.inspectorTrackingSeparator, .toggleInspector] : [])
+        let trailing = [Self.diffLayoutItemIdentifier] + statusItemIdentifiers + (hasInspector ? [.inspectorTrackingSeparator, .toggleInspector] : [])
         if !trailing.isEmpty {
             identifiers.append(.flexibleSpace)
             identifiers += trailing
@@ -71,9 +74,40 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
         switch itemIdentifier {
         case Self.restrictedModeItemIdentifier:
             Self.makeRestrictedModeItem()
+        case Self.diffLayoutItemIdentifier:
+            Self.makeDiffLayoutItem()
         default:
             nil
         }
+    }
+
+    // MARK: - 差分のレイアウトの切り替え（仕様 3.1、DF-01）
+
+    /// 差分のレイアウトの切り替えの項目。ツールバーにまだ入っていなければ nil
+    var diffLayoutItem: NSToolbarItem? {
+        toolbar.items.first { $0.itemIdentifier == Self.diffLayoutItemIdentifier }
+    }
+
+    /// 差分のレイアウトの切り替えを出すか隠す。中央に差分ビューを見せたとき・隠したときに呼ぶ（T43）
+    func setDiffLayoutItemVisible(_ visible: Bool) {
+        diffLayoutItem?.isHidden = !visible
+    }
+
+    /// 差分のレイアウトの切り替え。表示メニューの項目と同じセレクタを、target を nil にしてレスポンダチェーンへ送る。
+    /// 画像の項目なので AppKit が自動で検証し、有効・無効とヘルプタグ（次に切り替える先）は差分ビューの `validateToolbarItem(_:)` が決める。
+    /// 差分ビューを見せるまで隠しておく
+    static func makeDiffLayoutItem() -> NSToolbarItem {
+        let label = DiffPresentation.layoutToolbarLabel
+        let item = NSToolbarItem(itemIdentifier: diffLayoutItemIdentifier)
+        item.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: label)
+        item.label = label
+        item.paletteLabel = label
+        item.toolTip = label
+        item.isBordered = true
+        item.target = nil
+        item.action = #selector(DiffViewController.toggleDiffLayout(_:))
+        item.isHidden = true
+        return item
     }
 
     // MARK: - 制限モードの表示（仕様 WS-07）
