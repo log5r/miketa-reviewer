@@ -14,6 +14,8 @@ import os
 /// 中央のタブ（`EditorTabsViewController`。設計書 2.3）はタブがあるときだけ中央の領域に載せる。
 /// タブを移るコマンド（ウインドウ > 前の／次のタブを選択）はここで受ける（フォーカスがツリーにあっても届くように）。
 ///
+/// クイックオープン（ファイル > クイックオープン…、⇧⌘O。T20）のパネルもここで持つ。制限モードでも使える。
+///
 /// 信頼の状態（WS-07）も `prepare()` で読み、制限モードの表示を当てる。記録がなければ、ウィンドウが画面に出てから
 /// 確認をシートで出す（`requestTrustDecisionIfNeeded()`。設計書 2.2）。
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
@@ -218,6 +220,25 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         session.documents.documents.count >= 2
     }
 
+    // MARK: - クイックオープン（NAV-01、設計書 2.5）
+
+    /// クイックオープンのパネル。最初に出すときに作る
+    private(set) var quickOpenController: QuickOpenPanelController?
+
+    private var quickOpen: QuickOpenPanelController {
+        if let quickOpenController { return quickOpenController }
+        let controller = QuickOpenPanelController(session: session)
+        quickOpenController = controller
+        return controller
+    }
+
+    /// ファイル > クイックオープン…（⇧⌘O）。パネルを出す。出していれば入力を全選択し直す。
+    /// ワークスペースのウィンドウがなければ受け手がいないので、項目は無効になる
+    @objc func showQuickOpen(_ sender: Any?) {
+        guard let window else { return }
+        quickOpen.show(over: window)
+    }
+
     // MARK: - 信頼確認と制限モード（WS-07、設計書 2.2）
 
     /// 確認を出す必要がある（未確認のまま、まだ確認を出していない）
@@ -332,6 +353,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         editorTabs.stopObserving()
         trustObservation?.cancel()
         trustObservation = nil
+        quickOpenController?.dismiss(restoringFocus: false)
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
         stateKeeper.saveNow()
         onClose?(self)

@@ -109,6 +109,11 @@ struct MainMenuBuilder {
             action: #selector(AppDelegate.openFolder(_:)), key: "o"
         )
         menu.addSubmenuItem(openRecentMenu)
+        // 受け手はワークスペースのウィンドウ（T20）。Xcode の「Open Quickly…」と同じ置き場とキー。⌘P は印刷（仕様 3.1）
+        menu.addItem(
+            title: QuickOpenStrings.menuTitle,
+            action: #selector(WorkspaceWindowController.showQuickOpen(_:)), key: "o", modifiers: [.command, .shift]
+        )
         menu.addItem(.separator())
         // 受け手はワークスペースのウィンドウ。制限モード（未確認を含む）のときだけ有効（WS-07、設計書 2.2）。
         // 使う機会が少ないので、ショートカットは付けない

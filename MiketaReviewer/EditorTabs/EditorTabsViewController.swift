@@ -24,6 +24,8 @@ final class EditorTabsViewController: NSViewController {
     private var observationTask: Task<Void, Never>?
     /// 最後に知らせた「タブがあるか」
     private var hadTabs: Bool?
+    /// 処理したエディタへのフォーカスの求め（`OpenDocuments.editorFocusRequest`）の番号
+    private var handledFocusSerial: UInt64 = 0
 
     init(documents: OpenDocuments, settings: AppSettings, locator: WorkspaceFileLocator, commands: FileCommandEnvironment) {
         self.documents = documents
@@ -92,6 +94,7 @@ final class EditorTabsViewController: NSViewController {
                     _ = document.isPreview
                 }
                 _ = documents.selected
+                _ = documents.editorFocusRequest?.serial
                 return documents.documents.count
             }) {
                 guard let self else { return }
@@ -159,6 +162,15 @@ final class EditorTabsViewController: NSViewController {
             },
             selectedID: documents.selected.map(ObjectIdentifier.init)
         )
+        applyFocusRequest()
+    }
+
+    /// クイックオープンから開いたタブのエディタへフォーカスを移す（T20、設計書 2.5）。
+    /// エディタがまだなければ（読み込み中、ビューを作る前）、出したときに移す
+    private func applyFocusRequest() {
+        guard let request = documents.editorFocusRequest, request.serial != handledFocusSerial else { return }
+        handledFocusSerial = request.serial
+        documentViewController(for: request.document)?.focusContentWhenReady()
     }
 
     private func makeDocumentViewController(for document: OpenDocument) -> DocumentViewController {

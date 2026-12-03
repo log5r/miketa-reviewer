@@ -53,6 +53,8 @@ final class DocumentViewController: NSViewController {
     private var observationTask: Task<Void, Never>?
     /// 制御しているクイックルックのパネル
     private var controlledPreviewPanel: QLPreviewPanel?
+    /// 中身（エディタか案内）を出したら、それを最初の応答者にする（クイックオープンから開いたとき。T20）
+    private(set) var wantsContentFocus = false
 
     init(
         document: OpenDocument,
@@ -119,6 +121,11 @@ final class DocumentViewController: NSViewController {
         restoreViewStateIfNeeded()
     }
 
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        applyContentFocusIfNeeded()
+    }
+
     /// 文書の中身と名前の変化を購読する。購読はこのビューコントローラの寿命に結び付ける
     private func observeDocument() {
         let document = document
@@ -151,6 +158,24 @@ final class DocumentViewController: NSViewController {
         }
         self.presentation = presentation
         editor?.textView.setAccessibilityLabel(document.name)
+        applyContentFocusIfNeeded()
+    }
+
+    // MARK: - フォーカス（T20）
+
+    /// 中身を出したら、それを最初の応答者にする。もう出ていれば、すぐに移す
+    func focusContentWhenReady() {
+        wantsContentFocus = true
+        applyContentFocusIfNeeded()
+    }
+
+    /// 求めがあり、ウィンドウに載っていて、エディタか案内を出していれば、フォーカスを移す（読み込み中は待つ）
+    private func applyContentFocusIfNeeded() {
+        guard wantsContentFocus, isViewLoaded, let window = view.window else { return }
+        let target: NSView? = editor?.superview != nil ? editor?.textView : noticeView
+        guard let target else { return }
+        wantsContentFocus = false
+        window.makeFirstResponder(target)
     }
 
     /// 入れる所の中身を `content` だけにする
