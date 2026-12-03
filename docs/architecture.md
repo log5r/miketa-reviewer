@@ -479,12 +479,12 @@ extension WorkspaceSession {
 | 複製 | 同上 | ⌘D（Finder と同じ） | `duplicateFileItems(_:)` | 対象が 1 つ以上 |
 | ゴミ箱に入れる | 同上 | なし（ツリーでは ⌘⌫） | `moveFileItemsToTrash(_:)` | 対象が 1 つ以上 |
 
-- どれも、ウィンドウにシートが出ている間は無効にする（確認のシートの ⌘D「保存しない」などと重ねない）。⌘⌫ と Return はテキスト編集のキーなので、メインメニューのキー等価にせず、`FileTreeOutlineView` の `keyDown` で受ける（2.1。⌘↓ と同じ形）。
+- どれも、ウィンドウにシートが出ている間と、前のファイル操作が終わるまでの間は無効にする（確認のシートの ⌘D「保存しない」などと重ねない）。⌘⌫ と Return はテキスト編集のキーなので、メインメニューのキー等価にせず、`FileTreeOutlineView` の `keyDown` で受ける（2.1。⌘↓ と同じ形）。
 - ファイルメニューは、先頭に「新規ファイル」「新規フォルダ」（Finder と Xcode と同じく「開く…」の前）、「クイックルック」の後に区切りを置いて「名前を変更」「複製」「ゴミ箱に入れる」。コンテキストメニューは「タブで開く」、「Finder に表示」「クイックルック」、「新規ファイル」「新規フォルダ」、「名前を変更」「複製」「ゴミ箱に入れる」、「パスをコピー」「相対パスをコピー」の順に区切る。行のない場所のコンテキストメニューは「新規ファイル」「新規フォルダ」だけで、ルートに作る。
 - 作る場所: 対象（2.5 のコマンドの対象）の先頭がフォルダ（展開できる項目）ならその中、ファイルならその親、対象がなければルート。閉じているフォルダの中に作るときは、モデルでそのフォルダを展開する。
 - 新規作成は、作ってから名前を編集する（Finder の「新規フォルダ」と同じ）。既定の名前（「名称未設定ファイル」「名称未設定フォルダ」）で作り、監視の経路でその行が届いたら、選んで名前の編集を始める。届くまでの間に利用者が選択を変えたら、編集は始めない。名前を決めてから作る形（行を仮に差し込む）は、データソースが写しから答える規則（上の「差と UI」）の外の行を作ることになるので採らない。Esc で編集をやめると、既定の名前のまま残る（Finder と同じ）。
 - 名前の編集: 標準の `NSTextField`（セルの名前の欄）をその間だけ編集できるようにし、最初の応答者にする。ファイルは拡張子を除いた部分（`FileNameRules.baseNameRange(of:isDirectory:)`）を選び、フォルダは全体を選ぶ（Finder の慣習）。Return と Tab と欄の外のクリックで確定、Esc（`cancelOperation:`）で取り消す。クリックで名前の編集は始めない（シングルクリックのプレビューと重ねない）。編集中の欄の VoiceOver のラベルは「名前」。編集中の行がモデルの更新で作り直されそうなとき（`reload`）は、その行の作り直しを編集の後に回す。行が消えたら編集をやめる。
-- 確定したら `renameItem(at:to:)` を呼び、成功したら新しいパスの行が監視から届いたときに選ぶ（Finder と同じく選んだままにする）。複製も、届いた複製の行を選ぶ。失敗（不正な名前、名前の衝突、権限など）はシートで知らせ、閉じたら入力した名前のまま編集をやり直す。
+- 確定したら `renameItem(at:to:)` を呼び、成功したら新しいパスの行が監視から届いたときに選ぶ（Finder と同じく選んだままにする）。複製も、届いた複製の行を選ぶ。失敗（不正な名前、名前の衝突、権限など）はシートで知らせ、閉じたら入力した名前のまま編集をやり直す。空の名前で確定したときと、名前を変えずに確定したときは、取り消しと同じく元の名前に戻す（Finder と同じ）。
 - ゴミ箱に入れる: 確かめない（Finder と同じ）。`unsavedDocuments(affectedBy:)` が空でなければだけ、シートで確かめる（「ゴミ箱に入れる」が既定、「キャンセル」が Esc。NFR-06）。項目ごとに移し、失敗したらシートで知らせて残りをやめる。
 - 確認と失敗の知らせは `FileOperationPrompting`（アプリのプロトコル。`FileCommandEnvironment` が持つ）の裏に置き、ユニットテストは偽物を渡す。文言は `ErrorPresenter.content(forFileOperation:name:error:)`。
 
@@ -1002,6 +1002,7 @@ public struct CoalescingPolicy: Sendable { public var quietPeriod: Duration; pub
 - `moveItem` は名前変更と移動を兼ね、`FileManager.moveItem` で行う。移動先が既にあれば失敗し（`CocoaError` の 516）、大文字小文字を区別しないボリュームでも大文字小文字だけの名前変更は成功する（どちらも実機）。結果の `PathMove` の `relocated(_:)` で、開いている文書のパスを付け替える。フォルダの名前変更では、配下の文書すべてがこれで付け替わる（3.4、仕様 FT-02）。ツリーへの反映は監視の経路で行う（3.4）。
 - `copyItem` は `FileManager.copyItem` で行い、ディレクトリは配下ごと複製する。移動先が既にあれば失敗する（実機）。`createDirectory` も既存のものを上書きしない。新規ファイルは `writeFile(_:to:precondition: .absent)` で作る。
 - `trashItem` は `FileManager.trashItem` で行い、値を返さない（アンドゥの FT-12 は P1）。ゴミ箱の中の移動先の URL は、`LocalWorkspaceHost` の具体型の入口だけが返す（テストの後片付けで、名前を推測せずにその項目だけを消すため）。ゴミ箱に移したファイルの文書は、監視の経路で「ディスク上にない」状態になる（T13）。
+- `LocalWorkspaceHost(folder:trashDirectory:)` に `trashDirectory` を渡すと、`trashItem` と `moveToTrash(at:)` はユーザーのゴミ箱の代わりにそのディレクトリへ移す（同じ名前があれば名前の後ろに UUID を足す）。アプリのユニットテストと UI テスト（10.2 の `-MiketaTrashDirectory`）が、ユーザーのゴミ箱に項目を残さないためである（T14）。既定は nil（ゴミ箱）。
 - 複数選択の操作は、呼び出し側が 1 項目ずつ呼ぶ。ホストはまとめた操作を持たない。
 - 名前の検証（空、`/` を含む、`.` と `..`、UTF-8 で 255 バイト超、兄弟との衝突）と、複製の名前の付け方は、`WorkspaceKit` の純粋関数にする（T14）。衝突の判定は `namesAreCaseSensitive(in:)` の結果に従い、自分自身の大文字小文字だけの変更は衝突としない。複製の名前に付ける語（「のコピー」など）はユーザーに見える文字列なので、アプリが引数で渡す（9 章）。最後の判定はホストの上書きしない操作が行い、検証の後に作られたものとの衝突は `itemExists` で返る。
 
@@ -2074,12 +2075,13 @@ struct SyntaxTheme {
 | `-MiketaTrustWorkspaces` | `YES` / `NO` | `YES` なら、開くフォルダをすべて信頼済みとして扱う（2.2 の `.assumeTrusted`）。確認を出さず、信頼の記録を読み書きしない | T05 |
 | `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダ（2.2）を、ユーザーの最近使った項目（`NSDocumentController`）でなく、そのファイルに読み書きする。中身はフォルダの絶対パスの JSON の配列（新しい順）。ファイルがなければ空の一覧 | T04 |
 | `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピー（FT-05）などで、一般のペーストボードの代わりにその名前のペーストボードに書く。UI テストがユーザーのクリップボードに触れないため | T08 |
+| `-MiketaTrashDirectory` | 絶対パス（ディレクトリ） | ファイルの「ゴミ箱に入れる」（T14）で、ユーザーのゴミ箱の代わりにそのディレクトリへ移す（3.5 の `LocalWorkspaceHost(folder:trashDirectory:)`）。UI テストがユーザーのゴミ箱に項目を残さないため。ゴミ箱に入れる UI テストだけが渡す | T14 |
 
 - システムの検索ペーストボード（`NSPasteboard.Name.find`）はユーザーのすべてのアプリで共有され、`NSTextFinder` には別のペーストボードを使わせる API がない。そのため、ユニットテストは検索バーを出さず、検索・置換・「選択部分を検索に使用」を実行しない（メニューの構成、標準の検証、置換と同じ編集の経路を確かめる。ウィンドウの段で受ける経路は、検索ペーストボードに書かない「検索バーを隠す」で確かめる）。UI テストは検索バーを出す（同じ内容が書き込まれるだけ）が、検索欄と置換欄には入力しない。検索と置換の結果は手で確かめる（T19）。
 - 設定ウィンドウ（2.3）が書くもの（設定の値、最後のペイン、ウィンドウの位置）はすべて `AppServices.userDefaults` に入るので、UI テストでは `-MiketaUserDefaultsPath` のファイルに書かれる。ユニットテストは設定ウィンドウを画面に出さずに作り、大きさの変化はアニメーションなしで確かめ（`animatesResize: false`）、外観の適用（`AppearanceController`）にはホストの `NSApp.appearance` を変えない偽物を渡す。設定の変化が開いているエディタに届くことは、実時間で待たずに、メインアクターを譲る回数の上限で待って確かめる。
 - `UITestLaunch` は既定で `-MiketaTrustWorkspaces YES` を付け、信頼確認で止まらないようにする。信頼確認を確かめる UI テストだけが外す。
 - UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。また、ユーザーのログインシェルと rc を実行しないよう `-MiketaResolveShellEnvironment NO` を渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。`UITestLaunch` は `-MiketaRecentFoldersFile` を常に渡し、ユーザーの最近使った項目に記録させない。最近のフォルダから開くテストは、このファイルに一覧を書いてから起動する。
-- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、最近のフォルダはメモリの上だけに置き（2.2）、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。信頼の扱い（`WorkspaceTrustPolicy`、2.2）には、`.assumeTrusted` か、テストごとの一時ディレクトリの `WorkspaceTrustStore` と画面に出さない偽の確認を渡す（確認のシートを出さない）。
+- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、最近のフォルダはメモリの上だけに置き（2.2）、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。信頼の扱い（`WorkspaceTrustPolicy`、2.2）には、`.assumeTrusted` か、テストごとの一時ディレクトリの `WorkspaceTrustStore` と画面に出さない偽の確認を渡す（確認のシートを出さない）。ゴミ箱に入れるテストのホストには、テストごとの一時ディレクトリを `trashDirectory` に渡す（ユーザーのゴミ箱に触れない。T14）。ファイル操作の確認と失敗の知らせ（2.5 の `FileOperationPrompting`）には、画面に出さない偽物を渡す。
 
 ### 10.3 性能
 
