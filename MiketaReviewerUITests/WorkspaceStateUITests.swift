@@ -70,7 +70,8 @@ final class WorkspaceStateUITests: XCTestCase {
         let splitter = window.splitters.firstMatch
         XCTAssertTrue(splitter.waitForExistence(timeout: 5))
         let start = splitter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 120, dy: 0)))
+        // macOS では press(forDuration:thenDragTo:) はドラッグにならない（分割の線もタイトルバーも動かなかった）。押したまま動かすのは click の方
+        start.click(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 120, dy: 0)))
         let changedWidth = navigator.frame.width
         XCTAssertGreaterThan(abs(changedWidth - originalWidth), 40, "Dragging the divider should change the sidebar width")
         quit(app)
