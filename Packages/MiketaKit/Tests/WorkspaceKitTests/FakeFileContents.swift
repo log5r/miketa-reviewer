@@ -56,6 +56,37 @@ final class FakeFileContents: FileContentAccessing {
         state.withLock { $0.files[WorkspacePath(path)!] = nil }
     }
 
+    /// `source` 自身と配下のファイルを `destination` へ動かす（スタンプは変えない。`rename(2)` と同じ）
+    func move(_ source: WorkspacePath, to destination: WorkspacePath) {
+        state.withLock { state in
+            for path in state.files.keys where path.isSelfOrDescendant(of: source) {
+                let target = path.replacingPrefix(source, with: destination)!
+                state.files[target] = state.files.removeValue(forKey: path)
+                state.modificationSeconds[target] = state.modificationSeconds.removeValue(forKey: path)
+            }
+        }
+    }
+
+    /// `source` 自身と配下のファイルを `destination` へ写す
+    func copy(_ source: WorkspacePath, to destination: WorkspacePath) {
+        state.withLock { state in
+            for path in state.files.keys where path.isSelfOrDescendant(of: source) {
+                let target = path.replacingPrefix(source, with: destination)!
+                state.files[target] = state.files[path]
+                state.modificationSeconds[target] = state.modificationSeconds[path]
+            }
+        }
+    }
+
+    /// `path` 自身と配下のファイルを消す
+    func removeItems(under path: WorkspacePath) {
+        state.withLock { state in
+            for key in state.files.keys where key.isSelfOrDescendant(of: path) {
+                state.files[key] = nil
+            }
+        }
+    }
+
     /// ファイルの今の中身。なければ nil
     func data(at path: String) -> Data? {
         state.withLock { $0.files[WorkspacePath(path)!] }

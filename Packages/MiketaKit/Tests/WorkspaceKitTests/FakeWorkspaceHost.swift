@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import WorkspaceKit
 
-/// テスト用のメモリ上のホスト。一覧と監視だけを実装し、ほかの操作は失敗させる。
+/// テスト用のメモリ上のホスト。一覧、監視、ファイル操作（T14。一覧と内容の両方を変える）を実装する。
 /// ファイルの内容（`fileContents`）を渡したときは、読み書きとスタンプをそれに任せる（T13）。
 ///
 /// 一覧の呼び出しを記録し、指定したパスの一覧を止めておける（`hold(_:)`、`release(_:)`）。
@@ -336,28 +336,123 @@ final class FakeWorkspaceHost: WorkspaceHost {
 
     func writeFile(_ data: Data, to path: WorkspacePath, precondition: WritePrecondition) async throws -> FileStamp {
         guard let fileContents else { throw WorkspaceError.permissionDenied(path) }
-        return try await fileContents.writeFile(data, to: path, precondition: precondition)
+        let stamp = try await fileContents.writeFile(data, to: path, precondition: precondition)
+        // 新しく作ったファイルは一覧にも出す（T14 の新規ファイル）
+        if state.withLock({ $0.directories[path.parent ?? .root]?[path.name] == nil }) {
+            add(FileEntry(path: path, kind: .file, stamp: stamp))
+        }
+        return stamp
     }
 
     func stamp(at path: WorkspacePath) async throws -> FileStamp? {
         try await fileContents?.stamp(at: path)
     }
 
+    // MARK: - FileManaging（T14）
+
+    /// ファイル操作の記録
+    enum Operation: Equatable {
+        case createDirectory(WorkspacePath)
+        case move(WorkspacePath, WorkspacePath)
+        case copy(WorkspacePath, WorkspacePath)
+        case trash(WorkspacePath)
+    }
+
+    private let managing = Mutex(ManagingState())
+
+    private struct ManagingState {
+        var operations: [Operation] = []
+        var failures: [WorkspacePath: WorkspaceError] = [:]
+        var caseSensitive = false
+        /// 次の操作の直前に呼ぶ（検証の後に同じ名前が作られた、などを模す）
+        var beforeNextOperation: (@Sendable () -> Void)?
+    }
+
+    /// 成功したファイル操作（呼ばれた順）
+    var operations: [Operation] { managing.withLock { $0.operations } }
+
+    /// ボリュームが大文字小文字を区別するか（既定は区別しない。macOS の既定の APFS と同じ）
+    var namesAreCaseSensitive: Bool {
+        get { managing.withLock { $0.caseSensitive } }
+        set { managing.withLock { $0.caseSensitive = newValue } }
+    }
+
+    /// `path` を対象にした操作を失敗させる（ゴミ箱の操作は元、ほかは移動先・作成先のパス）
+    func setOperationFailure(_ error: WorkspaceError?, for path: String) {
+        managing.withLock { $0.failures[WorkspacePath(path)!] = error }
+    }
+
+    /// 次の操作の直前に 1 回だけ呼ぶ
+    func beforeNextOperation(_ action: @escaping @Sendable () -> Void) {
+        managing.withLock { $0.beforeNextOperation = action }
+    }
+
+    private func perform(_ operation: Operation, failurePath: WorkspacePath) throws {
+        let action = managing.withLock { state in
+            let action = state.beforeNextOperation
+            state.beforeNextOperation = nil
+            return action
+        }
+        action?()
+        if let failure = managing.withLock({ $0.failures[failurePath] }) { throw failure }
+    }
+
+    private func exists(_ path: WorkspacePath) -> Bool {
+        state.withLock { state in
+            guard let parent = path.parent else { return true }
+            let caseSensitive = managing.withLock { $0.caseSensitive }
+            return state.directories[parent]?.keys.contains {
+                FileNameRules.namesCollide($0, path.name, caseSensitive: caseSensitive)
+            } ?? false
+        }
+    }
+
     func createDirectory(at path: WorkspacePath) async throws {
-        throw WorkspaceError.permissionDenied(path)
+        try perform(.createDirectory(path), failurePath: path)
+        guard !exists(path) else { throw WorkspaceError.itemExists(path) }
+        addDirectory(path.description)
+        managing.withLock { $0.operations.append(.createDirectory(path)) }
     }
 
     func moveItem(at source: WorkspacePath, to destination: WorkspacePath) async throws -> PathMove {
-        throw WorkspaceError.permissionDenied(source)
+        try perform(.move(source, destination), failurePath: destination)
+        guard state.withLock({ $0.directories[source.parent ?? .root]?[source.name] }) != nil else {
+            throw WorkspaceError.itemNotFound(source)
+        }
+        // 大文字小文字だけの名前変更は成功する（設計 3.5）
+        let caseOnly = source.parent == destination.parent && FileNameRules.namesCollide(source.name, destination.name, caseSensitive: false)
+        if !caseOnly, exists(destination) { throw WorkspaceError.itemExists(destination) }
+        move(source.description, to: destination.description)
+        fileContents?.move(source, to: destination)
+        managing.withLock { $0.operations.append(.move(source, destination)) }
+        return PathMove(source: source, destination: destination)
     }
 
     func copyItem(at source: WorkspacePath, to destination: WorkspacePath) async throws {
-        throw WorkspaceError.permissionDenied(source)
+        try perform(.copy(source, destination), failurePath: destination)
+        guard let entry = state.withLock({ $0.directories[source.parent ?? .root]?[source.name] }) else {
+            throw WorkspaceError.itemNotFound(source)
+        }
+        guard !exists(destination) else { throw WorkspaceError.itemExists(destination) }
+        add(FileEntry(path: destination, kind: entry.kind, stamp: entry.stamp))
+        if entry.kind == .directory {
+            state.withLock { state in
+                if state.directories[destination] == nil { state.directories[destination] = [:] }
+            }
+        }
+        fileContents?.copy(source, to: destination)
+        managing.withLock { $0.operations.append(.copy(source, destination)) }
     }
 
     func trashItem(at path: WorkspacePath) async throws {
-        throw WorkspaceError.permissionDenied(path)
+        try perform(.trash(path), failurePath: path)
+        guard state.withLock({ $0.directories[path.parent ?? .root]?[path.name] }) != nil else {
+            throw WorkspaceError.itemNotFound(path)
+        }
+        remove(path.description)
+        fileContents?.removeItems(under: path)
+        managing.withLock { $0.operations.append(.trash(path)) }
     }
 
-    func namesAreCaseSensitive(in directory: WorkspacePath) async throws -> Bool { false }
+    func namesAreCaseSensitive(in directory: WorkspacePath) async throws -> Bool { namesAreCaseSensitive }
 }

@@ -66,4 +66,6 @@ public enum WorkspaceError: Error, Equatable, Sendable {
     case watchUnavailable
     /// ほかのファイルシステムのエラー（容量不足、読み取り専用など）。値は `errno`
     case fileSystemFailed(WorkspacePath, errno: Int32)
+    /// 名前の検証に当たらない（T14。設計 3.5）
+    case invalidName(FileNameProblem)
 }

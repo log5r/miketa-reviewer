@@ -209,6 +209,44 @@ public final class OpenDocuments: FileOpenRequestHandling {
         }
     }
 
+    // MARK: - 名前変更・移動（T14、T15。設計 2.5、3.4）
+
+    /// `paths` のどれか自身か配下を開いている文書（タブの並び順）
+    public func documents(affectedBy paths: some Sequence<WorkspacePath>) -> [OpenDocument] {
+        let paths = Array(paths)
+        return documents.filter { document in paths.contains { document.path.isSelfOrDescendant(of: $0) } }
+    }
+
+    /// アプリ内の名前変更・移動の結果で、開いている文書のパスを付け替える。付け替えた文書を返す。
+    ///
+    /// - 同じオブジェクトのまま `path` を変えるので、タブ、エディタ、未保存の状態、アンドゥの履歴は残る
+    /// - 付け替えた文書は、新しいパスでディスクと照合し直す（元のパスの変化で `.missing` になっていても `.present` に戻る）。
+    ///   読み込み中の文書は、新しいパスで読み直す
+    /// - 移動先を開いていた別の文書（ディスク上にない古いタブ）は、未保存の変更がなければ閉じる（同じパスのタブを 2 つにしない）
+    /// - 動かす前の保存の待ちは呼び出し側（`WorkspaceSession.moveItem(at:to:)`）が行う
+    @discardableResult
+    public func relocate(for move: PathMove) -> [OpenDocument] {
+        let moving = documents.filter { move.relocated($0.path) != nil }
+        guard !moving.isEmpty else { return [] }
+        let destinations = Set(moving.compactMap { move.relocated($0.path) })
+        let stale = documents.filter { document in
+            destinations.contains(document.path) && !moving.contains { $0 === document }
+        }
+        for document in stale where !document.hasUnsavedChanges && !document.isSaving {
+            close(document)
+        }
+        for document in moving {
+            guard let destination = move.relocated(document.path) else { continue }
+            document.path = destination
+            if case .loading = document.content {
+                load(document)
+            } else {
+                requestDiskCheck(document)
+            }
+        }
+        return moving
+    }
+
     private func contains(_ document: OpenDocument) -> Bool {
         documents.contains { $0 === document }
     }
