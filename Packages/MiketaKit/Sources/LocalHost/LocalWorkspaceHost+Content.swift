@@ -20,7 +20,7 @@ extension LocalWorkspaceHost {
             guard Int64(before.st_size) <= maxSize else {
                 throw WorkspaceError.fileTooLarge(path, size: Int64(before.st_size))
             }
-            let data = try readAll(fd, expectedSize: Int(before.st_size), path: path)
+            let data = try readAll(fd, expectedSize: Int(before.st_size), maxSize: maxSize, path: path)
             let after = try fileStatus(fd, path: path)
             let stamp = POSIXSupport.stamp(of: after)
             // 同じファイル記述子の 2 回の fstat が一致し、読んだ量がサイズと一致すれば、内容とスタンプは同じ時点のもの
@@ -207,7 +207,8 @@ extension LocalWorkspaceHost {
         return info
     }
 
-    private func readAll(_ fd: Int32, expectedSize: Int, path: WorkspacePath) throws -> Data {
+    /// 先頭から末尾まで読む。読んでいる間に伸びて `maxSize` を超えたら、その時点でやめて `fileTooLarge` を投げる
+    func readAll(_ fd: Int32, expectedSize: Int, maxSize: Int64, path: WorkspacePath) throws -> Data {
         guard lseek(fd, 0, SEEK_SET) == 0 else { throw POSIXSupport.error(errno, path: path) }
         var data = Data(capacity: expectedSize)
         let chunkSize = 1 << 20
@@ -220,6 +221,10 @@ extension LocalWorkspaceHost {
             }
             if count == 0 { break }
             data.append(buffer, count: count)
+            if Int64(data.count) > maxSize {
+                let current = (try? fileStatus(fd, path: path)).map { Int64($0.st_size) } ?? 0
+                throw WorkspaceError.fileTooLarge(path, size: max(Int64(data.count), current))
+            }
             if data.count % (16 << 20) < chunkSize { try Task.checkCancellation() }
         }
         return data

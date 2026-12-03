@@ -210,6 +210,25 @@ struct LocalWorkspaceHostFileTests {
         }
     }
 
+    /// 最初の `fstat` より後にファイルが伸びても、上限を超えた時点で読むのをやめる
+    @Test func stopsReadingWhenFileGrowsPastLimit() throws {
+        let dir = try TemporaryDirectory()
+        let size = 3 << 20
+        dir.write("growing.log", String(repeating: "x", count: size))
+        let host = try dir.makeHost()
+        let fd = open(dir.path + "/growing.log", O_RDONLY)
+        #expect(fd >= 0)
+        defer { close(fd) }
+
+        // 最初の fstat で空だったファイルが、読む前に 3 MiB まで伸びた場合を、期待サイズ 0 で再現する
+        #expect(throws: WorkspaceError.fileTooLarge(path("growing.log"), size: Int64(size))) {
+            try host.readAll(fd, expectedSize: 0, maxSize: 1 << 20, path: path("growing.log"))
+        }
+        // 末尾まで読まずにやめている（1 MiB ずつ読むので、2 MiB 読んだところで超える）
+        #expect(lseek(fd, 0, SEEK_CUR) == 2 << 20)
+        #expect(try host.readAll(fd, expectedSize: size, maxSize: Int64(size), path: path("growing.log")).count == size)
+    }
+
     @Test func writesThroughSymbolicLinkKeepingTheLink() async throws {
         let dir = try TemporaryDirectory()
         dir.write("target.txt", "old")
