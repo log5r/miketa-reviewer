@@ -182,6 +182,7 @@ AppDelegate
 | 差分ビューア | view-based の `NSTableView`（8.2） |
 | エージェントの対話パネル | 会話は view-based の `NSTableView` で、1 行が 1 項目（発言、思考、ツール呼び出し、計画、権限要求）に当たる。本文は選択可能な読み取り専用の NSTextView に入れる。Markdown は Foundation の解析（`AttributedString(markdown:)` と `PresentationIntent`）を使い、自前で NSAttributedString に整形する。コードブロックは `SyntaxKit` で塗る。ストリーミング中は最後の項目だけを作り直し、`noteHeightOfRows(withIndexesChanged:)` を呼ぶ。入力欄は NSTextView のサブクラスにし、`hasMarkedText()` が真の間は Return で送信しない（AG-04） |
 | ツールバー | `NSToolbar`。分割に揃える位置に `NSTrackingSeparatorToolbarItem` を置く |
+| クイックオープン | ワークスペースのウィンドウの子ウィンドウにする `NSPanel`。検索フィールド（`NSSearchField`）と view-based の `NSTableView`（2.5 の「ファイル名の索引とクイックオープン」） |
 | 設定 | 標準の設定ウィンドウの体裁（`NSTabViewController` の `tabStyle = .toolbar`、ウィンドウの `toolbarStyle = .preference`）。各ペインの中身は SwiftUI を `NSHostingController` で載せる（SET-01） |
 
 ワークスペースのウィンドウの組み立て（T02）:
@@ -244,7 +245,7 @@ AppDelegate
 
 ### 2.5 `WorkspaceSession` とファイルツリーのモデル
 
-`WorkspaceSession` は、ホスト、監視の購読（`FileChangeFeed`。3.5）、ファイルツリーのモデル（`FileTree`）、開いている文書の一覧（`OpenDocuments`。T11、下の「開いている文書の一覧」）を持つ。外部変更の反映（T13）と索引（T20）は、同じ変化の流れを受け取る部品として後から足す。
+`WorkspaceSession` は、ホスト、監視の購読（`FileChangeFeed`。3.5）、ファイルツリーのモデル（`FileTree`）、開いている文書の一覧（`OpenDocuments`。T11、下の「開いている文書の一覧」）、ファイル名の索引（`FileNameIndex`。T20、下の「ファイル名の索引とクイックオープン」）を持つ。外部変更の反映（T13）は、同じ変化の流れを受け取る部品として後から足す。
 
 ```swift
 @MainActor @Observable public final class WorkspaceSession {
@@ -252,6 +253,7 @@ AppDelegate
     public let host: any WorkspaceHost
     public let fileTree: FileTree
     public let documents: OpenDocuments              // 開いている文書の一覧（T11）。fileOpenHandler の既定の受け手
+    public let fileIndex: FileNameIndex              // ファイル名の索引（T20）。監視を始めたら作り始め、close で止める
     public private(set) var watchStatus: WatchStatus
     public private(set) var trust: WorkspaceTrust    // 信頼の状態（T05、WS-07）。初期値は .undetermined
     public var isTrusted: Bool { get }               // trust == .trusted。git の実行とセッションの開始の判定
@@ -383,7 +385,8 @@ public struct FileOpenRequest: Sendable, Hashable {
     }
     public var path: WorkspacePath
     public var presentation: Presentation
-    public init(path: WorkspacePath, presentation: Presentation)
+    public var movesFocusToEditor: Bool   // 開いた後にエディタへフォーカスを移す（クイックオープン。T20）。既定は偽
+    public init(path: WorkspacePath, presentation: Presentation, movesFocusToEditor: Bool = false)
 }
 @MainActor public protocol FileOpenRequestHandling: AnyObject {
     func handleOpenRequest(_ request: FileOpenRequest)
@@ -410,7 +413,7 @@ public func requestOpen(_ request: FileOpenRequest)              // 受け手に
 
 セッションの開始と終了:
 
-- `start()` は、`FileChangeFeed.start()` で監視を始めてから、ルートの一覧を読む（3.5）。流れてきた変化は、メインアクターの 1 つの Task で受け、ファイルツリー、`addChangeReceiver(_:)` で足した部品（開いている文書、索引の順に足す）の順に同期で渡す。
+- `start()` は、`FileChangeFeed.start()` で監視を始めてから、ルートの一覧を読む（3.5）。流れてきた変化は、メインアクターの 1 つの Task で受け、ファイルツリー、`addChangeReceiver(_:)` で足した部品（開いている文書など）、索引（`fileIndex`。セッションが最後に直接渡す）の順に同期で渡す。
 - 監視を始められなかったとき（`watchUnavailable` など）と、監視の流れが途中で終わったときは、`watchStatus` を `.unavailable` にする。ツリーの一覧は読めるが、自動では更新されない。利用者への見せ方は未決（11 章）。
 - `close()` は、監視の Task をキャンセルし（`FileChangeFeed` とホストの監視もこれで止まる）、ファイルツリーと文書の読み込みを止める（`documents.cancelLoading()`）。アプリは、ウィンドウを閉じるときに呼ぶ。閉じずに解放された場合も、`isolated deinit` で同じことをする。
 - テストは、偽のホストと手で進める時計（`WorkspaceKitTests`）でセッションを作る。
@@ -436,6 +439,7 @@ public typealias TextDocumentFactory = @MainActor (DecodedText, DiskFingerprint)
     public private(set) var documents: [OpenDocument]         // タブの並び（先頭が左）
     public private(set) var selected: OpenDocument?           // 選択中のタブ。documents が空なら nil
     public var preview: OpenDocument? { get }                  // プレビュータブ。多くても 1 つ
+    public private(set) var editorFocusRequest: EditorFocusRequest?   // 最後に求められたエディタへのフォーカス（T20）
     public func document(at path: WorkspacePath) -> OpenDocument?
     @discardableResult
     public func open(_ path: WorkspacePath, presentation: FileOpenRequest.Presentation) -> OpenDocument
@@ -472,6 +476,11 @@ public struct TextViewState: Codable, Sendable, Hashable {
     public var selection: Range<Int>  // UTF-16。開き直すときは本文の長さに収める
     public var firstVisibleLine: Int  // 表示の先頭の行（0 始まり。LineIndex の行）
 }
+/// movesFocusToEditor の要求で開いた文書。UI は serial が前に処理した番号と違えば、そのタブのエディタを最初の応答者にする
+@MainActor public struct EditorFocusRequest {
+    public let document: OpenDocument
+    public let serial: UInt64          // 求めるたびに増える
+}
 ```
 
 開く・選ぶ・閉じる:
@@ -496,8 +505,102 @@ public struct TextViewState: Codable, Sendable, Hashable {
 - T14・T15（名前変更・移動）: `relocate(for move: PathMove)` を足し、`move.relocated(_:)` が値を返す文書（フォルダの名前変更では配下すべて）の `path` を付け替える。同じオブジェクトのまま `path` が変わるので、タブ、エディタ、未保存の状態はそのまま残り、タブのタイトルは購読で変わる。
 - T17（ハイライト）: 言語は `OpenDocument.path` から `SyntaxKit` の言語の登録で決める。`path` が変わったら決め直す。塗る先は文書の textStorage で、エディタの画面が表示範囲を先に塗る（8.1）。
 - T19（検索、行へ移動）: 検索は最初の応答者の `CodeTextView` に標準のセレクタで届く。フォーカスがエディタの外にあるときの検索と行へ移動（2.3）は、ウィンドウのコントローラが選択中のタブのエディタ（`EditorTabsViewController.selectedDocumentViewController`）へ渡す。プレビューでの置換は `didChangeText` を通るので固定になる。
-- T20（クイックオープン）: `session.requestOpen(_:)` で開く。開いた後にエディタへフォーカスを移すなどの開き方は、`FileOpenRequest` に既定値つきの項目を足す（上の「ファイルを開く要求」）。
+- T20（クイックオープン）: 下の「ファイル名の索引とクイックオープン」で作った。`session.requestOpen(_:)` で開き、エディタへのフォーカスは `FileOpenRequest.movesFocusToEditor` で求める。
 - 差分のタブ（フェーズ 2、仕様 3.1）: 中央のタブにはエディタと差分ビューアが並ぶ。差分のタブをこの一覧に入れるか（項目に種類を足す）、タブの並びを別の型に持ち上げるかは、フェーズ 2 で決める。
+
+ファイル名の索引とクイックオープン（T20。仕様 NAV-01、NFR-01）:
+
+```swift
+/// ファイル名の索引。WorkspaceSession が 1 つ持つ
+@MainActor @Observable public final class FileNameIndex: WorkspaceChangeReceiving {
+    public enum State: Sendable, Hashable { case idle, building, ready, stopped }
+    public init(listing: any FileListing, scope: FileIndexScope = .default)
+    public let scope: FileIndexScope
+    public private(set) var state: State
+    public private(set) var fileCount: Int
+    public private(set) var revision: UInt64          // 中身が変わるたびに増える。UI はこれと state を購読する
+    public var snapshot: FileNameIndexSnapshot { get } // 今の中身の値の写し（Sendable。配列の共有で安い）
+    public func build()                               // idle のときだけ。ルートから walk で作り始める
+    public func stop()                                // 作成と更新を止める。以後は何もしない
+    public func search(_ text: String, limit: Int = FileNameSearch.defaultLimit) async throws -> [FileNameMatch]
+    public func workspaceDidChange(_ change: WorkspaceChange)
+    public func waitUntilSettled() async              // 作成と更新が落ち着くまで待つ（テスト用）
+}
+/// 索引に入れる範囲の規則（1 か所）
+public struct FileIndexScope: Sendable, Hashable {
+    public static let `default`: FileIndexScope       // .git、node_modules、.build、DerivedData のディレクトリに入らない
+    public let excludedDirectoryNames: Set<String>
+    public func includesKind(_ kind: FileKind) -> Bool
+    public func descendsInto(directoryNamed name: String) -> Bool
+    public func isInsideExcludedDirectory(_ path: WorkspacePath) -> Bool
+    public func includes(_ entry: FileEntry) -> Bool
+}
+public enum FileNameSearch {
+    public static let defaultLimit: Int               // 100
+    @concurrent public static func search(_ text: String, in snapshot: FileNameIndexSnapshot, limit: Int) async throws -> [FileNameMatch]
+}
+public struct FileNameMatch: Sendable, Hashable, Identifiable {
+    public let path: WorkspacePath                    // 保存された形のまま（開く要求に使う）
+    public let name: String                           // NFC
+    public let directory: String                      // 親の相対パス（NFC）。ルートの直下なら空
+    public let nameHighlights: [Range<Int>]           // 一致した文字（UTF-16。NFC の文字列の位置）
+    public let directoryHighlights: [Range<Int>]
+    public let score: Int
+}
+```
+
+寿命と作り始める時期:
+
+- 索引はセッションが 1 つ持ち、セッションと同じ寿命にする（パネルを閉じても捨てない）。`close()` と `isolated deinit` で `stop()` を呼ぶ。
+- 作り始めるのは、監視を始めてルートの一覧を頼んだ直後（`start()` の中）。作成はメインアクターの外で進むので入力を妨げず（NFR-01）、最初の ⇧⌘O で 10 万ファイルの走査（約 0.4 秒）を待たせない。監視を始めた後に作るので、作成中の変化を取りこぼさない。代わりに、クイックオープンを使わないウィンドウでも、走査の I/O と索引のメモリ（10 万ファイルで約 19 MiB）を使う。
+- 制限モード（WS-07）でも作る。索引は git を実行しない。
+
+範囲（`FileIndexScope`）:
+
+- 対象は通常のファイルと、ファイルを指すシンボリックリンク（`FileKind.file`、`.symbolicLink` で解決先が `.file`）。ドットファイル（`.env`、`.github/` の中など）は入れる。
+- どの階層でも、`.git`、`node_modules`、`.build`、`DerivedData` という名前のディレクトリには入らない（`walk` の `skippingDirectoriesNamed` に渡す）。同じ名前のファイル（ワークツリーの `.git` ファイルなど）は入れる。
+- シンボリックリンクは `walk` に従ってたどらない（3.5）。ディレクトリへのリンクの中身は入らず、循環もしない。
+- 範囲の規則はこの型の 1 か所に置く。フェーズ 2 で git のワークツリーでは `git ls-files` の一覧に切り替えるときは、一覧の取り方（`walk` の代わり）と範囲の判定をこの型の側で差し替え、保存と検索は変えない。
+
+作り方と更新:
+
+- `build()` は、ルートを入れてから `walk(from: .root, skippingDirectoriesNamed:)` の塊を 1 つずつ受け、`@concurrent` の関数で範囲の判定と NFC の UTF-16 への変換をしてから、メインアクターで表に入れる（塊ごとに `revision` が増える）。作成中も、入った分だけで検索できる。UI は `state == .building` の間、控えめな表示（パネルの小さなスピナー）を出す。
+- `stop()` は作成と更新の Task をキャンセルする。`walk` の流れが終わると、ホストの走査も止まる（3.5）。
+- 変化は `.workTree` だけを受ける（`.repository` は受けない）。作成中に届いた変化は溜め、作り終えてから当てる。更新は同時に 1 つだけで、更新中に届いた変化は次の更新にまとめる。
+  - `.subtree`: そのパスの配下を索引から除き、`entry(at:)` で確かめ、ディレクトリなら配下を `walk` で読み直す（除外する名前でなければ）。ファイルなら入れる。`MustScanSubDirs` とルートの変化もこれで反映される。
+  - `.item`: `entry(at:)` で確かめる。なければ除き（ディレクトリだったら配下も除く）、ファイルなら入れ（ディレクトリだったら配下を除いてから）、索引にないディレクトリなら配下を `walk` で読む（外から移ってきたフォルダ。FSEvents は配下のイベントを出さない）。索引にあるディレクトリなら何もしない。
+  - 除外するディレクトリの中のパスの変化は、何も読まずに捨てる。
+  - 確かめる I/O と `walk` は `@concurrent` の関数で行い、メインアクターでは除くことと入れることだけをする。
+- 保存: ディレクトリごとに相対パスを 1 つ持ち、ファイルは親の番号と名前（NFC の UTF-16）だけを持つ。保存された名前が NFC と違うときだけ元の文字列も持ち、開く要求には保存された形のパスを渡す（3.5 の Unicode 正規化）。同じファイルは親と NFC の名前で 1 つにする。消した場所は空きにして再利用する。10 万ファイルで約 19 MiB（1 ファイル約 200 バイト。`PerformanceTests` で計測）。
+
+あいまい一致と並べ方（`FileNameSearch`。純粋な関数）:
+
+- 入力の前後の空白を除き、空なら結果は空。比べる前に、入力と候補を NFC にし、大文字小文字を畳む（ASCII、U+0590 未満のラテン、ギリシャ、キリル文字の 1 対 1 の対応、全角の英字）。NFC と NFD の名前は同じに一致する。
+- 入力の文字を順に含む（部分列である）候補だけを残す。名前に対して部分列なら名前で、そうでなければ親の相対パスと名前をつないだ文字列（`/` を含む）で一致させる。名前で一致した候補には大きな点（100,000）を足すので、名前で一致した候補はパスでしか一致しない候補より必ず上に来る。
+- 点は fzf と同じ考え方の動的計画法で、最良の位置の並びを求める。1 文字ごとに 16、続けて一致すると 8 を足す。語の先頭（文字列の先頭と `/` の後は 8、`_ - .` と空白の後は 7、camelCase の大文字と数字の始まりは 6）に一致すると足す。入力の最初の文字の語の先頭の点は 2 倍にする。間を空けると 3、さらに 1 文字ごとに 1 を引く。大文字小文字まで同じなら 1 を足す。表が大きすぎる（入力の長さ × 候補の長さが 2^18 を超える）ときは先頭から貪欲に一致させる。
+- 名前が入力と同じ（大文字小文字を畳んで）なら 2,000、拡張子を除いた名前と同じなら 1,000 を足す。
+- 並べ方: 点の高い順、名前の短い順、パスの短い順、親のパス、名前の順。結果は上位 `limit`（既定 100）件だけを持つ。
+- 例: `fvm` は `FeatureViewModel.swift` の F、V、M（語の先頭）に一致し、`favorites/vm.txt` より上。`qtarg` は `QuickTarget.swift` の Q と Targ。`src/main` は名前に部分列がないので `src/main.swift` のパスで一致する。
+- 強調: 一致した位置を、名前と親のパスのそれぞれの UTF-16 の範囲で返す（NFC の文字列の位置なので、そのまま `NSRange` にできる）。
+- 実行: `@concurrent` で、候補を 8,192 件ずつに分けてタスクグループで並べて調べ、各タスクの上位をまとめる。1,024 件ごとにキャンセルを確かめる。
+
+クイックオープンのパネル（アプリ。`QuickOpenPanelController`）:
+
+- 部品: Xcode の Open Quickly に倣い、ワークスペースのウィンドウの子ウィンドウにする `NSPanel`（題名を隠した `.titled` と `.fullSizeContentView`。動かせない）。背景は `NSVisualEffectView`（`.popover`）。上に大きめ（17 ポイント）の `NSSearchField`、その右に作成中の小さなスピナー（`NSProgressIndicator`）、区切り線、下に view-based の `NSTableView`（`.inset`、見出しなし、`refusesFirstResponder`）。行はアイコン（ツリーと同じ `FileTreeIconProvider`。ディスクを読まない）、名前、親のパス（小さい文字、`secondaryLabelColor`）で、一致した文字は太字にする（色だけに頼らない。NFR-09）。結果がなければ「一致なし」を出す。
+- 位置と大きさ: 幅 640 ポイント（ウィンドウが狭ければ縮める）。ウィンドウの中央、内容の上端から 40 ポイント下に上端を置く。高さは結果の行数（多くて 10 行が見える）に合わせ、上端を固定して伸び縮みする。
+- 出すとき: 受け手は `WorkspaceWindowController`（`showQuickOpen(_:)`）。パネルをキーにして検索フィールドにフォーカスを置き、前回の入力を全選択する。閉じるとき（開いた、Esc、パネルの外のクリックでキーでなくなった）はウィンドウをキーに戻す。ウィンドウを閉じるときも閉じる。
+- 検索: 入力が変わるたびに前の検索をキャンセルし、世代の番号が今の番号と同じ結果だけを写す（古い結果を出さない）。索引の `revision` が変わったら、0.25 秒に 1 回まで同じ入力で探し直す（作成中に候補が増える）。選択は、同じパスが結果に残っていれば保ち、なければ先頭にする。
+- キーボード（検索フィールドの `control(_:textView:doCommandBy:)`）: フォーカスは常にフィールドに置き、↑↓ で選択を動かす（端で止まる）。Page Up/Down で 10 行。Return で選択を開き、Esc（`cancelOperation`）で閉じる。ほかの命令（←→、削除など）はフィールドに任せる。行のクリックでも開く。
+- IME: フィールドエディタが変換中（`hasMarkedText()`）の間は、Return、Esc、↑↓ を IME に任せる（変換の確定と取り消し）。変換中の文字では探さない。
+- 開き方: `FileOpenRequest(path:presentation: .pinned, movesFocusToEditor: true)`。プレビューでなく固定にするのは、Xcode と VS Code のクイックオープンが通常のタブで開くことと、ツリーで矢印を動かすのと違い、利用者が 1 つのファイルを選んで決めた操作だからである。フォーカスは `OpenDocuments.editorFocusRequest` を `EditorTabsViewController` が購読して、そのタブの `DocumentViewController` に渡し、エディタ（読み込み中なら読み終えてから、テキストでなければ案内の表示）を最初の応答者にする。ツリーからの開き方ではフォーカスを動かさない（既定値）。
+- 空の入力: 候補を出さない（Xcode と同じく、何かを打つまで一覧は空）。最近開いたファイルを出すのは NAV-03（P1）で扱う。
+- アクセシビリティ: パネルのタイトル「クイックオープン」（識別子 `quick-open-panel`）、フィールドのプレースホルダ「ファイル名で検索」（`quick-open-field`）、表のラベル「一致するファイル」（`quick-open-results`）、スピナー「ファイルの索引を作成中…」（`quick-open-indexing`）。行は 1 つの要素で、ラベルは「名前、親のパス」。行の識別子は `quick-open-result:<相対パス>`。選択を動かしたときと結果がないときは、`NSAccessibility.post(… .announcementRequested)` で読み上げる（フォーカスがフィールドにあり、表の選択の変化は VoiceOver に伝わらないため）。
+
+| コマンド | メニュー | ショートカット | セレクタ |
+|---|---|---|---|
+| クイックオープン… | ファイル（最近使った項目を開くの次） | ⇧⌘O | `showQuickOpen(_:)` |
+
+- 受け手は `WorkspaceWindowController` なので、ワークスペースのウィンドウがキーでなければ（ウェルカムウィンドウ、設定）無効になる。⇧⌘O はテキスト編集のキーと重ならない（2.1）。⌘P は印刷のまま（仕様 3.1）。
 
 ---
 
@@ -1632,6 +1735,7 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 - Swift Testing には計測の API がない（Testing のインターフェースで確認）。性能テストは別のテストターゲット `PerformanceTests` にし、`ContinuousClock` で測って上限と比べる。`-c release` で、環境変数 `MIKETA_PERF=1` のときだけ動かす（`.enabled(if:)`）。
 - 対象は、差分（1 万行と 10 万行、最悪ケースを含む。NFR-02）、行モデルの組み立て、パース、スナップショットの記録である。
 - 上限は、仕様の計測値があるものはその 3 倍にし、ミリ秒を下回るものは 2 ミリ秒より小さくしない（計測する機械と文書の中身で揺れるため）。各計測は 5 回の中央値で比べ、計測値を標準出力に書く。パースとハイライトのクエリ（`SyntaxPerformanceTests`）は、仕様 10.6 の 4 つの値（全体のパース、全体へのクエリ、60 行の範囲へのクエリ、1 文字の編集後の増分パース）を、1 万行と 10 万行の Swift の文書で測る。
+- ファイル名の索引（`FileIndexPerformanceTests`、T20）は、一時ディレクトリに作った 10 万ファイル（と、入らないことを確かめる `node_modules` の 1 万ファイル）で、`LocalWorkspaceHost` の `walk` からの作成と、6 種類の入力での検索 1 回を測り、索引のメモリ（malloc の使用量の差）を書く。作成の上限は 3 秒（T08 で測った 10 万ファイルの走査の約 1 秒の 3 倍）、検索の上限は 16 ミリ秒（60 Hz の 1 フレーム。打鍵ごとに探すため）。作った一時ディレクトリは終わりに消す。
 
 ### 10.4 実行コマンド
 
