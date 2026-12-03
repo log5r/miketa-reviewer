@@ -9,6 +9,8 @@ import WorkspaceKit
 ///
 /// 1 つの文書に 1 つ作り、タブを切り替えても textStorage ごと保つ（T11）。`CodeTextView.attach(_:)` で
 /// エディタに載せる。
+///
+/// 文字の変化は、文書に渡した後で `editObserver`（シンタックスハイライト。T17）にも渡す。
 final class TextStorageBuffer: NSObject, TextBuffer, NSTextStorageDelegate {
     /// 本文。エディタの NSLayoutManager がこれを表示する
     let textStorage: NSTextStorage
@@ -16,6 +18,8 @@ final class TextStorageBuffer: NSObject, TextBuffer, NSTextStorageDelegate {
     private(set) weak var document: TextDocument?
     /// 最後に当てた本文の体裁（`CodeTextView` が使う。同じなら当て直さない）
     var appliedStyle: EditorTextStyle?
+    /// 文字の変化を受け取る相手（シンタックスハイライト。設計書 8.1）。1 つだけで、弱く持つ
+    weak var editObserver: (any TextStorageEditObserving)?
 
     init(text: String) {
         textStorage = NSTextStorage(string: text)
@@ -58,10 +62,19 @@ final class TextStorageBuffer: NSObject, TextBuffer, NSTextStorageDelegate {
         range editedRange: NSRange,
         changeInLength delta: Int
     ) {
-        guard editedMask.contains(.editedCharacters), let document else { return }
-        document.bufferDidChange(
+        guard editedMask.contains(.editedCharacters) else { return }
+        document?.bufferDidChange(
             editedRange: editedRange.location..<NSMaxRange(editedRange),
             changeInLength: delta
         )
+        editObserver?.textStorageDidEditCharacters(in: editedRange, changeInLength: delta)
     }
+}
+
+/// textStorage の文字の変化を受け取る（設計書 8.1）。属性だけの変化では呼ばれない。
+///
+/// NSTextStorage の `processEditing` の中で呼ばれるので、受け手は記録と作業の予約だけを行い、textStorage に触れない。
+protocol TextStorageEditObserving: AnyObject {
+    /// `editedRange` は置き換えた後の範囲、`delta` は長さの増減（NSTextStorage の値をそのまま）
+    func textStorageDidEditCharacters(in editedRange: NSRange, changeInLength delta: Int)
 }

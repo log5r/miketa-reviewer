@@ -11,7 +11,8 @@ import WorkspaceKit
 /// 後続のタスクとの境界:
 /// - アンドゥ（T12）: 文書ごとの UndoManager は、`delegate`（`NSTextViewDelegate`）の `undoManager(for:)` で返す。
 ///   このビューは `delegate` を使わないので、エディタの画面のコントローラが受け持つ
-/// - ハイライト（T17）: `engine`（`TextEngineAdapter`）に `applyHighlights` を足す
+/// - ハイライト（T17）: `engine.applyHighlights` で塗る。塗るのは `highlightController`（`SyntaxHighlightController`）で、
+///   このビューは選択の変化と IME の変換の終わりを知らせるだけ
 /// - 検索と行への移動（T19）: 標準の検索バー（`usesFindBar`）と `engine.scrollToLine(_:)`
 /// - エディタの画面（T11、`DocumentViewController`）: delegate になり、アクセシビリティのラベルを文書のファイル名にする
 final class CodeTextView: NSTextView {
@@ -35,6 +36,8 @@ final class CodeTextView: NSTextView {
     private var settingsTask: Task<Void, Never>?
     /// 最後に描いた現在行の強調の矩形（消すときに描き直す範囲）
     private var lastCurrentLineRect: NSRect?
+    /// 表示中の文書のシンタックスハイライト（T17）。選択の変化と IME の変換の終わりを知らせる
+    weak var highlightController: SyntaxHighlightController?
 
     /// TextKit 1 の構成（NSTextStorage、NSLayoutManager、NSTextContainer）で作る。
     /// `NSTextView(usingTextLayoutManager: false)` と同じ構成で、サブクラスから指定できる初期化子を使う。
@@ -265,6 +268,7 @@ final class CodeTextView: NSTextView {
     ) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
         invalidateCurrentLine()
+        highlightController?.selectionDidChange()
     }
 
     /// 現在行が変わったかもしれないときに、前後の強調の矩形と、ガターを描き直す
@@ -296,6 +300,7 @@ final class CodeTextView: NSTextView {
     override func unmarkText() {
         super.unmarkText()
         textDidChangeForGutter()
+        highlightController?.markedTextDidEnd()
     }
 
     private func textDidChangeForGutter() {

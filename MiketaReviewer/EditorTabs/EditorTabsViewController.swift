@@ -120,6 +120,7 @@ final class EditorTabsViewController: NSViewController {
         // 閉じた文書の項目を外す
         let ids = Set(models.map(ObjectIdentifier.init))
         for controller in documentViewControllers where !ids.contains(ObjectIdentifier(controller.document)) {
+            controller.stopBackgroundWork()
             if let item = tabViewController.tabViewItem(for: controller) {
                 tabViewController.removeTabViewItem(item)
             }

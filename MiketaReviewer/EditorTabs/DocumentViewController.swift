@@ -1,5 +1,6 @@
 import AppKit
 import QuickLookUI
+import SyntaxKit
 import WorkspaceKit
 
 /// 1 つのタブ（`OpenDocument`）の中身（設計書 8.1 の「エディタの画面」）。
@@ -10,6 +11,8 @@ import WorkspaceKit
 /// - `CodeTextView` の delegate になり、編集をモデルに知らせ（プレビューを固定にする。ED-10）、
 ///   カーソルとスクロールの位置を記録する（WS-05）。T12 はここに `undoManager(for:)` を足す
 /// - エディタの上にバナー（`bannerStack`）を積む。T11 は改行コードの混在（ED-05）、T13 は衝突と「ディスク上にない」
+/// - 文書を `attach` したときに、シンタックスハイライト（`SyntaxHighlightController`。T17）を作って持つ。言語は文書の
+///   名前から決め、名前が変わったら決め直す。タブを閉じたら `stopBackgroundWork()` で止める
 final class DocumentViewController: NSViewController {
     let document: OpenDocument
     let documents: OpenDocuments
@@ -44,6 +47,8 @@ final class DocumentViewController: NSViewController {
 
     /// エディタに載せている文書
     private var attachedDocument: TextDocument?
+    /// 載せている文書のシンタックスハイライト（T17）。T13 は再読み込みの後に `rehighlightAll()` を呼べる
+    private(set) var highlightController: SyntaxHighlightController?
     /// 記録したカーソルとスクロールの位置を、まだ当てていない
     private(set) var needsViewStateRestore = false
     /// カーソルとスクロールの位置を記録するか。当て終わるまでは記録しない（attach が選択を先頭に戻す変化で上書きしない）
@@ -80,7 +85,13 @@ final class DocumentViewController: NSViewController {
 
     isolated deinit {
         observationTask?.cancel()
+        highlightController?.stop()
         NotificationCenter.default.removeObserver(self)
+    }
+
+    /// タブを閉じた。後ろで動いている作業（シンタックスハイライト）を止める
+    func stopBackgroundWork() {
+        highlightController?.stop()
     }
 
     // MARK: - ビュー
@@ -158,6 +169,8 @@ final class DocumentViewController: NSViewController {
         }
         self.presentation = presentation
         editor?.textView.setAccessibilityLabel(document.name)
+        // 名前変更（T14）で言語が変わったら付け替える
+        highlightController?.setLanguage(LanguageRegistry.language(forFileName: document.name))
         applyContentFocusIfNeeded()
     }
 
@@ -223,8 +236,14 @@ final class DocumentViewController: NSViewController {
         setContent(editor)
         guard attachedDocument !== textDocument else { return }
         recordsViewState = false
+        highlightController?.stop()
         editor.textView.attach(textDocument)
         attachedDocument = textDocument
+        highlightController = SyntaxHighlightController(
+            textView: editor.textView,
+            document: textDocument,
+            language: LanguageRegistry.language(forFileName: document.name)
+        )
         needsViewStateRestore = true
         updateLineEndingBanner(for: textDocument)
         view.needsLayout = true

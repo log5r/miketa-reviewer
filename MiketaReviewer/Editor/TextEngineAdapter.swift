@@ -1,12 +1,10 @@
 import AppKit
+import SyntaxKit
 import WorkspaceKit
 
 /// TextKit のエンジンに依存する部分を隔てるプロトコル（設計書 8.1）。将来 TextKit 2 に移るときは実装を差し替える。
 ///
 /// 行は 0 始まりで、`LineIndex` の行と同じ（CR、LF、CRLF のどれも区切り）。矩形はテキストビューの座標。
-///
-/// 設計書の `applyHighlights(_:in:theme:)` は、引数の型（`HighlightRun` は T16 の `SyntaxKit`、`SyntaxTheme` は
-/// T17）ができる T17 で足す。textStorage に色を当てる下回りは `TextKit1EngineAdapter.applyForegroundColors(_:in:)`。
 @MainActor
 protocol TextEngineAdapter: AnyObject {
     /// 行の最初の行フラグメントの矩形（ガターの位置）。行が範囲外なら nil。
@@ -14,6 +12,9 @@ protocol TextEngineAdapter: AnyObject {
     func lineFragmentRect(forLine line: Int) -> CGRect?
     /// 表示中の文字の範囲（UTF-16）。表示範囲だけをレイアウトする
     func visibleCharacterRange() -> NSRange
+    /// `range` の文字色をハイライトの結果にする（設計書 8.1）。`range` の中で `runs` に含まれない部分と、
+    /// テーマが塗らない種別は本文の色に戻す。前景色だけを変える
+    func applyHighlights(_ runs: [HighlightRun], in range: NSRange, theme: SyntaxTheme)
     /// 行の先頭が見えるようにスクロールする。範囲外の行は最初か最後の行に収める
     func scrollToLine(_ line: Int)
 }
@@ -50,6 +51,16 @@ final class TextKit1EngineAdapter: TextEngineAdapter {
         return layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
     }
 
+    func applyHighlights(_ runs: [HighlightRun], in range: NSRange, theme: SyntaxTheme) {
+        var colored: [(range: NSRange, color: NSColor)] = []
+        colored.reserveCapacity(runs.count)
+        for run in runs {
+            guard let color = theme.color(for: run.kind) else { continue }
+            colored.append((NSRange(run.range), color))
+        }
+        applyForegroundColors(colored, in: range)
+    }
+
     func scrollToLine(_ line: Int) {
         guard let lineIndex = lineIndex() else { return }
         let clamped = min(max(line, 0), lineIndex.lineCount - 1)
@@ -82,16 +93,66 @@ final class TextKit1EngineAdapter: TextEngineAdapter {
         return rect
     }
 
-    /// textStorage の範囲の文字色を当てる（T17 の `applyHighlights` の下回り）。
+    /// textStorage の範囲の文字色を当てる（`applyHighlights` の下回り）。
     ///
     /// 属性だけの変化なので、文書の行頭の表（`bufferDidChange`）とアンドゥの履歴は変わらない。
-    /// `range` の中で `runs` に含まれない部分は本文の色に戻す。
+    /// `range` の中で `runs` に含まれない部分は本文の色に戻す。後の区間が前の区間に重なれば、後の色が勝つ。
+    ///
+    /// 今の色と違う部分だけを書き換える（色が同じなら textStorage に触れない）。NSTextStorage は属性の区間を
+    /// 配列で持ち、区間を分けたりまとめたりするたびに後ろの区間を詰め直すので、塗り終えた大きな文書の途中を
+    /// 塗り直すと、同じ色を当て直すだけでも後ろの区間の数に比例して遅くなる（10 万行で 1 行に数十ミリ秒。実機）。
     func applyForegroundColors(_ runs: [(range: NSRange, color: NSColor)], in range: NSRange) {
         guard let textStorage = textView.textStorage else { return }
-        textStorage.beginEditing()
-        textStorage.addAttribute(.foregroundColor, value: NSColor.textColor, range: range)
+        let range = NSIntersectionRange(range, NSRange(location: 0, length: textStorage.length))
+        guard range.length > 0 else { return }
+
+        // 塗りたい色（`palette` の番号）。0 は本文の色
+        var palette: [NSColor] = [NSColor.textColor]
+        var paletteIndex: [ObjectIdentifier: Int32] = [ObjectIdentifier(palette[0]): 0]
+        func index(of color: NSColor) -> Int32 {
+            if let index = paletteIndex[ObjectIdentifier(color)] { return index }
+            let index = Int32(palette.count)
+            palette.append(color)
+            paletteIndex[ObjectIdentifier(color)] = index
+            return index
+        }
+        var wanted = [Int32](repeating: 0, count: range.length)
         for run in runs {
-            textStorage.addAttribute(.foregroundColor, value: run.color, range: NSIntersectionRange(run.range, range))
+            let clipped = NSIntersectionRange(run.range, range)
+            guard clipped.length > 0 else { continue }
+            let value = index(of: run.color)
+            for offset in (clipped.location - range.location)..<(NSMaxRange(clipped) - range.location) {
+                wanted[offset] = value
+            }
+        }
+
+        // 今の色。パレットにない色（と色がないところ）は `Int32.max` で、必ず書き換える
+        var current = [Int32](repeating: Int32.max, count: range.length)
+        textStorage.enumerateAttribute(.foregroundColor, in: range) { value, subrange, _ in
+            guard let color = value as? NSColor, let index = paletteIndex[ObjectIdentifier(color)] else { return }
+            for offset in (subrange.location - range.location)..<(NSMaxRange(subrange) - range.location) {
+                current[offset] = index
+            }
+        }
+
+        // 違う部分を、塗りたい色ごとの区間にまとめて書き換える
+        var changes: [(range: NSRange, color: NSColor)] = []
+        var offset = 0
+        while offset < range.length {
+            guard wanted[offset] != current[offset] else {
+                offset += 1
+                continue
+            }
+            let value = wanted[offset]
+            var end = offset + 1
+            while end < range.length, wanted[end] == value, wanted[end] != current[end] { end += 1 }
+            changes.append((NSRange(location: range.location + offset, length: end - offset), palette[Int(value)]))
+            offset = end
+        }
+        guard !changes.isEmpty else { return }
+        textStorage.beginEditing()
+        for change in changes {
+            textStorage.addAttribute(.foregroundColor, value: change.color, range: change.range)
         }
         textStorage.endEditing()
     }
