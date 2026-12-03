@@ -22,6 +22,7 @@
 | T36 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T36 で変えたアプリのコードは、ホストにスナップショットの除外のファイルの場所を渡す 1 か所だけで、足したアプリのテストはない |
 | T37 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T37 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit`、`LocalHost` の中だけ） |
 | T38 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T38 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ） |
+| T39 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T39 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ）。リモートはどれも一時ディレクトリの bare リポジトリか偽の ssh で、外へ通信しない |
 
 ## UI テスト
 

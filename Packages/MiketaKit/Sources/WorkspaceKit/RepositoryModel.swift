@@ -300,6 +300,46 @@ public final class RepositoryModel {
         try await write { try await $0.createBranch(name, switchingTo: switchingTo) }
     }
 
+    // MARK: - リモート（T39。仕様 GIT-06、GIT-07、GIT-08）
+
+    /// リモートの名前。読むだけ
+    public func remotes() async throws -> [String] {
+        try await writableClient().remotes()
+    }
+
+    /// すべてのリモートから取ってくる。ストリームが終わったら（失敗やキャンセルでも）読み直す
+    public func fetch() throws -> AsyncThrowingStream<RemoteEvent, any Error> {
+        relay(try writableClient().fetch())
+    }
+
+    /// 上流から取り込む。競合で止まったら `.stopped` が流れる。終わったら読み直す
+    public func pull() throws -> AsyncThrowingStream<RemoteEvent, any Error> {
+        relay(try writableClient().pull())
+    }
+
+    /// ブランチを push する。終わったら読み直す
+    public func push(_ request: PushRequest) throws -> AsyncThrowingStream<RemoteEvent, any Error> {
+        relay(try writableClient().push(request))
+    }
+
+    /// クライアントのストリームを流し直し、終わったら読み直す。消費をやめると、クライアントのストリームの消費もやめる（git が止まる）
+    private func relay(_ source: AsyncThrowingStream<RemoteEvent, any Error>) -> AsyncThrowingStream<RemoteEvent, any Error> {
+        let (stream, continuation) = AsyncThrowingStream<RemoteEvent, any Error>.makeStream()
+        let task = Task { [weak self] in
+            defer { self?.reload() }
+            do {
+                for try await event in source {
+                    continuation.yield(event)
+                }
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+
     /// 書き込みを `GitClient` に渡し、終わったら（失敗しても）状態を読み直す。
     ///
     /// 書き込みは呼び出し側の Task で動くので、信頼の取り消しや次の変化ではキャンセルしない（設計 2.2）

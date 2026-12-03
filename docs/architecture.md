@@ -1541,7 +1541,7 @@ public protocol GitIndexWriting: Sendable {
 }
 // GitCommitting、GitBranching、GitRemoteOperating も同じ形。fetch / pull / push は進捗の AsyncThrowingStream を返す
 public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting & GitBranching & GitRemoteOperating
-// 領域のプロトコルを作るタスクが合成に足す。T38 の時点では GitStatusReading & GitIndexWriting & SnapshotStore & GitCommitting & GitBranching（5.4）
+// 領域のプロトコルを作るタスクが合成に足す。T39 で GitStatusReading & GitIndexWriting & SnapshotStore & GitCommitting & GitBranching & GitRemoteOperating（5.4）
 ```
 
 T37 で決めたこと（コミット、`init`、進行中の操作）:
@@ -1586,6 +1586,37 @@ public enum GitBranchError: Error, Sendable, Hashable { case invalidName(String)
 - 切り替えは `switch --end-of-options <名前>`。ローカルにないがリモートに 1 つだけある名前は、git の既定（`--guess`）で追跡するブランチを作って切り替える。未コミットの変更が上書きされるときは git が断り（`GitError.commandFailed`）、作業ツリーは変わらない（自動の退避は GIT-17、P1）。
 - 作成は、切り替えるなら `switch --create=<名前>`、切り替えないなら `branch <名前>`。どちらも HEAD から作る。
 - `RepositoryModel` の入口（`branches()`、`isValidBranchName(_:)`、`switchBranch(_:)`、`createBranch(_:switchingTo:)`）は、切り替えと作成だけ、終わったら読み直す。
+
+T39 で決めたこと（fetch、pull、push）:
+
+```swift
+public protocol GitRemoteOperating: Sendable {
+    func remotes() async throws -> [String]
+    func fetch() -> AsyncThrowingStream<RemoteEvent, any Error>
+    func pull() -> AsyncThrowingStream<RemoteEvent, any Error>
+    func push(_ request: PushRequest) -> AsyncThrowingStream<RemoteEvent, any Error>
+}
+public enum RemoteEvent: Sendable, Hashable {
+    case progress(RemoteProgress)          // 標準エラーの 1 行（4.1）
+    case stopped(InProgressOperation)      // pull が競合で止まった（マージかリベースが進行中になった）
+}
+public struct RemoteProgress: Sendable, Hashable { public var line: String; public var phase: String?; public var fraction: Double? }
+public struct PushRequest: Sendable, Hashable {
+    public var remote: String; public var branch: String; public var remoteBranch: String?   // nil は同じ名前
+    public var setsUpstream: Bool; public var force: ForcePush   // .none か .withLease(expected: ObjectID?)
+}
+public enum RemoteFailure: Sendable, Hashable {   // GitCLI は GitError.remoteFailed(RemoteFailure, CommandRecord) で投げる
+    case authentication(AuthenticationFailure)   // .httpsCredentials、.sshKey、.hostKey
+    case pushRejected(PushRejection)             // .nonFastForward、.staleLease
+}
+// GitRemotes.defaultPushRemote(among:): リモートが 1 つならそれ、origin があれば origin、どちらでもなければ nil（K11。nil なら UI が選ばせる）
+```
+
+- fetch は `fetch --all --progress`（`remote.<名前>.skipFetchAll` などの設定に従う。`--prune` は付けず、`fetch.prune` の設定に任せる。SET-07）。pull は `pull --progress`（方式は `pull.rebase`、`pull.ff` などの設定に従う。分岐していて方式が未設定なら git のエラーのまま投げる）。push は `push --progress --porcelain [--set-upstream] [--force-with-lease=refs/heads/<相手>:<oid>] --end-of-options <リモート> refs/heads/<ブランチ>:refs/heads/<相手>`。force-with-lease は期待する oid を必ず明示し、期待が nil なら空（相手のブランチがないこと）を渡す。
+- どれも `--progress` を付ける（標準エラーが端末でないと git は進捗を出さない）。進捗は `GitCommand.onProgress` で行ごとに受け、`NN%` があれば割合を読む。タイムアウトは付けず（`timeout: nil`）、ストリームの消費をやめる（Task のキャンセル）とプロセスグループごと終わる（4.1）。消費する側から見ると、キャンセルしたストリームはエラーでなくそこで終わる（`AsyncThrowingStream` の性質）。3 つとも参照（リモート追跡ブランチ、上流の設定、pull では作業ツリー）を変えるので `.write` で実行し、終わるまで他の書き込みは待つ。
+- pull が 0 以外で終わり、実行の前になかった進行中の操作（マージかリベース）があれば、競合で止まったとみなして `.stopped` を流して正常に終える。
+- 失敗の分類は、`CommandRecord` の標準エラーと標準出力の末尾を見る。push の拒否は `--porcelain` の `!` の行（と標準エラー）の `(non-fast-forward)`、`(fetch first)` を `.nonFastForward`、`(stale info)` を `.staleLease` にする。認証は、`could not read Username`、`could not read Password`、`Authentication failed`、`Invalid username or password` を `.httpsCredentials`、`Host key verification failed`、`REMOTE HOST IDENTIFICATION HAS CHANGED`、`host key is known` を `.hostKey`、`Permission denied (publickey`、`Permission denied, please try again`、`Too many authentication failures` を `.sshKey` にする（ホスト鍵を先に見る）。どれにも当たらなければ `GitError.commandFailed` のまま投げる。
+- `RepositoryModel` の `fetch()`、`pull()`、`push(_:)` は、信頼済みでなければ `notAvailable` を投げ、クライアントのストリームを流し直して、終わったら（失敗やキャンセルでも）読み直す。
 
 - フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
 - Git リポジトリでないフォルダと、制限モード（WS-07）のワークスペースでは、`WorkspaceHost` が `GitClient` を返さない（WS-06、WS-07）。制限モードでは状態の取得を含めて git を実行しない。リポジトリ内の設定（`.git/config` の fsmonitor やフィルタなど）によって、状態の取得だけでも任意のコマンドが実行されうるためである。信頼済みに切り替えた時点で `GitClient` を得る。判定は `WorkspaceSession.trust`（2.5）で、`.trusted` 以外（未確認の `.undetermined` を含む）は制限モードとして扱う。`WorkspaceHost` に `GitClient` を得る API を足すとき（フェーズ 2）は、判定を引数で受けるか、`WorkspaceSession` が `isTrusted` を確かめてからだけ呼ぶ形にし、どちらでも `.trusted` 以外では `GitClient` を得られないようにする。

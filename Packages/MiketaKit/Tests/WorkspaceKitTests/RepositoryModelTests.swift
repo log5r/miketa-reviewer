@@ -623,6 +623,76 @@ struct RepositoryModelTests {
         await close(session)
     }
 
+    // MARK: - リモート（T39。仕様 GIT-06、GIT-08）
+
+    /// fetch、pull、push はクライアントのストリームを流し直し、終わったら読み直す
+    @Test func remoteOperationsRelayEventsAndReload() async throws {
+        let session = try await loadedSession()
+        let progress = RemoteEvent.progress(try #require(RemoteProgress(parsing: FakeGitClient.progressLine)))
+        let request = PushRequest(remote: "origin", branch: "main", setsUpstream: true)
+        client.setPullStop(.merge)
+
+        #expect(try await session.repository.remotes() == ["origin"])
+        #expect(try await collect(session.repository.fetch()) == [progress])
+        #expect(try await collect(session.repository.pull()) == [progress, .stopped(.merge)])
+        #expect(try await collect(session.repository.push(request)) == [progress])
+        await waitUntil { !session.repository.isRefreshing && client.statusCount >= 2 }
+
+        #expect(client.writes == [.fetch, .pull, .push(request)])
+        await close(session)
+    }
+
+    /// 失敗はそのまま流し、読み直す
+    @Test func remoteFailureIsRelayed() async throws {
+        let session = try await loadedSession()
+        let before = client.statusCount
+        client.setWriteFailure(FakeGitError(name: "rejected"))
+
+        await #expect(throws: FakeGitError(name: "rejected")) {
+            _ = try await collect(session.repository.push(PushRequest(remote: "origin", branch: "main")))
+        }
+        await waitUntil { client.statusCount > before }
+        await close(session)
+    }
+
+    /// 消費をやめると、クライアントのストリームの消費もやめる（git が止まる）
+    @Test func cancellingRemoteOperationCancelsClientStream() async throws {
+        let session = try await loadedSession()
+        client.holdWrites()
+        let stream = try session.repository.fetch()
+        let consumer = Task { try await collect(stream) }
+        await client.waitForWrites(1)
+
+        consumer.cancel()
+        _ = await consumer.result
+
+        await waitUntil { client.remoteTerminations == 1 }
+        client.releaseWrites()
+        await close(session)
+    }
+
+    /// 信頼済みでなければ、git を呼ばない
+    @Test func remoteOperationsNeedTrust() async throws {
+        let session = await startSession()
+        await #expect(throws: RepositoryError.notAvailable) { _ = try await session.repository.remotes() }
+        #expect(throws: RepositoryError.notAvailable) { _ = try session.repository.fetch() }
+        #expect(throws: RepositoryError.notAvailable) { _ = try session.repository.pull() }
+        #expect(throws: RepositoryError.notAvailable) {
+            _ = try session.repository.push(PushRequest(remote: "origin", branch: "main"))
+        }
+        #expect(client.writes.isEmpty)
+        #expect(client.otherCallCount == 0)
+        await close(session)
+    }
+
+    private func collect(_ stream: AsyncThrowingStream<RemoteEvent, any Error>) async throws -> [RemoteEvent] {
+        var events: [RemoteEvent] = []
+        for try await event in stream {
+            events.append(event)
+        }
+        return events
+    }
+
     // MARK: - 手助け
 
     private static func isState(_ state: RepositoryState, _ name: String) -> Bool {

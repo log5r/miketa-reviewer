@@ -130,6 +130,10 @@ final class FakeGitClient: GitClient {
         var writeWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
         var lineEditingSupport: LineEditingSupport = .supported
         var recordFailure: FakeGitError?
+        /// pull が流す停止（T39）
+        var pullStop: InProgressOperation?
+        /// 消費をやめられたリモートのストリームの数（T39）
+        var remoteTerminations = 0
     }
 
     private let state = Mutex(State())
@@ -320,6 +324,59 @@ final class FakeGitClient: GitClient {
         try await write(.createBranch(name, switchingTo: switchingTo))
     }
 
+    // MARK: - リモート（T39）
+
+    /// 進捗として流す行
+    static let progressLine = "Receiving objects:  50% (1/2)"
+
+    /// pull が進捗の後に流す停止。nil なら流さない
+    func setPullStop(_ operation: InProgressOperation?) {
+        state.withLock { $0.pullStop = operation }
+    }
+
+    /// 消費をやめられた（キャンセルされた）リモートのストリームの数
+    var remoteTerminations: Int { state.withLock { $0.remoteTerminations } }
+
+    func remotes() async throws -> [String] {
+        state.withLock { $0.otherCalls += 1 }
+        return ["origin"]
+    }
+
+    func fetch() -> AsyncThrowingStream<RemoteEvent, any Error> {
+        remoteStream(.fetch, stop: nil)
+    }
+
+    func pull() -> AsyncThrowingStream<RemoteEvent, any Error> {
+        remoteStream(.pull, stop: state.withLock { $0.pullStop })
+    }
+
+    func push(_ request: PushRequest) -> AsyncThrowingStream<RemoteEvent, any Error> {
+        remoteStream(.push(request), stop: nil)
+    }
+
+    /// 進捗を 1 行流し、書き込みとして残し（止めていれば待つ）、停止を流して終える
+    private func remoteStream(_ operation: FakeGitWrite, stop: InProgressOperation?) -> AsyncThrowingStream<RemoteEvent, any Error> {
+        let (stream, continuation) = AsyncThrowingStream<RemoteEvent, any Error>.makeStream()
+        continuation.onTermination = { [self] termination in
+            if case .cancelled = termination {
+                state.withLock { $0.remoteTerminations += 1 }
+            }
+        }
+        Task {
+            continuation.yield(.progress(RemoteProgress(parsing: Self.progressLine)!))
+            do {
+                try await write(operation)
+                if let stop {
+                    continuation.yield(.stopped(stop))
+                }
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        return stream
+    }
+
     // MARK: - スナップショット（T36）
 
     /// 以後の記録を失敗させる。nil で戻す
@@ -368,6 +425,9 @@ enum FakeGitWrite: Hashable {
     case control(InProgressOperation, OperationAction)
     case switchBranch(String)
     case createBranch(String, switchingTo: Bool)
+    case fetch
+    case pull
+    case push(PushRequest)
 }
 
 struct FakeGitError: Error, Hashable {

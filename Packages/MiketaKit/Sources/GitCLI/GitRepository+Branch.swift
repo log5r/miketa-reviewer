@@ -37,7 +37,7 @@ extension GitRepository: GitBranching {
         _ = try await executor.run(GitCommand(arguments, access: .write))
     }
 
-    private func requireValidBranchName(_ name: String) async throws {
+    func requireValidBranchName(_ name: String) async throws {
         guard try await isValidBranchName(name) else {
             throw GitBranchError.invalidName(name)
         }

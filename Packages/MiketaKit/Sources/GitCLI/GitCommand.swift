@@ -83,4 +83,6 @@ public enum GitError: Error, Sendable, Hashable {
     case processFailed(ProcessError, CommandRecord)
     /// 出力を解析できない
     case parseFailed(GitParseError)
+    /// fetch・pull・push の失敗のうち、原因を分類できたもの（認証、push の拒否。設計書 5.1。仕様 GIT-07）
+    case remoteFailed(RemoteFailure, CommandRecord)
 }
