@@ -352,9 +352,17 @@ public final class TextDocument {
         }
         // 続けて入力した文字のまとめを切り、置き換えを独立したアンドゥの単位にする
         buffer.breakUndoCoalescing()
+        // イベントでまとめる設定のままグループを開くと、UndoManager は外側にイベントのグループを開き、実行ループが
+        // 閉じるまで最上位のグループが閉じない（その間は未保存に見え、同じイベントの別の編集と 1 つになる）。
+        // グループが開いていなければ、置き換えの間だけ切る
+        let groupsByEvent = undoManager.groupsByEvent
+        if undoManager.groupingLevel == 0 {
+            undoManager.groupsByEvent = false
+        }
         undoManager.beginUndoGrouping()
         replaceUndoably(replacement.range, with: replacement.string, onUndoOrRedo: onUndoOrRedo)
         undoManager.endUndoGrouping()
+        undoManager.groupsByEvent = groupsByEvent
         resetToDisk(decoded: decoded, diskFingerprint: diskFingerprint)
         if undoManager.groupingLevel > 0 {
             // 外側のグループ（イベントのグループ）の中で呼ばれた。外側が閉じたときの +1 が置き換えた後の時点に当たる

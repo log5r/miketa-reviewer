@@ -48,6 +48,10 @@ struct ExternalChangeTests {
         #expect(factory.madeTexts.count == 1)
         #expect(!document.hasUnsavedChanges)
         #expect(document.diskStatus == .present)
+        // イベントでまとめる設定でも、置き換えのグループは閉じている（実行ループを待たずに未保存でない）
+        #expect(text.undoManager.groupsByEvent)
+        #expect(text.undoManager.groupingLevel == 0)
+        #expect(text.undoManager.canUndo)
         let stamp = try #require(contents.currentStamp(of: "a.txt"))
         #expect(text.diskFingerprint == DiskFingerprint(contents: Data("one\nTWO\nthree\n".utf8), stamp: stamp))
         #expect(text.lineIndex.lineCount == 4)
