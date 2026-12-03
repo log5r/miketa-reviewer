@@ -109,6 +109,7 @@ final class FakeGitClient: GitClient {
         var heldWrites: [CheckedContinuation<Void, Never>] = []
         var writeWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
         var lineEditingSupport: LineEditingSupport = .supported
+        var recordFailure: FakeGitError?
     }
 
     private let state = Mutex(State())
@@ -253,6 +254,24 @@ final class FakeGitClient: GitClient {
         try await write(.indexEntry(entry, path: path, expected: expected))
     }
 
+    func discard(_ paths: [RepoPath]) async throws {
+        try await write(.discard(paths))
+    }
+
+    // MARK: - スナップショット（T36）
+
+    /// 以後の記録を失敗させる。nil で戻す
+    func setRecordFailure(_ failure: FakeGitError?) {
+        state.withLock { $0.recordFailure = failure }
+    }
+
+    /// 記録を書き込みとして残し、決まった参照を返す
+    func record(_ kind: SnapshotKind, scope: SnapshotScope) async throws -> Snapshot {
+        try await write(.record(kind))
+        if let failure = state.withLock({ $0.recordFailure }) { throw failure }
+        return FakeGit.snapshot
+    }
+
     /// 記録し、止めていれば進めるまで待ち、設定した失敗を投げる（キャンセルは見ない）
     private func write(_ write: FakeGitWrite) async throws {
         let (isHeld, ready) = state.withLock { state in
@@ -281,6 +300,8 @@ enum FakeGitWrite: Hashable {
     case stage([RepoPath])
     case unstage([RepoPath])
     case indexEntry(IndexEdit.Result, path: RepoPath, expected: ObjectID?)
+    case discard([RepoPath])
+    case record(SnapshotKind)
 }
 
 struct FakeGitError: Error, Hashable {
@@ -288,6 +309,15 @@ struct FakeGitError: Error, Hashable {
 }
 
 enum FakeGit {
+    /// `FakeGitClient.record` が返すスナップショット
+    static let snapshot = Snapshot(
+        refName: "refs/miketa/main/local/000001-pre-discard",
+        commit: ObjectID(hex: String(repeating: "a", count: 40))!,
+        kind: .preDiscard,
+        scope: .local,
+        excluded: []
+    )
+
     static func status(branch: String) -> RepositoryStatus {
         RepositoryStatus(branch: BranchStatus(head: .branch(branch), commit: nil), entries: [])
     }

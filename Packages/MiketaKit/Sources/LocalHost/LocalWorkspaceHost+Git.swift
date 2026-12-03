@@ -49,7 +49,8 @@ extension LocalWorkspaceHost {
             git: located.url,
             environment: environment,
             runner: configuration.runner,
-            configuration: configuration.executor
+            configuration: configuration.executor,
+            snapshotConfiguration: GitSnapshotStore.Configuration(excludeFile: snapshotExcludeFile)
         ) else {
             return .notRepository
         }

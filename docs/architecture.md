@@ -622,6 +622,7 @@ public struct RepositorySnapshot: Sendable {
 - 読み直しの失敗は、読み込み済みの状態を残して `lastRefreshError` に置く。最初の読み込みの失敗は `.unavailable` にする。
 - エラー: ホストの Git の口は `GitCLI` の `GitError` をそのまま投げる（`WorkspaceKit` は型を知らない。文言にするのはアプリの `ErrorPresenter`。9 章）。`RepositoryPathMapping` を作れない（作業ツリーの根がワークスペースのルートを含まない）ときは `RepositoryError.workspaceOutsideWorkTree` にする。
 - 書き込みの入口（T35）: `stage(_:)`、`unstage(_:)`、`writeIndexEntry(_:path:expected:)`、`lineEditingSupport(for:)`。信頼済みで開けているときだけ `GitClient` に渡し、そうでなければ `RepositoryError.notAvailable` を投げる。終わったら（失敗しても）状態を読み直す。書き込みは実行中の読み直しと違って、信頼の取り消しや次の変化でキャンセルしない（2.2）。
+- 破棄の入口（T36）: `discard(_ items: [DiscardItem]) async throws -> Snapshot`。項目は、追跡中のファイル（`.trackedFile`）、未追跡のファイル（`.untrackedFile`）、選択した行（`.lines(path:diff:selection:order:)`。差分は作業ツリー対インデックスで、新側はディスクのバイト列）の 3 種類である。手順は、(1) 未追跡と選択した行のパスをワークスペースのパスに変え、変えられなければ何もせずに `RepositoryError.outsideWorkspace` を投げる、(2) `pre-discard` のスナップショットを記録し、失敗したら何も破棄せずに投げる、(3) 追跡中のファイルをまとめて `GitClient.discard(_:)` で戻す、(4) 未追跡のファイルをホストの `trashItem` でゴミ箱へ移す、(5) 選択した行は、ホストでファイルを読み、差分の新側と同じバイト列のときだけ `IndexEdit.discard` の結果を `.unchanged(スタンプ)` の前提で書く。違えば `RepositoryError.workingTreeChanged` を投げる。途中で失敗したら、そこで止めて投げる（記録したスナップショットから戻せる）。終わったら（失敗しても）状態を読み直す。記録したスナップショットを返す（除外したファイルを UI に出すため）。破棄は作業ツリーとインデックスの差だけを対象にし、ステージ済みの変更は戻さない（計画 2 の 8.4 の H1）。
 - テストは、偽のホストと偽の `GitClient`（呼ばれた回数を数える）で行う（`WorkspaceKitTests`）。
 
 開いている文書の一覧（T11。仕様 ED-01、ED-06、ED-10、FT-01、WS-05）:
@@ -1475,6 +1476,7 @@ public enum GitError: Error, Sendable, Hashable {
 
 - 直列化: `write` はアクター内の待ち行列で 1 つずつ実行する。前の `write` が終わるまで次の `write` は子プロセスを起動しない。`read` は待たずに走らせるので、`write` と重なることがある。待っている間に Task がキャンセルされたら、順番が来たところで子プロセスを起動せずに `CancellationError` を投げる。
 - 複数のコマンドで 1 つの書き込みになる操作（選択単位のステージ。5.3）は、`withWriteAccess(_:)` で順番を 1 つ取ったまま、渡された `WriteScope` の `run(_:)` でコマンドを実行する（T35）。`WriteScope` の `run` は順番を取り直さない（取り直すと自分を待って止まる）。`withWriteAccess` の中では、`GitRepositoryExecutor.run` で `.write` のコマンドを実行しない。
+- 1 回の実行に限って足す環境変数（`GitCommand.environment`）と git の設定（`GitCommand.configuration`）を持てる（T36。スナップショットの記録の `GIT_INDEX_FILE`、作者とコミッタ、`core.hooksPath` など。5.4）。環境変数は共通の環境と `environmentOverrides` の後に足す。設定は `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>` で渡し、`environmentOverrides` に既にあれば番号を続ける。
 - `index.lock` のやり直し: 終了コードが 0 以外で、標準エラーに `index.lock': File exists` を含むとき、`indexLockRetryInterval` だけ待ってやり直す。`indexLockRetryCount` 回やり直しても同じなら、最後の実行の `commandFailed` を投げる。ロックを取れずに失敗した git はインデックスを変えていないので、`write` でもやり直してよい。`read` にも同じ扱いをする。
 - Task のキャンセルは、`ProcessRunning` がプロセスグループを終了して `CancellationError` を投げる（4.1）。`GitRepositoryExecutor` は `CancellationError` をそのまま投げ、`GitError` にしない（9 章）。
 - 探索の対応: `ExecutableLocator.locate` が nil を返したら `gitNotFound(nil)`、手動指定の `ProcessError.executableNotFound(url)` は `gitNotFound(url)`、`.executableNotRunnable(url)` は `gitNotRunnable(url)` にする。
@@ -1534,11 +1536,11 @@ public protocol GitIndexWriting: Sendable {
     func stage(_ paths: [RepoPath]) async throws; func unstage(_ paths: [RepoPath]) async throws   // ファイル単位（5.3 の 4）
     func lineEditingSupport(for path: RepoPath) async throws -> LineEditingSupport   // 選択単位を許すか（5.3）
     func writeIndexEntry(_ entry: IndexEdit.Result, path: RepoPath, expected: ObjectID?) async throws   // blob 方式（5.3）
-    func discard(_ request: DiscardRequest) async throws   // T36
+    func discard(_ paths: [RepoPath]) async throws   // 追跡中のファイルの作業ツリーをインデックスの内容へ戻す（T36。5.3 の手順 6）
 }
 // GitCommitting、GitBranching、GitRemoteOperating も同じ形。fetch / pull / push は進捗の AsyncThrowingStream を返す
 public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting & GitBranching & GitRemoteOperating
-// 領域のプロトコルを作るタスクが合成に足す。T35 の時点では GitStatusReading & GitIndexWriting（discard は T36）
+// 領域のプロトコルを作るタスクが合成に足す。T36 の時点では GitStatusReading & GitIndexWriting & SnapshotStore（5.4）
 ```
 
 - フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
@@ -1706,7 +1708,7 @@ public struct GitRepository: GitStatusReading {
 3. `git update-index -z --index-info` に `<mode> <oid>\t<p>` を標準入力で渡して登録する（新規の項目も同じ。パスを引数にしない）。モードは現在の値を保つ。
 4. ファイル単位の操作（新規、削除、名前変更、モード、バイナリ）は、git の通常のコマンドで行う。ステージは `add --all`、アンステージは `restore --staged`（最初のコミットの前は `rm --cached -f --ignore-unmatch`。HEAD がないと `restore` が失敗するため。`-f` がないと、一部だけステージしたファイルのように、インデックスの内容が作業ツリーとも違うときに断られる）。新規ファイルを全部アンステージするときも、ファイル単位のアンステージにする。
 5. 空白を無視して表示しているときは、表示したハンクの範囲を元のバイト列のまま置き換える。
-6. 破棄（GIT-03、DF-15）は、`pre-discard` のスナップショットを記録したうえで、アプリが作業ツリーのファイルを元のエンコーディングと改行コードのまま書き戻す。
+6. 破棄（GIT-03、DF-15）は、`pre-discard` のスナップショットを記録したうえで、アプリが作業ツリーのファイルを元のエンコーディングと改行コードのまま書き戻す。ファイル単位では、追跡中のファイルは `restore --worktree --pathspec-from-file=- --pathspec-file-nul` でインデックスの内容へ戻し（git の変換を通す）、未追跡のファイルはホストでゴミ箱へ移す。選択単位では、`IndexEdit.discard` の結果をホストで書く。手順は 2.5 の破棄の入口。
 
 手順 2 と 3 の間に外部のプロセスが割り込むと上書きしうる。この窓は狭いので許容し、既知の限界として扱う。
 
@@ -1759,6 +1761,33 @@ public enum SnapshotKind: String, Sendable { case turnStart = "turn-start", turn
 - 未追跡ファイルは `ls-files -z -o --exclude-standard --exclude-from=<アプリ専用の除外>` で列挙し、サイズの上限（既定 10 MB）を超えるものと、末尾が `/` のもの（ネストしたリポジトリ）を除く。除外したファイルはコミットメッセージの trailer に書き、UI に出す。アプリ専用の除外はワークスペースの状態の中（7.1）に置き、ユーザーの `core.excludesFile` には触れない。
 - 比較はツリー同士で行う（`diff-tree -r -M -z <start> <end>`。raw 形式は 5.2）。`git diff <snap>` は、ユーザーのインデックスを通すので不正確になり、使わない。
 - 復元は次のとおり。ファイル単位は `git restore --source=<snap> --worktree -- <paths>` で行い、スナップショットにもインデックスにもないパスはゴミ箱へ移す。全体の復元では、先に `pre-restore` を記録し、その一時インデックスで `read-tree -m -u <now> <snap>^{tree}` を実行する。
+T36 で決めたこと:
+
+```swift
+// GitKit。フェーズ 2 は record だけ。changes、restore、prune とほかの種類はフェーズ 3 で足す
+public protocol SnapshotStore: Sendable {
+    func record(_ kind: SnapshotKind, scope: SnapshotScope) async throws -> Snapshot
+}
+public enum SnapshotKind: String, Sendable, Hashable { case preDiscard = "pre-discard" }
+public enum SnapshotScope: Sendable, Hashable { case local }   // エージェントのセッションはフェーズ 3
+public struct Snapshot: Sendable, Hashable {
+    public var refName: String; public var commit: ObjectID
+    public var kind: SnapshotKind; public var scope: SnapshotScope
+    public var excluded: [SnapshotExclusion]
+}
+public struct SnapshotExclusion: Sendable, Hashable {
+    public enum Reason: Sendable, Hashable { case tooLarge(size: Int64), nestedRepository }
+    public var path: RepoPath; public var reason: Reason
+}
+```
+
+- `GitCLI` の `GitSnapshotStore` が実装し、`GitRepository` は自分の `GitSnapshotStore` に任せて `SnapshotStore` に準拠する。設定（`GitSnapshotStore.Configuration`）は、未追跡ファイルのサイズの上限（既定 10 MiB）とアプリ専用の除外のファイルの場所で、`GitRepository.open` に渡す。ローカルのホストは、ワークスペースの状態の `snapshot-exclude`（7.1。`StateStorage.snapshotExcludeFileURL(for:)`）を受け取って渡す。ファイルがなければ `--exclude-from` を付けない（アプリはこのファイルを作らない。編集の UI は P1）。
+- 記録は `withWriteAccess` の中で行い、同じアプリのほかの書き込みと重ねない。記録のすべての git 実行に、`core.hooksPath=/dev/null`、`core.splitIndex=false`（4.4 の `GitCommand.configuration`）、作者とコミッタ（`MiketaReviewer` / `miketa@invalid`）を付ける。一時インデックスを使う実行には `GIT_INDEX_FILE` も付ける。
+- 一時インデックスは `<git ディレクトリ>/miketa/index-<pid>-<UUID>` に作る（git ディレクトリはワークツリーごとのもの）。本物のインデックス（`<git ディレクトリ>/index`）があれば複製し、なければ空から始める。終わったら（失敗しても）消す。`GitRepository.open` のときに、`miketa/` の下の一時インデックスのうち、pid のプロセスが動いていないものを消す（起動時の掃除。同じアプリのほかのウィンドウが記録中のものは消さない）。
+- 順に `add -u`、`ls-files -z -o --exclude-standard [--exclude-from=<除外>]`、未追跡ファイルの `add --pathspec-from-file=- --pathspec-file-nul`（0 件なら呼ばない）、`write-tree`、`commit-tree <tree> [-p <HEAD>] -F -`、`update-ref <参照> <コミット> ""` を実行する。未追跡の一覧は、末尾が `/` のもの（ネストしたリポジトリ）と、`lstat` のサイズが上限を超えるものを除く。
+- 参照の連番は、`for-each-ref` で同じ wt-id と scope の参照を読み、先頭の数の最大に 1 を足して 6 桁の 0 埋めにする（`refs/miketa/main/local/000001-pre-discard`）。`update-ref` の古い値に空を渡すので、参照が既にあれば失敗する。そのときは連番を読み直して 3 回までやり直す（ほかのプロセスが同時に記録したとき）。
+- コミットメッセージは、1 行目を `Miketa snapshot: <種類>` にし、空行の後に trailer を置く。`Miketa-Kind`、`Miketa-Scope`、`MERGE_HEAD` があれば `Miketa-Merge-Head`、除外したファイルごとに `Miketa-Excluded: too-large <バイト数> <パス>` か `Miketa-Excluded: nested-repository <パス>` である。パスは、制御文字、`"`、`\`、UTF-8 でないバイトを含むときだけ、git と同じく `"` で囲んで 8 進でエスケープする。
+
 - 掃除（RV-13、P1。P0 の間は参照が溜まるだけで、掃除しない）は次のとおり。参照の削除は `update-ref --stdin` でまとめて行う。保持期間は、ターンのものが 14 日、破棄・reset・復元の前のものが 30 日である。LFS を使うリポジトリでは、どちらも 7 日にする。掃除はワークスペースを開いたときと、開いている間は 1 日 1 回行う。アプリは gc を実行しない。
 
 ---
@@ -1874,7 +1903,7 @@ public actor JSONLineChannel {
    ├─ review-comments.json       レビューコメント（RV-08、P1。P0 はメモリ上だけ）
    ├─ reviewed.json              確認済みマーク（RV-05、P1）
    ├─ buffers/                   未保存バッファの復元用データ（ED-16、P1）
-   └─ snapshot-exclude           スナップショットのアプリ専用の除外（5.4）
+   └─ snapshot-exclude           スナップショットのアプリ専用の除外（5.4。gitignore の形。アプリは作らず、あれば使う）
 ```
 
 - 正規化パスは `realpath(3)` で得た絶対パスにする。`realpath(3)` はシンボリックリンク、`..`、末尾のスラッシュを解決し、大文字小文字を区別しないボリュームでは大文字小文字を実際の名前にそろえる（3.5。実機）。
@@ -2705,6 +2734,7 @@ struct SyntaxTheme {
 - ファイルツリーの初期化（`FileTreePerformanceTests`、T25。NFR-01）は、アプリがフォルダを開くときと同じく `LocalWorkspaceHost` の `WorkspaceSession` を `start()` し（監視を始め、ルートを読み、索引を裏で作り始める）、監視が始まってツリーの読み込みが落ち着くまでを測る。形は 2 つで、入れ子（索引の計測と同じ 10 万ファイル。展開を 3 段復元する）と、ルートの直下に 10 万ファイルを置く最悪の形。入れ子の形は、仕様に計測値がないので、上限を NFR-01 の 1 秒にする（ツリーの読み込みは裏で進むが、1 秒を超えればその間ツリーが空に見える）。ルートの直下に 10 万ファイルを置く形は、ルートの一覧の読み込みが T08 で測った 10 万ファイルの一覧の読み込み（約 1 秒）に当たるので、索引の作成と同じく上限をその 3 倍の 3 秒にする（T25 の計測は 0.7〜1.0 秒で、並行するほかの計測で揺れた）。上限とは比べない目安として、初期化の間にメインアクターが塞がれた最長の時間（1 ミリ秒ごとに起きる Task の間隔）も書く。10 万ファイルの一時ディレクトリを作る処理と 5 回の中央値は、索引の計測と共有する（`LargeWorkspace`）。
 - 行内差分（`InlineDiffPerformanceTests`、T28）は、1 万行のコード風の行の分割（上限は仕様 10.4 の 18.6 ミリ秒の 3 倍）、1 万行の変更ブロックの比較、上限の長さの 1 行の比較（8.2）を測る。比較は仕様に計測値がないので、T28 でそのテストを単独で動かした値（5 回の中央値）の約 3 倍を上限にする。ブロックは、30% の行で単語を変えたもの（計測値は単語単位 46 ミリ秒、文字単位 163 ミリ秒。上限 150 と 500）と、互いに無関係な行のもの（360 と 793。上限 1,100 と 2,400）の 2 つ。上限の長さの 1 行は文字単位で 3.9 ミリ秒（上限 12）。無関係なブロックが遅いのは Myers が計算量の上限まで探すためで、行内差分は表示中のブロックだけを裏で計算し、キャンセルできるので、この値を受け入れる。
 - 行モデルの組み立て（`DiffRowPerformanceTests`、T29）は、1 万行と 10 万行の 30% 変更の差分から、文脈 3 行とすべて展開の 2 つの状態で、並列とインラインの行を組み立てる時間を測る。仕様に計測値がないので、上限は NFR-02 から決める。展開のクリックと表示の切り替えのたびにメインアクターで組み立て直すので、1 万行は 60 Hz の 1 フレームの半分の 8 ミリ秒、10 万行はその 10 倍の 80 ミリ秒にする。T29 の計測値は、10 万行・すべて展開で 0.4 ミリ秒だった。
+- スナップショットの記録（`SnapshotPerformanceTests`、T36）は、`LargeWorkspace` の 10 万ファイルをコミットしたリポジトリで、10 ファイルの変更と 10 ファイルの未追跡があるときの `pre-discard` の記録を測る。上限は仕様 10.7 の実測（0.24 秒）の 3 倍の 720 ミリ秒。T36 の計測値は 389 ミリ秒だった（仕様 10.7 の手順より、未追跡の一覧、HEAD の解決、連番の読み取りの git 実行が多い）。
 - `PerformanceTests` の各スイートは Swift Testing の既定で並行して走るので、計測値はほかのスイートと CPU と I/O を取り合った値になる（上限に余裕を持たせる理由の 1 つ）。
 
 ### 10.4 実行コマンド

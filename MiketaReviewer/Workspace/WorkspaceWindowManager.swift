@@ -96,7 +96,12 @@ final class WorkspaceWindowManager {
         }
         let host: LocalWorkspaceHost
         do {
-            host = try LocalWorkspaceHost(folder: folder.url, trashDirectory: trashDirectory, git: git)
+            host = try LocalWorkspaceHost(
+                folder: folder.url,
+                trashDirectory: trashDirectory,
+                git: git,
+                snapshotExcludeFile: stateStorage.snapshotExcludeFileURL(for: folder.workspaceID)
+            )
         } catch {
             // 解決した直後に消えたか、アクセスできなくなった
             throw .unreachable(url)

@@ -27,6 +27,16 @@ extension GitRepository: GitIndexWriting {
         _ = try await executor.run(GitCommand(arguments, access: .write, standardInput: Self.nulSeparated(paths)))
     }
 
+    public func discard(_ paths: [RepoPath]) async throws {
+        guard !paths.isEmpty else { return }
+        // 既定の出どころはインデックス。HEAD がなくても動く
+        _ = try await executor.run(GitCommand(
+            ["restore", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"],
+            access: .write,
+            standardInput: Self.nulSeparated(paths)
+        ))
+    }
+
     /// HEAD がコミットを指しているか
     func hasHeadCommit() async throws -> Bool {
         let output = try await executor.run(GitCommand(
@@ -170,7 +180,7 @@ extension GitRepository: GitIndexWriting {
         return info.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH) != 0 ? .executable : .regular
     }
 
-    private static func lstatInfo(of path: RepoPath, in workTree: URL) -> stat? {
+    static func lstatInfo(of path: RepoPath, in workTree: URL) -> stat? {
         var absolute = Array(workTree.path(percentEncoded: false).utf8)
         if absolute.last != UInt8(ascii: "/") { absolute.append(UInt8(ascii: "/")) }
         absolute.append(contentsOf: path.bytes)

@@ -23,4 +23,11 @@ public struct StateStorage: Sendable, Hashable {
             .appending(path: "workspaces", directoryHint: .isDirectory)
             .appending(path: id.hexDigest, directoryHint: .isDirectory)
     }
+
+    /// スナップショットのアプリ専用の除外（`workspaces/<識別子>/snapshot-exclude`。設計 5.4、7.1。T36）。
+    ///
+    /// gitignore の形。アプリはこのファイルを作らず、あれば記録で使う
+    public func snapshotExcludeFileURL(for id: WorkspaceID) -> URL {
+        workspaceDirectoryURL(for: id).appending(path: "snapshot-exclude", directoryHint: .notDirectory)
+    }
 }

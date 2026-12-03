@@ -26,6 +26,8 @@ public struct LocalWorkspaceHost: WorkspaceHost {
     public let trashDirectory: URL?
     /// git の実行の設定（T34。設計 3.5）。nil なら git を使えない（`openGitRepository` は `GitError.gitNotFound` を投げる）
     public let gitConfiguration: LocalGitConfiguration?
+    /// スナップショットのアプリ専用の除外のファイル（設計 5.4、7.1。T36）。nil なら使わない
+    public let snapshotExcludeFile: URL?
 
     /// `folder` を正規化して、ホストを作る。
     ///
@@ -33,7 +35,8 @@ public struct LocalWorkspaceHost: WorkspaceHost {
     ///   - trashDirectory: 渡すと、ゴミ箱に移す操作はユーザーのゴミ箱の代わりにそのディレクトリへ移す
     ///     （テストと UI テストが、ユーザーのゴミ箱に項目を残さないため）
     ///   - git: git の実行の設定。省くと git を使えない（ファイル系だけを使うテストのホスト）
-    public init(folder: URL, trashDirectory: URL? = nil, git: LocalGitConfiguration? = nil) throws {
+    ///   - snapshotExcludeFile: スナップショットのアプリ専用の除外（ワークスペースの状態の `snapshot-exclude`）
+    public init(folder: URL, trashDirectory: URL? = nil, git: LocalGitConfiguration? = nil, snapshotExcludeFile: URL? = nil) throws {
         let normalizedPath = try WorkspaceID.normalizedPath(of: folder)
         rootPath = normalizedPath
         rootURL = URL(filePath: normalizedPath, directoryHint: .isDirectory)
@@ -41,6 +44,7 @@ public struct LocalWorkspaceHost: WorkspaceHost {
         rootComponents = Self.pathComponents(normalizedPath)
         self.trashDirectory = trashDirectory
         gitConfiguration = git
+        self.snapshotExcludeFile = snapshotExcludeFile
     }
 
     // MARK: - パスの変換

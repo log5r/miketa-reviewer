@@ -70,7 +70,7 @@ public final class WorkspaceSession {
         fileTree = FileTree(listing: host)
         documents = OpenDocuments(content: host, makeTextDocument: makeTextDocument)
         fileIndex = FileNameIndex(listing: host)
-        repository = RepositoryModel(workspaceRoot: rootURL, opener: host)
+        repository = RepositoryModel(workspaceRoot: rootURL, opener: host, files: host)
         fileOpenHandler = documents
         // 開いている文書は、ファイルツリーの次に変化を受け取る（外部変更の反映。T13、設計 2.5）
         changeReceivers = [documents]

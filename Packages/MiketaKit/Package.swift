@@ -90,7 +90,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LocalHostTests",
-            dependencies: ["LocalHost", "WorkspaceKit", "ProcessKit", "GitCLI", "GitKit"],
+            dependencies: ["LocalHost", "WorkspaceKit", "ProcessKit", "GitCLI", "GitKit", "DiffCore"],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
@@ -101,7 +101,7 @@ let package = Package(
         // 性能テスト（設計書 10.3）。MIKETA_PERF=1 のときだけ動く。`-c release` で実行する
         .testTarget(
             name: "PerformanceTests",
-            dependencies: ["DiffCore", "SyntaxKit", "WorkspaceKit", "LocalHost"],
+            dependencies: ["DiffCore", "SyntaxKit", "WorkspaceKit", "LocalHost", "GitCLI", "GitKit", "ProcessKit"],
             swiftSettings: commonSwiftSettings
         ),
     ],

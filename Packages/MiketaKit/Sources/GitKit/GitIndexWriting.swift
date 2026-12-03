@@ -14,6 +14,12 @@ public protocol GitIndexWriting: Sendable {
     ///   （項目がない、intent-to-add の項目）ことを表す
     /// - Throws: `GitIndexError.indexChanged`（照合で食い違った。書かない）、`.lineEditingUnsupported`
     func writeIndexEntry(_ entry: IndexEdit.Result, path: RepoPath, expected: ObjectID?) async throws
+
+    /// 追跡中のファイルの作業ツリーを、インデックスの内容へ戻す（設計書 5.3 の手順 6。T36）。
+    ///
+    /// git の変換（改行コード、`working-tree-encoding`）を通して書く。未追跡のファイルと選択単位の破棄は扱わない
+    /// （呼び出し側がホストで行う。設計書 2.5）。スナップショットの記録は呼び出し側が先に行う
+    func discard(_ paths: [RepoPath]) async throws
 }
 
 /// 選択単位の操作を許すか（設計書 5.3）

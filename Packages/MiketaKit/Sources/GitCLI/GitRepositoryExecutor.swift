@@ -150,7 +150,8 @@ public actor GitRepositoryExecutor {
             environment: Self.makeEnvironment(
                 from: shellEnvironment,
                 access: command.access,
-                overrides: configuration.environmentOverrides
+                overrides: configuration.environmentOverrides,
+                command: command
             ),
             workingDirectory: repository,
             standardInput: command.standardInput
@@ -161,7 +162,8 @@ public actor GitRepositoryExecutor {
     static func makeEnvironment(
         from shell: ProcessEnvironment,
         access: GitCommand.Access,
-        overrides: [String: String] = [:]
+        overrides: [String: String] = [:],
+        command: GitCommand? = nil
     ) -> ProcessEnvironment {
         var environment = shell
         environment.removeValues { removedVariables.contains($0) || $0.hasPrefix("GIT_CONFIG_") }
@@ -175,6 +177,21 @@ public actor GitRepositoryExecutor {
         }
         for (name, value) in overrides {
             environment[name] = value
+        }
+        if let command {
+            for (name, value) in command.environment {
+                environment[name] = value
+            }
+            // 設定は GIT_CONFIG_COUNT で渡す。overrides に既にあれば番号を続ける
+            if !command.configuration.isEmpty {
+                var count = environment["GIT_CONFIG_COUNT"].flatMap { Int($0) } ?? 0
+                for (key, value) in command.configuration {
+                    environment["GIT_CONFIG_KEY_\(count)"] = key
+                    environment["GIT_CONFIG_VALUE_\(count)"] = value
+                    count += 1
+                }
+                environment["GIT_CONFIG_COUNT"] = String(count)
+            }
         }
         return environment
     }

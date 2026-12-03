@@ -92,4 +92,30 @@ struct GitEnvironmentTests {
         #expect(spec.standardInput == Data("in".utf8))
         #expect(spec.environment["GIT_OPTIONAL_LOCKS"] == "0")
     }
+
+    /// 1 回の実行に限る環境変数と設定（T36。設計書 4.4）。設定は `GIT_CONFIG_COUNT` で渡し、既にあれば番号を続ける
+    @Test func commandEnvironmentAndConfiguration() {
+        var command = GitCommand(["write-tree"], access: .write)
+        command.environment = ["GIT_INDEX_FILE": "/tmp/index", "GIT_AUTHOR_NAME": "MiketaReviewer"]
+        command.configuration = [("core.hooksPath", "/dev/null"), ("core.splitIndex", "false")]
+        let overrides = ["GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "x"]
+
+        let environment = GitRepositoryExecutor.makeEnvironment(
+            from: Self.shell, access: .write, overrides: overrides, command: command
+        )
+
+        // 継承した GIT_INDEX_FILE は除かれるが、実行に限るものは付く
+        #expect(environment["GIT_INDEX_FILE"] == "/tmp/index")
+        #expect(environment["GIT_AUTHOR_NAME"] == "MiketaReviewer")
+        #expect(environment["GIT_CONFIG_COUNT"] == "3")
+        #expect(environment["GIT_CONFIG_KEY_0"] == "credential.helper")
+        #expect(environment["GIT_CONFIG_KEY_1"] == "core.hooksPath")
+        #expect(environment["GIT_CONFIG_VALUE_1"] == "/dev/null")
+        #expect(environment["GIT_CONFIG_KEY_2"] == "core.splitIndex")
+        #expect(environment["GIT_CONFIG_VALUE_2"] == "false")
+
+        // 設定がなければ GIT_CONFIG_COUNT を足さない
+        let plain = GitRepositoryExecutor.makeEnvironment(from: Self.shell, access: .write, command: GitCommand(["status"], access: .write))
+        #expect(plain["GIT_CONFIG_COUNT"] == nil)
+    }
 }

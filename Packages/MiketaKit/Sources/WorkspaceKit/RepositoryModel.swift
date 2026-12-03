@@ -40,6 +40,20 @@ public enum RepositoryError: Error, Sendable, Hashable {
     case workspaceOutsideWorkTree
     /// 書き込みを頼まれたが、信頼済みで開けているリポジトリがない
     case notAvailable
+    /// 破棄の対象が、ワークスペースの外にある（ホストで扱えない。T36）
+    case outsideWorkspace(RepoPath)
+    /// 選択単位の破棄で、作業ツリーのファイルが差分を計算したときと違う（T36）
+    case workingTreeChanged(RepoPath)
+}
+
+/// 破棄の項目（設計 2.5、5.3 の手順 6。仕様 GIT-03、DF-15。T36）
+public enum DiscardItem: Sendable {
+    /// 追跡中のファイル。作業ツリーをインデックスの内容へ戻す
+    case trackedFile(RepoPath)
+    /// 未追跡のファイル。ゴミ箱へ移す
+    case untrackedFile(RepoPath)
+    /// 選択した行。`diff` は作業ツリー対インデックスで、新側はディスクのバイト列
+    case lines(path: RepoPath, diff: FileDiff, selection: IndexEdit.Selection, order: IndexEdit.LineOrder = .paired)
 }
 
 /// ワークスペースのリポジトリの状態を持ち、変化に合わせて読み直すモデル（設計 2.5。仕様 GIT-01、WS-06、WS-07、NFR-03、NFR-11）。
@@ -62,6 +76,8 @@ public final class RepositoryModel {
 
     @ObservationIgnored private let workspaceRoot: URL
     @ObservationIgnored private let opener: any GitRepositoryOpening
+    /// 破棄でファイルを読み書きし、ゴミ箱へ移す（T36）
+    @ObservationIgnored private let files: any FileContentAccessing & FileManaging
     @ObservationIgnored private var currentTrust: TrustProvider?
     /// 開いたリポジトリ。信頼済みで、開けたときだけ持つ
     @ObservationIgnored private var client: (any GitClient)?
@@ -81,9 +97,10 @@ public final class RepositoryModel {
     /// - Parameters:
     ///   - workspaceRoot: ワークスペースのルート（`WorkspaceSession.rootURL`）。パスの変換に使う
     ///   - opener: リポジトリを開く口（ワークスペースのホスト）
-    public init(workspaceRoot: URL, opener: any GitRepositoryOpening) {
+    public init(workspaceRoot: URL, opener: any GitRepositoryOpening, files: any FileContentAccessing & FileManaging) {
         self.workspaceRoot = workspaceRoot
         self.opener = opener
+        self.files = files
     }
 
     isolated deinit {
@@ -157,6 +174,72 @@ public final class RepositoryModel {
     public func lineEditingSupport(for path: RepoPath) async throws -> LineEditingSupport {
         let client = try writableClient()
         return try await client.lineEditingSupport(for: path)
+    }
+
+    /// 変更を破棄する（設計 2.5 の破棄の入口）。
+    ///
+    /// 先に `pre-discard` のスナップショットを記録し、記録に失敗したら何も破棄しない。途中で失敗したら、そこで止めて投げる。
+    /// 終わったら（失敗しても）状態を読み直す。
+    ///
+    /// - Returns: 記録したスナップショット。項目が空なら記録せず nil
+    /// - Throws: `RepositoryError`（`notAvailable`、`outsideWorkspace`、`workingTreeChanged`）、記録と git とホストの失敗
+    @discardableResult
+    public func discard(_ items: [DiscardItem]) async throws -> Snapshot? {
+        let client = try writableClient()
+        guard let mapping else { throw RepositoryError.notAvailable }
+        guard !items.isEmpty else { return nil }
+
+        // 1. ホストで扱うパスを、何かする前に変える
+        var tracked: [RepoPath] = []
+        var untracked: [WorkspacePath] = []
+        var lineEdits: [(path: RepoPath, workspacePath: WorkspacePath, current: [UInt8], result: [UInt8])] = []
+        for item in items {
+            switch item {
+            case .trackedFile(let path):
+                tracked.append(path)
+            case .untrackedFile(let path):
+                guard let workspacePath = mapping.workspacePath(for: path), workspacePath != .root else {
+                    throw RepositoryError.outsideWorkspace(path)
+                }
+                untracked.append(workspacePath)
+            case .lines(let path, let diff, let selection, let order):
+                guard let workspacePath = mapping.workspacePath(for: path), workspacePath != .root else {
+                    throw RepositoryError.outsideWorkspace(path)
+                }
+                lineEdits.append((path, workspacePath, diff.new.bytes, IndexEdit.discard(diff, selection: selection, order: order)))
+            }
+        }
+
+        defer { reload() }
+        // 2. 記録
+        let snapshot = try await client.record(.preDiscard, scope: .local)
+        // 3. 追跡中のファイル
+        try await client.discard(tracked)
+        // 4. 未追跡のファイル
+        for path in untracked {
+            try await files.trashItem(at: path)
+        }
+        // 5. 選択した行。ディスクが差分の新側と同じときだけ書く
+        for edit in lineEdits {
+            let precondition: WritePrecondition
+            do {
+                let contents = try await files.readFile(at: edit.workspacePath, maxSize: Int64(edit.current.count))
+                guard contents.data.elementsEqual(edit.current) else { throw RepositoryError.workingTreeChanged(edit.path) }
+                precondition = .unchanged(contents.stamp)
+            } catch WorkspaceError.fileTooLarge, WorkspaceError.modifiedOnDisk {
+                throw RepositoryError.workingTreeChanged(edit.path)
+            } catch WorkspaceError.itemNotFound where edit.current.isEmpty {
+                precondition = .absent
+            } catch WorkspaceError.itemNotFound {
+                throw RepositoryError.workingTreeChanged(edit.path)
+            }
+            do {
+                _ = try await files.writeFile(Data(edit.result), to: edit.workspacePath, precondition: precondition)
+            } catch WorkspaceError.modifiedOnDisk, WorkspaceError.itemExists {
+                throw RepositoryError.workingTreeChanged(edit.path)
+            }
+        }
+        return snapshot
     }
 
     /// 書き込みを `GitClient` に渡し、終わったら（失敗しても）状態を読み直す。

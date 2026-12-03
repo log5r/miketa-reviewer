@@ -25,6 +25,10 @@ public struct GitCommand: Sendable {
     public var limits: OutputLimits
     /// 標準エラーの行（進捗）を受け取る（設計書 4.1）
     public var onProgress: (@Sendable (Data) -> Void)?
+    /// この実行に限って足す環境変数。共通の環境と `environmentOverrides` の後に足す（設計書 4.4。T36）
+    public var environment: [String: String] = [:]
+    /// この実行に限って足す git の設定。`GIT_CONFIG_COUNT` などで渡す（設計書 4.4。T36）
+    public var configuration: [(key: String, value: String)] = []
 
     public init(
         _ arguments: [String],

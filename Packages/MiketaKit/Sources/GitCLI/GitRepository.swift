@@ -16,7 +16,15 @@ public struct GitRepository: GitStatusReading {
         category: "GitCLI.repository"
     )
 
-    public init(location: RepositoryLocation, executor: GitRepositoryExecutor) {
+    /// スナップショットの記録（設計書 5.4。T36）
+    public let snapshots: GitSnapshotStore
+
+    public init(
+        location: RepositoryLocation,
+        executor: GitRepositoryExecutor,
+        snapshotConfiguration: GitSnapshotStore.Configuration = .init()
+    ) {
+        snapshots = GitSnapshotStore(location: location, executor: executor, configuration: snapshotConfiguration)
         self.location = location
         self.executor = executor
     }
@@ -30,7 +38,8 @@ public struct GitRepository: GitStatusReading {
         git: URL,
         environment: ProcessEnvironment,
         runner: any ProcessRunning = ProcessRunner(),
-        configuration: GitRepositoryExecutor.Configuration = .init()
+        configuration: GitRepositoryExecutor.Configuration = .init(),
+        snapshotConfiguration: GitSnapshotStore.Configuration = .init()
     ) async throws -> GitRepository? {
         let probe = GitRepositoryExecutor(
             repository: folder,
@@ -70,7 +79,10 @@ public struct GitRepository: GitStatusReading {
             runner: runner,
             configuration: configuration
         )
-        return GitRepository(location: location, executor: executor)
+        let repository = GitRepository(location: location, executor: executor, snapshotConfiguration: snapshotConfiguration)
+        // 起動時の掃除（設計書 5.4）。前の実行が残した一時インデックスを消す
+        repository.snapshots.removeStaleTemporaryIndexes()
+        return repository
     }
 
     // MARK: - 状態
@@ -249,5 +261,13 @@ public struct GitRepository: GitStatusReading {
             throw GitError.parseFailed(GitParseError(command: command, offset: 0, reason: "expected \(count) lines"))
         }
         return lines
+    }
+}
+
+// MARK: - スナップショット（設計書 5.4。T36）
+
+extension GitRepository: SnapshotStore {
+    public func record(_ kind: SnapshotKind, scope: SnapshotScope) async throws -> Snapshot {
+        try await snapshots.record(kind, scope: scope)
     }
 }

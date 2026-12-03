@@ -31,9 +31,14 @@ private final class ChangeCounter: WorkspaceChangeReceiving {
 @MainActor
 struct RepositoryModelTests {
     private let root = URL(filePath: "/private/tmp/Example", directoryHint: .isDirectory)
-    private let host = FakeWorkspaceHost()
+    private let contents = FakeFileContents()
+    private let host: FakeWorkspaceHost
     private let clock = ManualClock()
     private let counter = ChangeCounter()
+
+    init() {
+        host = FakeWorkspaceHost(fileContents: contents)
+    }
 
     private var git: FakeGitOpener { host.git }
     private var client: FakeGitClient { host.git.client }
@@ -427,6 +432,114 @@ struct RepositoryModelTests {
         #expect(try await session.repository.lineEditingSupport(for: RepoPath("a.txt")) == .supported)
         client.setLineEditingSupport(.unsupported(.filter("lfs")))
         #expect(try await session.repository.lineEditingSupport(for: RepoPath("a.txt")) == .unsupported(.filter("lfs")))
+        await close(session)
+    }
+
+    // MARK: - 破棄（T36。設計 2.5、5.3 の手順 6、仕様 GIT-03、DF-15、NFR-07）
+
+    /// 読み込み済みのセッション
+    private func loadedSession(workTree: String = "/private/tmp/Example") async throws -> WorkspaceSession {
+        let session = await startSession(workTree: workTree)
+        try await session.decideTrust(.trusted)
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+        return session
+    }
+
+    /// 作業ツリー対インデックスの差分
+    private func diff(index: String, workTree: String) async throws -> FileDiff {
+        let old = DiffText(index)
+        let new = DiffText(workTree)
+        return FileDiff(old: old, new: new, lines: try await LineDiffer.diff(from: old, to: new))
+    }
+
+    /// 記録してから、追跡中のファイルを git で戻し、未追跡をゴミ箱へ移し、選択した行をホストで書く
+    @Test func discardRecordsSnapshotFirst() async throws {
+        let session = try await loadedSession()
+        host.addFile("new.txt")
+        contents.setFile("new.txt", "new\n")
+        host.addFile("f.txt")
+        contents.setFile("f.txt", "A\nb\nC\n")
+        let diff = try await diff(index: "a\nb\nc\n", workTree: "A\nb\nC\n")
+
+        let snapshot = try await session.repository.discard([
+            .trackedFile(RepoPath("a.txt")),
+            .untrackedFile(RepoPath("new.txt")),
+            .trackedFile(RepoPath("dir/b.txt")),
+            .lines(path: RepoPath("f.txt"), diff: diff, selection: IndexEdit.Selection(changes: diff.lines.changes.prefix(1))),
+        ])
+        await waitUntil { !session.repository.isRefreshing && client.statusCount >= 2 }
+
+        #expect(snapshot == FakeGit.snapshot)
+        #expect(client.writes == [.record(.preDiscard), .discard([RepoPath("a.txt"), RepoPath("dir/b.txt")])])
+        #expect(host.operations == [.trash(WorkspacePath("new.txt")!)])
+        #expect(contents.data(at: "f.txt") == Data("a\nb\nC\n".utf8))
+        await close(session)
+    }
+
+    /// 記録に失敗したら、何も破棄しない
+    @Test func failedRecordDiscardsNothing() async throws {
+        let session = try await loadedSession()
+        host.addFile("new.txt")
+        contents.setFile("new.txt", "new\n")
+        client.setRecordFailure(FakeGitError(name: "record"))
+
+        await #expect(throws: FakeGitError(name: "record")) {
+            try await session.repository.discard([.trackedFile(RepoPath("a.txt")), .untrackedFile(RepoPath("new.txt"))])
+        }
+        #expect(client.writes == [.record(.preDiscard)])
+        #expect(host.operations.isEmpty)
+        #expect(contents.data(at: "new.txt") != nil)
+        await close(session)
+    }
+
+    /// 作業ツリーのファイルが差分を計算したときと違えば、書かずに `workingTreeChanged`
+    @Test func changedFileIsNotOverwritten() async throws {
+        let session = try await loadedSession()
+        host.addFile("f.txt")
+        contents.setFile("f.txt", "A\nb\nC\nD\n")
+        let diff = try await diff(index: "a\nb\nc\n", workTree: "A\nb\nC\n")
+
+        await #expect(throws: RepositoryError.workingTreeChanged(RepoPath("f.txt"))) {
+            try await session.repository.discard([
+                .lines(path: RepoPath("f.txt"), diff: diff, selection: IndexEdit.Selection(changes: diff.lines.changes)),
+            ])
+        }
+        #expect(contents.data(at: "f.txt") == Data("A\nb\nC\nD\n".utf8))
+        await close(session)
+    }
+
+    /// ワークスペースの外の未追跡ファイルと選択した行は、記録する前に断る（ホストで扱えない）
+    @Test func pathsOutsideWorkspaceAreRejectedBeforeRecording() async throws {
+        let session = try await loadedSession(workTree: "/private/tmp")
+        let diff = try await diff(index: "a\n", workTree: "b\n")
+
+        await #expect(throws: RepositoryError.outsideWorkspace(RepoPath("other.txt"))) {
+            try await session.repository.discard([.trackedFile(RepoPath("Example/a.txt")), .untrackedFile(RepoPath("other.txt"))])
+        }
+        await #expect(throws: RepositoryError.outsideWorkspace(RepoPath("other/f.txt"))) {
+            try await session.repository.discard([
+                .lines(path: RepoPath("other/f.txt"), diff: diff, selection: IndexEdit.Selection(changes: diff.lines.changes)),
+            ])
+        }
+        #expect(client.writes.isEmpty)
+
+        // ワークスペースの中なら、前置きを取り除いたパスで扱う
+        host.addFile("new.txt")
+        contents.setFile("new.txt", "new\n")
+        try await session.repository.discard([.untrackedFile(RepoPath("Example/new.txt"))])
+        #expect(host.operations == [.trash(WorkspacePath("new.txt")!)])
+        await close(session)
+    }
+
+    /// 信頼済みでなければ、記録も破棄もしない
+    @Test func discardNeedsTrust() async throws {
+        let session = await startSession()
+        try await session.decideTrust(.restricted)
+
+        await #expect(throws: RepositoryError.notAvailable) {
+            try await session.repository.discard([.trackedFile(RepoPath("a.txt"))])
+        }
+        #expect(client.writes.isEmpty)
         await close(session)
     }
 
