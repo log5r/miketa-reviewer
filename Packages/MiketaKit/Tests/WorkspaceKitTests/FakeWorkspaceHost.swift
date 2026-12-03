@@ -3,6 +3,7 @@ import Synchronization
 import WorkspaceKit
 
 /// テスト用のメモリ上のホスト。一覧と監視だけを実装し、ほかの操作は失敗させる。
+/// ファイルの内容（`fileContents`）を渡したときは、読み書きとスタンプをそれに任せる（T13）。
 ///
 /// 一覧の呼び出しを記録し、指定したパスの一覧を止めておける（`hold(_:)`、`release(_:)`）。
 /// 監視は `emit(_:)` で通知を流す。偽物は呼び出し元の実行場所で動く（設計 3.5）。
@@ -38,6 +39,12 @@ final class FakeWorkspaceHost: WorkspaceHost {
     }
 
     private let state = Mutex(State())
+    /// ファイルの読み書きとスタンプを任せる先。nil なら読み書きを失敗させる
+    let fileContents: FakeFileContents?
+
+    init(fileContents: FakeFileContents? = nil) {
+        self.fileContents = fileContents
+    }
 
     // MARK: - 内容
 
@@ -323,14 +330,18 @@ final class FakeWorkspaceHost: WorkspaceHost {
     // MARK: - 使わない操作
 
     func readFile(at path: WorkspacePath, maxSize: Int64) async throws -> FileContents {
-        throw WorkspaceError.itemNotFound(path)
+        guard let fileContents else { throw WorkspaceError.itemNotFound(path) }
+        return try await fileContents.readFile(at: path, maxSize: maxSize)
     }
 
     func writeFile(_ data: Data, to path: WorkspacePath, precondition: WritePrecondition) async throws -> FileStamp {
-        throw WorkspaceError.permissionDenied(path)
+        guard let fileContents else { throw WorkspaceError.permissionDenied(path) }
+        return try await fileContents.writeFile(data, to: path, precondition: precondition)
     }
 
-    func stamp(at path: WorkspacePath) async throws -> FileStamp? { nil }
+    func stamp(at path: WorkspacePath) async throws -> FileStamp? {
+        try await fileContents?.stamp(at: path)
+    }
 
     func createDirectory(at path: WorkspacePath) async throws {
         throw WorkspaceError.permissionDenied(path)

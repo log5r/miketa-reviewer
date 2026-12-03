@@ -63,12 +63,53 @@ extension OpenDocuments {
         _ document: OpenDocument,
         unrepresentableCharacters handling: UnrepresentableCharacterHandling
     ) async -> DocumentSaveResult {
+        await enqueueSave(of: document, handling: handling, mode: .overwrite)
+    }
+
+    /// 「保存して作り直す」（T13。仕様 ED-04）。ディスク上にないファイルを、元のパスに新しく作って書く（`.absent`）。
+    /// 未保存の変更がなくても書く。既にファイルがあれば書かずに照合を予約して `.conflict`、親のフォルダがなければ
+    /// `.failed(.itemNotFound)` を返す（フォルダは作らない）。保存と同じ列で直列にする
+    public func recreate(
+        _ document: OpenDocument,
+        unrepresentableCharacters handling: UnrepresentableCharacterHandling
+    ) async -> DocumentSaveResult {
+        await enqueueSave(of: document, handling: handling, mode: .recreate)
+    }
+
+    /// 未保存の変更がある文書を、タブの並び順に 1 つずつ保存する（確認を重ねない）。失敗しても残りを続ける。
+    ///
+    /// - Parameter skippingDiskIssues: 真なら、衝突の文書とディスク上にない文書を除く（自動保存。T13）
+    public func saveAll(
+        unrepresentableCharacters handling: UnrepresentableCharacterHandling,
+        skippingDiskIssues: Bool = false
+    ) async -> [DocumentSaveOutcome] {
+        var outcomes: [DocumentSaveOutcome] = []
+        for document in documentsWithUnsavedChanges where !skippingDiskIssues || document.diskStatus == .present {
+            outcomes.append(DocumentSaveOutcome(document: document, result: await save(document, unrepresentableCharacters: handling)))
+        }
+        return outcomes
+    }
+
+    /// 保存の書き方
+    enum SaveMode {
+        /// 既存のファイルを置き換える（ディスクが最後に読んだ・書いたときから変わっていなければ）
+        case overwrite
+        /// ないファイルを作る（「保存して作り直す」）
+        case recreate
+    }
+
+    /// 文書の保存の列に足し、終わるまで待つ
+    private func enqueueSave(
+        of document: OpenDocument,
+        handling: UnrepresentableCharacterHandling,
+        mode: SaveMode
+    ) async -> DocumentSaveResult {
         let key = ObjectIdentifier(document)
         let previous = saveTasks[key]
         let task = Task { [weak self] () -> DocumentSaveResult in
             _ = await previous?.value
             guard let self else { return .cancelled }
-            return await self.performSave(document, handling: handling)
+            return await self.performSave(document, handling: handling, mode: mode)
         }
         saveTasks[key] = task
         document.isSaving = true
@@ -79,15 +120,6 @@ extension OpenDocuments {
             document.isSaving = false
         }
         return result
-    }
-
-    /// 未保存の変更がある文書を、タブの並び順に 1 つずつ保存する（確認を重ねない）。失敗しても残りを続ける
-    public func saveAll(unrepresentableCharacters handling: UnrepresentableCharacterHandling) async -> [DocumentSaveOutcome] {
-        var outcomes: [DocumentSaveOutcome] = []
-        for document in documentsWithUnsavedChanges {
-            outcomes.append(DocumentSaveOutcome(document: document, result: await save(document, unrepresentableCharacters: handling)))
-        }
-        return outcomes
     }
 
     /// 文書の保存（待っているものを含む）がすべて終わるまで待つ
@@ -111,9 +143,15 @@ extension OpenDocuments {
 
     // MARK: - 本体
 
-    private func performSave(_ document: OpenDocument, handling: UnrepresentableCharacterHandling) async -> DocumentSaveResult {
+    private func performSave(
+        _ document: OpenDocument,
+        handling: UnrepresentableCharacterHandling,
+        mode: SaveMode
+    ) async -> DocumentSaveResult {
         guard !document.isClosed else { return .cancelled }
-        guard let text = document.textDocument, text.hasUnsavedChanges else { return .saved }
+        guard let text = document.textDocument else { return mode == .recreate ? .cancelled : .saved }
+        // 作り直しは、未保存の変更がなくても書く
+        guard text.hasUnsavedChanges || mode == .recreate else { return .saved }
         while true {
             let snapshot = text.makeSaveSnapshot()
             let encoded: TextEncodingResult
@@ -138,7 +176,7 @@ extension OpenDocuments {
                 // 写しを取り直して、UTF-8 で書く
                 continue
             case .encoded(let data):
-                return await write(data, snapshot: snapshot, of: text, to: document)
+                return await write(data, snapshot: snapshot, of: text, to: document, mode: mode)
             }
         }
     }
@@ -147,26 +185,77 @@ extension OpenDocuments {
         _ data: Data,
         snapshot: TextSaveSnapshot,
         of text: TextDocument,
-        to document: OpenDocument
+        to document: OpenDocument,
+        mode: SaveMode
     ) async -> DocumentSaveResult {
-        // ディスクが最後に読んだ・書いたときから変わっていたら上書きしない（ホストが置き換えの直前にも確かめる）
-        let precondition = WritePrecondition.unchanged(text.diskFingerprint.stamp)
         let path = document.path
-        do {
-            let stamp = try await content.writeFile(data, to: path, precondition: precondition)
-            text.saveDidSucceed(snapshot, writtenContents: data, stamp: stamp)
-            return .saved
-        } catch {
-            text.saveDidFail(snapshot)
-            let result: DocumentSaveResult = switch error {
-            case WorkspaceError.modifiedOnDisk: .conflict
-            case WorkspaceError.itemNotFound: .missing
-            case let error as WorkspaceError: .failed(error)
-            case is CancellationError: .cancelled
-            default: .failed(.fileSystemFailed(path, errno: EIO))
+        var hasRetried = false
+        while true {
+            // ディスクが最後に読んだ・書いたときから変わっていたら上書きしない（ホストが置き換えの直前にも確かめる）。
+            // 作り直しは、ないときだけ作る
+            let precondition: WritePrecondition = switch mode {
+            case .overwrite: .unchanged(text.diskFingerprint.stamp)
+            case .recreate: .absent
             }
-            Self.logger.error("Could not save a document: \(String(describing: result), privacy: .private)")
-            return result
+            do {
+                let stamp = try await content.writeFile(data, to: path, precondition: precondition)
+                text.saveDidSucceed(snapshot, writtenContents: data, stamp: stamp)
+                if document.diskStatus != .present {
+                    document.diskStatus = .present
+                }
+                if document.autosaveFailure != nil {
+                    document.autosaveFailure = nil
+                }
+                return .saved
+            } catch WorkspaceError.modifiedOnDisk where mode == .overwrite && !hasRetried {
+                // 更新時刻だけが変わった（内容は同じ）なら、指紋をディスクのものにして 1 回だけ書き直す（T13）
+                hasRetried = true
+                guard await adoptDiskStampIfContentIsUnchanged(of: text, at: path) else {
+                    text.saveDidFail(snapshot)
+                    return saveDidFail(.conflict, document: document)
+                }
+            } catch {
+                text.saveDidFail(snapshot)
+                let result: DocumentSaveResult = switch (error, mode) {
+                case (WorkspaceError.modifiedOnDisk, _): .conflict
+                case (WorkspaceError.itemNotFound, .overwrite): .missing
+                // 作り直しで見つからないのは、親のフォルダがないとき
+                case (WorkspaceError.itemNotFound, .recreate): .failed(.itemNotFound(path))
+                // 作り直そうとしたら、既にあった（作られた後だった）
+                case (WorkspaceError.itemExists, .recreate): .conflict
+                case (let error as WorkspaceError, _): .failed(error)
+                case (is CancellationError, _): .cancelled
+                default: .failed(.fileSystemFailed(path, errno: EIO))
+                }
+                return saveDidFail(result, document: document)
+            }
         }
+    }
+
+    /// 書けなかった結果を文書の状態に写す（T13）。`.conflict` は衝突の状態、`.missing` はディスク上にない状態にする。
+    /// 作り直しでファイルがあったときは、衝突かを照合で決める
+    private func saveDidFail(_ result: DocumentSaveResult, document: OpenDocument) -> DocumentSaveResult {
+        Self.logger.error("Could not save a document: \(String(describing: result), privacy: .private)")
+        switch result {
+        case .conflict where document.diskStatus == .missing:
+            // 作り直そうとしたら、既にあった。照合で衝突か読み直しかを決める
+            requestDiskCheck(document)
+        case .conflict:
+            document.diskStatus = .conflict
+        case .missing:
+            document.diskStatus = .missing
+        default:
+            break
+        }
+        return result
+    }
+
+    /// ディスクの内容が指紋と同じ（更新時刻だけが変わった）なら、指紋をディスクのものにして true を返す
+    private func adoptDiskStampIfContentIsUnchanged(of text: TextDocument, at path: WorkspacePath) async -> Bool {
+        guard case .read(_, let fingerprint) = await Self.probe(path, expectedStamp: nil, content: content, maximumFileSize: maximumFileSize),
+              fingerprint.contentHash == text.diskFingerprint.contentHash
+        else { return false }
+        text.diskFingerprint = fingerprint
+        return true
     }
 }

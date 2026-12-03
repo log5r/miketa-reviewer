@@ -20,7 +20,7 @@ public final class WorkspaceSession {
     public let host: any WorkspaceHost
     /// ファイルツリーのモデル
     public let fileTree: FileTree
-    /// 開いている文書の一覧（T11）。ファイルを開く要求の既定の受け手
+    /// 開いている文書の一覧（T11）。ファイルを開く要求の既定の受け手で、ファイルツリーの次に変化を受け取る（T13）
     public let documents: OpenDocuments
     /// ファイル名の索引（T20、クイックオープン）。`start()` で作り始め、`close()` で止める
     public let fileIndex: FileNameIndex
@@ -68,6 +68,8 @@ public final class WorkspaceSession {
         documents = OpenDocuments(content: host, makeTextDocument: makeTextDocument)
         fileIndex = FileNameIndex(listing: host)
         fileOpenHandler = documents
+        // 開いている文書は、ファイルツリーの次に変化を受け取る（外部変更の反映。T13、設計 2.5）
+        changeReceivers = [documents]
     }
 
     public convenience init(
@@ -135,7 +137,7 @@ public final class WorkspaceSession {
         fileOpenHandler?.handleOpenRequest(request)
     }
 
-    /// 変化を受け取る部品を足す。ファイルツリーの後に、足した順に渡す。索引（`fileIndex`）はセッションが最後に渡す（設計 2.5、3.5）
+    /// 変化を受け取る部品を足す。ファイルツリーと開いている文書（`documents`）の後に、足した順に渡す。索引（`fileIndex`）はセッションが最後に渡す（設計 2.5、3.5）
     public func addChangeReceiver(_ receiver: any WorkspaceChangeReceiving) {
         changeReceivers.append(receiver)
     }

@@ -30,12 +30,18 @@ public final class OpenDocuments: FileOpenRequestHandling {
     public private(set) var editorFocusRequest: EditorFocusRequest?
 
     @ObservationIgnored let content: any FileContentAccessing
-    @ObservationIgnored private let maximumFileSize: Int64
-    @ObservationIgnored private let makeTextDocument: TextDocumentFactory
+    @ObservationIgnored let maximumFileSize: Int64
+    @ObservationIgnored let makeTextDocument: TextDocumentFactory
     /// 読み込みの Task（文書ごと）。`waitForPendingLoads()` が待つ
     @ObservationIgnored private var loadTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// 保存の列の最後の Task（文書ごと。T12）。次の保存はこれを待ってから始める
     @ObservationIgnored var saveTasks: [ObjectIdentifier: Task<DocumentSaveResult, Never>] = [:]
+    /// ディスクとの照合の Task（文書ごと。T13）。同時に 1 つだけ
+    @ObservationIgnored var diskCheckTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// 照合の途中に変化が届いた文書。終わった後にもう 1 回照合する
+    @ObservationIgnored var diskRecheckRequests: Set<ObjectIdentifier> = []
+    /// 自動保存の失敗の番号（T13）。失敗のたびに増える
+    @ObservationIgnored var autosaveFailureSerial: UInt64 = 0
 
     static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.documents")
 
@@ -176,10 +182,11 @@ public final class OpenDocuments: FileOpenRequestHandling {
         loadTasks.removeValue(forKey: ObjectIdentifier(document))?.cancel()
     }
 
-    /// 読み込みをすべて止める（セッションの終了）
+    /// 読み込みとディスクとの照合をすべて止める（セッションの終了）
     public func cancelLoading() {
         for document in documents {
             document.loadGeneration += 1
+            document.needsDiskCheckAfterLoad = false
             if case .loading = document.content {
                 document.content = .notLoaded
             }
@@ -188,6 +195,7 @@ public final class OpenDocuments: FileOpenRequestHandling {
             task.cancel()
         }
         loadTasks.removeAll()
+        cancelDiskChecks()
     }
 
     /// 読み込みが落ち着くまで待つ（テスト用）
@@ -223,11 +231,16 @@ public final class OpenDocuments: FileOpenRequestHandling {
             self.loadTasks[key] = nil
             if !document.isClosed, !Task.isCancelled {
                 self.apply(outcome, to: document)
+                // 読んでいる間に届いた変化は、読んだ内容と照合する（T13）
+                if document.needsDiskCheckAfterLoad {
+                    document.needsDiskCheckAfterLoad = false
+                    self.requestDiskCheck(document)
+                }
             }
         }
     }
 
-    private func apply(_ outcome: LoadOutcome, to document: OpenDocument) {
+    func apply(_ outcome: LoadOutcome, to document: OpenDocument) {
         switch outcome {
         case .decoded(.text(let decoded), let fingerprint):
             document.content = .text(makeTextDocument(decoded, fingerprint))
@@ -243,7 +256,7 @@ public final class OpenDocuments: FileOpenRequestHandling {
         }
     }
 
-    private enum LoadOutcome: Sendable {
+    enum LoadOutcome: Sendable {
         case decoded(DecodedFile, DiskFingerprint)
         case failed(WorkspaceError)
         case cancelled
@@ -251,7 +264,7 @@ public final class OpenDocuments: FileOpenRequestHandling {
 
     /// 読んで復号し、指紋を求める。メインアクターの外で動く
     @concurrent
-    private nonisolated static func read(
+    nonisolated static func read(
         _ path: WorkspacePath,
         from content: any FileContentAccessing,
         maximumFileSize: Int64
@@ -336,11 +349,17 @@ public final class OpenDocument {
     public internal(set) var viewState: TextViewState?
     /// 保存の途中か、待っている保存がある（T12）
     public internal(set) var isSaving = false
+    /// ディスクとの関係（T13）。衝突とディスク上にないは、タブのタイトルとバナーに出す
+    public internal(set) var diskStatus: DiskStatus = .present
+    /// 最後の自動保存の失敗（T13）。保存が成功したら nil。表せない文字と書けなかったときだけ（衝突とディスク上にないは `diskStatus`）
+    public internal(set) var autosaveFailure: AutosaveFailure?
 
     /// 一覧から外した（閉じた）。閉じる流れと保存が、待っている間に閉じられたかを見る（T12）
     @ObservationIgnored public internal(set) var isClosed = false
     /// 読み込みの世代。読み直しと閉じるときに進め、古い結果を捨てる
     @ObservationIgnored var loadGeneration: UInt64 = 0
+    /// 読んでいる間に変化が届いた。読み終えたら照合する（T13）
+    @ObservationIgnored var needsDiskCheckAfterLoad = false
 
     init(path: WorkspacePath, isPreview: Bool) {
         self.path = path

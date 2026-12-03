@@ -21,10 +21,17 @@ public protocol TextBuffer: AnyObject {
     /// 保存の写しを取る直前に `TextDocument` が呼ぶ。まとめを切らないと、保存の後に打った文字が保存の前の単位に入り、
     /// 未保存の変更として数えられない（設計書 8.1）。既定の実装は何もしない
     func breakUndoCoalescing()
+    /// 利用者の入力でない置き換え（T13 の読み直し、「ディスクの内容を読み込む」、そのアンドゥ・リドゥ）。
+    /// 本文を表示しているエディタは、選択とスクロールの位置を保つ（設計書 8.1）。既定の実装は `replaceCharacters(in:with:)`
+    func replaceCharactersKeepingView(in range: Range<Int>, with string: String)
 }
 
 extension TextBuffer {
     public func breakUndoCoalescing() {}
+
+    public func replaceCharactersKeepingView(in range: Range<Int>, with string: String) {
+        replaceCharacters(in: range, with: string)
+    }
 }
 
 /// テキスト文書のモデル（設計書 8.1）。エンコーディング、BOM、改行コード、インデントの種類、
@@ -317,6 +324,61 @@ public final class TextDocument {
         savedChangeCount = changeCount
         savedPointAwaitingGroupClose = nil
         hasUncountedEdits = false
+        updateHasUnsavedChanges()
+    }
+
+    // MARK: - ディスクの内容での置き換え（T13。設計書 8.1）
+
+    /// 本文をディスクの内容にし、その時点を保存時点にする（読み直しと「ディスクの内容を読み込む」）。
+    ///
+    /// 差の範囲（`replacement`）の置き換えを 1 つのアンドゥのグループとして積んでから、`resetToDisk` を呼ぶ。
+    /// アンドゥすると置き換える前の本文に戻り、未保存になる。`replacement` が nil（本文が同じで、形式だけが違う）なら、
+    /// 置き換えずに `resetToDisk` だけを呼ぶ。
+    ///
+    /// - Parameters:
+    ///   - replacement: 今の本文から `decoded.text` への差（`TextReplacement.between`）
+    ///   - onUndoOrRedo: 置き換えのアンドゥ・リドゥのたびに呼ぶ（プレビューの固定など）
+    /// - Precondition: 保存の途中でなく、差を当てた後の本文が `decoded.text` と同じ長さであること
+    func replaceWithDiskContents(
+        _ replacement: TextReplacement?,
+        decoded: DecodedText,
+        diskFingerprint: DiskFingerprint,
+        onUndoOrRedo: (@MainActor () -> Void)? = nil
+    ) {
+        precondition(pendingSave == nil, "保存の途中で読み込み直した")
+        guard let replacement else {
+            resetToDisk(decoded: decoded, diskFingerprint: diskFingerprint)
+            return
+        }
+        // 続けて入力した文字のまとめを切り、置き換えを独立したアンドゥの単位にする
+        buffer.breakUndoCoalescing()
+        undoManager.beginUndoGrouping()
+        replaceUndoably(replacement.range, with: replacement.string, onUndoOrRedo: onUndoOrRedo)
+        undoManager.endUndoGrouping()
+        resetToDisk(decoded: decoded, diskFingerprint: diskFingerprint)
+        if undoManager.groupingLevel > 0 {
+            // 外側のグループ（イベントのグループ）の中で呼ばれた。外側が閉じたときの +1 が置き換えた後の時点に当たる
+            savedChangeCount = nil
+            savedPointAwaitingGroupClose = (changeCount + 1, contentRevision)
+            updateHasUnsavedChanges()
+        }
+    }
+
+    /// 逆の置き換えをアンドゥに積んでから置き換える。アンドゥの中で呼ばれると、逆の置き換えはリドゥに積まれる
+    private func replaceUndoably(_ range: Range<Int>, with string: String, onUndoOrRedo: (@MainActor () -> Void)?) {
+        let original = buffer.substring(in: range)
+        let replacedRange = range.lowerBound..<(range.lowerBound + string.utf16.count)
+        undoManager.registerUndo(withTarget: self) { document in
+            document.replaceUndoably(replacedRange, with: original, onUndoOrRedo: onUndoOrRedo)
+            onUndoOrRedo?()
+        }
+        buffer.replaceCharactersKeepingView(in: range, with: string)
+    }
+
+    /// 保存時点に戻れないようにする（「自分の変更を保持」の後。本文がディスクと違うので、保存するまで未保存にする）
+    func discardSavedPoint() {
+        savedChangeCount = nil
+        savedPointAwaitingGroupClose = nil
         updateHasUnsavedChanges()
     }
 }
