@@ -11,6 +11,7 @@
 - `docs/architecture.md`: 設計（構成、境界、規則）
 - `docs/phase1-plan.md`: フェーズ 1 の実装計画（タスク、完了条件）
 - `docs/phase1-pending-checks.md`: フェーズ 1 の確認待ち（UI テストの実行、手で確かめる項目）
+- `docs/phase2-plan.md`: フェーズ 2 の実装計画（タスク、完了条件、着手前に決める事項）
 
 作業の前に、関係する箇所を読む。
 
