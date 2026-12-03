@@ -151,10 +151,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.present()
     }
 
+    /// ファイル > タブを閉じる／ウインドウを閉じる（⌘W。仕様 ED-01、設計書 2.3）。キーウィンドウがワークスペースの
+    /// ウィンドウで選択中のタブがあればそのタブを閉じ、なければキーウィンドウを閉じる（`performClose(_:)` と同じ）
+    @objc func closeTabOrWindow(_ sender: Any?) {
+        switch CloseCommandTarget(keyWindow: NSApp.keyWindow) {
+        case .tab(let controller):
+            controller.closeSelectedEditorTab()
+        case .window(let window):
+            window.performClose(sender)
+        case .none:
+            NSSound.beep()
+        }
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(clearRecentFolders(_:)):
             return !services.recentFolders.folderURLs.isEmpty
+        case #selector(closeTabOrWindow(_:)):
+            let target = CloseCommandTarget(keyWindow: NSApp.keyWindow)
+            menuItem.title = target.menuItemTitle
+            return target.isEnabled
         default:
             return true
         }
@@ -224,12 +241,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: - 終了
 
-    /// 終了の流れの段階。未保存の確認（T12）とエージェントの終了（フェーズ 3）は、状態の保存より前に足す
+    /// 終了の流れの段階。未保存の確認（T12）の後、状態の保存の前に、エージェントの終了（フェーズ 3）を足す
     private func makeTerminationFlow() -> TerminationFlow {
         TerminationFlow(steps: [
+            TerminationFlow.reviewUnsavedChangesStep { [windowManager] in
+                await windowManager.reviewUnsavedChangesBeforeTermination()
+            },
             TerminationFlow.savingStep { [windowManager] in
                 await windowManager.saveAllWorkspaceStates()
             },
         ])
+    }
+}
+
+/// ⌘W（`AppDelegate.closeTabOrWindow(_:)`）の対象（設計書 2.3）。キーウィンドウだけを見る
+/// （クイックルックのパネルがキーのときに、メインウィンドウのタブを閉じない）
+enum CloseCommandTarget {
+    /// ワークスペースのウィンドウの選択中のタブ
+    case tab(WorkspaceWindowController)
+    /// キーウィンドウ（タブのないワークスペースのウィンドウ、ウェルカムなどほかのウィンドウ）
+    case window(NSWindow)
+    /// キーウィンドウがない
+    case none
+
+    init(keyWindow: NSWindow?) {
+        guard let keyWindow else {
+            self = .none
+            return
+        }
+        if let controller = keyWindow.windowController as? WorkspaceWindowController,
+           controller.session.documents.selected != nil {
+            self = .tab(controller)
+        } else {
+            self = .window(keyWindow)
+        }
+    }
+
+    /// 項目名。タブを閉じるなら「タブを閉じる」、それ以外は「ウインドウを閉じる」（Xcode と Safari の慣習）
+    var menuItemTitle: String {
+        switch self {
+        case .tab: CloseCommandTitles.closeTab
+        case .window, .none: CloseCommandTitles.closeWindow
+        }
+    }
+
+    /// 有効か。ウィンドウは閉じるボタンを持つ（閉じられる）ときだけ。閉じる確認の最中のタブは閉じない
+    var isEnabled: Bool {
+        switch self {
+        case .tab(let controller): !controller.isReviewingUnsavedChanges
+        case .window(let window): window.styleMask.contains(.closable)
+        case .none: false
+        }
+    }
+}
+
+/// 閉じるコマンドの項目名（メニューとテストで共有する）
+enum CloseCommandTitles {
+    static var closeTab: String {
+        String(localized: "Close Tab", comment: "File menu item (Command-W) that closes the selected editor tab")
+    }
+
+    static var closeWindow: String {
+        String(localized: "Close Window", comment: "File menu item that closes the window. Command-W uses it when the window has no tabs")
     }
 }

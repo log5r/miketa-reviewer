@@ -44,6 +44,13 @@ final class TerminationFlow {
 
     // MARK: - 段階
 
+    /// 未保存の確認の段階（T12。設計書 2.2）。`review` が false（キャンセルか保存の失敗）なら `.cancel`
+    static func reviewUnsavedChangesStep(review: @escaping @MainActor () async -> Bool) -> Step {
+        Step(name: "review-unsaved-changes") {
+            await review() ? .proceed : .cancel
+        }
+    }
+
     /// 状態の保存の上限の時間。状態のファイルは小さいので、普段は一瞬で終わる
     static let stateSavingTimeout: Duration = .seconds(3)
 

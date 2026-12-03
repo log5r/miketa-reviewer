@@ -60,10 +60,16 @@ struct TerminationFlowTests {
         hang.release()
     }
 
-    /// アプリの終了の流れには、状態の保存の段階がある。未保存の確認（T12）はこれより前に足す。
-    @Test func appTerminationFlowSavesWorkspaceState() throws {
+    /// アプリの終了の流れは、未保存の確認（T12）の後に状態を保存する。
+    @Test func appTerminationFlowReviewsUnsavedChangesThenSavesWorkspaceState() throws {
         let delegate = try #require(NSApplication.shared.delegate as? AppDelegate)
-        #expect(delegate.terminationFlow.steps.map(\.name) == ["save-state"])
+        #expect(delegate.terminationFlow.steps.map(\.name) == ["review-unsaved-changes", "save-state"])
+    }
+
+    /// 未保存の確認の段階は、確認がキャンセルされたら（保存に失敗したら）終了をやめる
+    @Test func reviewStepCancelsWhenReviewFails() async {
+        #expect(await TerminationFlow.reviewUnsavedChangesStep { false }.run() == .cancel)
+        #expect(await TerminationFlow.reviewUnsavedChangesStep { true }.run() == .proceed)
     }
 }
 

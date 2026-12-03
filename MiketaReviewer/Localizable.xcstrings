@@ -232,6 +232,28 @@
         }
       }
     },
+    "%@, Edited" : {
+      "comment" : "Accessibility label of an editor tab with unsaved changes. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@、編集済み"
+          }
+        }
+      }
+    },
+    "A file system error occurred while writing the file." : {
+      "comment" : "Alert detail when a file couldn't be saved for another reason",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルの書き込み中にファイルシステムのエラーが起きました。"
+          }
+        }
+      }
+    },
     "A file system error occurred." : {
       "comment" : "Shown in a tab when the file couldn't be read for another reason",
       "localizations" : {
@@ -299,12 +321,34 @@
       }
     },
     "Close" : {
-      "comment" : "File menu item, and the button that closes a banner above the editor",
+      "comment" : "Button that closes a banner above the editor",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "閉じる"
+          }
+        }
+      }
+    },
+    "Close Tab" : {
+      "comment" : "File menu item (Command-W) that closes the selected editor tab",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タブを閉じる"
+          }
+        }
+      }
+    },
+    "Close Window" : {
+      "comment" : "File menu item that closes the window. Command-W uses it when the window has no tabs",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウインドウを閉じる"
           }
         }
       }
@@ -364,6 +408,17 @@
         }
       }
     },
+    "Discard Changes" : {
+      "comment" : "Button of the alert for two or more unsaved files that discards all the changes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更内容を破棄"
+          }
+        }
+      }
+    },
     "Do you trust the files in “%@”?" : {
       "comment" : "Title of the alert shown when a folder is opened for the first time. The argument is the folder name",
       "localizations" : {
@@ -371,6 +426,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%@”内のファイルを信頼しますか？"
+          }
+        }
+      }
+    },
+    "Do you want to save the changes you made to “%@”?" : {
+      "comment" : "Title of the alert shown when closing a tab or window with unsaved changes. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”に加えた変更を保存しますか?"
+          }
+        }
+      }
+    },
+    "Don’t Save" : {
+      "comment" : "Button in the unsaved changes alert that discards the changes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存しない"
           }
         }
       }
@@ -459,6 +536,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ほかを隠す"
+          }
+        }
+      }
+    },
+    "If you don’t review your files, all your changes will be lost." : {
+      "comment" : "Detail of the alert shown when closing a window or quitting with two or more unsaved files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルを確認しない場合は、変更内容はすべて失われます。"
           }
         }
       }
@@ -727,6 +815,50 @@
         }
       }
     },
+    "Review Changes…" : {
+      "comment" : "Default button of the alert for two or more unsaved files. Asks about each file in turn",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更内容を確認…"
+          }
+        }
+      }
+    },
+    "Save" : {
+      "comment" : "Button in the unsaved changes alert, and the File menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存"
+          }
+        }
+      }
+    },
+    "Save All" : {
+      "comment" : "File menu item (Option-Command-S) that saves all the files with unsaved changes in the window",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてを保存"
+          }
+        }
+      }
+    },
+    "Save as UTF-8" : {
+      "comment" : "Default button of the alert shown when saving a file whose text can't be written in its encoding",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "UTF-8 で保存"
+          }
+        }
+      }
+    },
     "Select All" : {
       "comment" : "Edit menu item",
       "localizations" : {
@@ -848,6 +980,28 @@
         }
       }
     },
+    "The file no longer exists. It may have been moved, renamed, or deleted." : {
+      "comment" : "Alert detail when a file couldn't be saved because it no longer exists",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルが見つかりません。移動、名前の変更、または削除された可能性があります。"
+          }
+        }
+      }
+    },
+    "The file was changed on disk after it was last opened or saved, so it wasn’t overwritten." : {
+      "comment" : "Alert detail when a file couldn't be saved because it changed on disk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後に開いたか保存した後にディスク上でファイルが変更されたため、上書きしませんでした。"
+          }
+        }
+      }
+    },
     "The folder doesn’t exist, or you don’t have permission to access it." : {
       "comment" : "Alert detail when the folder is missing or inaccessible",
       "localizations" : {
@@ -877,6 +1031,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "操作を完了できませんでした。"
+          }
+        }
+      }
+    },
+    "The text contains characters that can’t be saved." : {
+      "comment" : "Alert detail when a file couldn't be saved because some characters can't be encoded",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存できない文字が含まれています。"
+          }
+        }
+      }
+    },
+    "The volume is read-only." : {
+      "comment" : "Alert detail when a file couldn't be saved because the volume is read-only",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボリュームは読み出し専用です。"
+          }
+        }
+      }
+    },
+    "There isn’t enough space on the disk." : {
+      "comment" : "Alert detail when a file couldn't be saved because the disk is full",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスクの空き領域が足りません。"
           }
         }
       }
@@ -921,6 +1108,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このフォルダは制限モードで開いています。MiketaReviewer は Git を実行せず、エージェントのセッションも開始できません。クリックするとフォルダを信頼できます。"
+          }
+        }
+      }
+    },
+    "To save your changes, save the file as UTF-8. The file will use UTF-8 from then on." : {
+      "comment" : "Detail of the alert shown when saving a file whose text can't be written in its encoding",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更を保存するには、UTF-8 で保存してください。以後、このファイルは UTF-8 になります。"
           }
         }
       }
@@ -1057,6 +1255,61 @@
         }
       }
     },
+    "You don’t have permission to write to the file." : {
+      "comment" : "Alert detail when a file couldn't be saved because of permissions",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルに書き込むためのアクセス権がありません。"
+          }
+        }
+      }
+    },
+    "You have %lld files with unsaved changes. Do you want to review these changes before closing the window?" : {
+      "comment" : "Title of the alert shown when closing a window with two or more unsaved files. The argument is the number of files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未保存の変更があるファイルが%lld個あります。ウインドウを閉じる前に変更内容を確認しますか?"
+          }
+        }
+      }
+    },
+    "You have %lld files with unsaved changes. Do you want to review these changes before quitting?" : {
+      "comment" : "Title of the alert shown when quitting with two or more unsaved files. The argument is the number of files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未保存の変更があるファイルが%lld個あります。終了する前に変更内容を確認しますか?"
+          }
+        }
+      }
+    },
+    "Your changes are still in the editor." : {
+      "comment" : "Second paragraph of the alert shown when a file couldn't be saved",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更内容はエディタに残っています。"
+          }
+        }
+      }
+    },
+    "Your changes will be lost if you don’t save them." : {
+      "comment" : "Detail of the alert shown when closing a tab or window with unsaved changes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存しない場合は、変更内容が失われます。"
+          }
+        }
+      }
+    },
     "Zoom" : {
       "comment" : "Window menu item",
       "localizations" : {
@@ -1064,6 +1317,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拡大／縮小"
+          }
+        }
+      }
+    },
+    "“%@” contains characters that can’t be saved in %@." : {
+      "comment" : "Title of the alert shown when saving a file whose text can't be written in its encoding. The arguments are the file name and the encoding name, such as Shift_JIS",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”には、%2$@で保存できない文字が含まれています。"
+          }
+        }
+      }
+    },
+    "“%@” couldn’t be saved." : {
+      "comment" : "Alert title when a file couldn't be saved. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を保存できませんでした。"
           }
         }
       }

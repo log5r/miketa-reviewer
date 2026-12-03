@@ -54,6 +54,16 @@ final class TextStorageBuffer: NSObject, TextBuffer, NSTextStorageDelegate {
         textStorage.replaceCharacters(in: NSRange(range), with: string)
     }
 
+    /// 保存の写しの直前に、この本文を表示しているエディタの入力のまとめを切る（設計書 8.1。T12）。
+    /// 切らないと、保存の後に打った文字が保存の前のアンドゥの単位に入り、未保存として数えられない
+    func breakUndoCoalescing() {
+        for layoutManager in textStorage.layoutManagers {
+            for container in layoutManager.textContainers {
+                container.textView?.breakUndoCoalescing()
+            }
+        }
+    }
+
     // MARK: - NSTextStorageDelegate
 
     func textStorage(

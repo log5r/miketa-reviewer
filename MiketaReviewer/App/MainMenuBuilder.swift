@@ -140,11 +140,31 @@ struct MainMenuBuilder {
             action: #selector(FileNavigatorViewController.toggleQuickLook(_:)), key: "y"
         )
         menu.addItem(.separator())
-        // タブができるまでは標準どおりウィンドウを閉じる。⌘W と ⇧⌘W の規則（ED-01）は T12 で入れる
+        // 閉じると保存（T12。仕様 ED-01、設計書 2.3）。Xcode と同じ順に並べる。
+        // ⇧⌘W はキーウィンドウを閉じる。ワークスペースのウィンドウは windowShouldClose で未保存を確かめる
         menu.addItem(
-            title: String(localized: "Close", comment: "File menu item, and the button that closes a banner above the editor"),
-            action: #selector(NSWindow.performClose(_:)), key: "w"
+            title: CloseCommandTitles.closeWindow,
+            action: #selector(NSWindow.performClose(_:)), key: "w", modifiers: [.command, .shift]
         )
+        // ⌘W は選択中のタブを閉じ、タブがなければウィンドウを閉じる。受け手は AppDelegate で、項目名は状態に合わせて変わる
+        menu.addItem(
+            title: CloseCommandTitles.closeTab,
+            action: #selector(AppDelegate.closeTabOrWindow(_:)), key: "w"
+        )
+        menu.addItem(.separator())
+        // 受け手はワークスペースのウィンドウ
+        menu.addItem(
+            title: String(localized: "Save", comment: "Button in the unsaved changes alert, and the File menu item"),
+            action: #selector(WorkspaceWindowController.saveDocument(_:)), key: "s"
+        )
+        // ⌥ を押している間だけ「保存」の代わりに出る（Xcode と同じ）
+        let saveAll = NSMenuItem(
+            title: String(localized: "Save All", comment: "File menu item (Option-Command-S) that saves all the files with unsaved changes in the window"),
+            action: #selector(WorkspaceWindowController.saveAllEditorDocuments(_:)), keyEquivalent: "s"
+        )
+        saveAll.keyEquivalentModifierMask = [.command, .option]
+        saveAll.isAlternate = true
+        menu.addItem(saveAll)
         return menu
     }
 

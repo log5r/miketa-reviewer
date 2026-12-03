@@ -337,8 +337,8 @@ public final class OpenDocument {
     /// 保存の途中か、待っている保存がある（T12）
     public internal(set) var isSaving = false
 
-    /// 一覧から外した
-    @ObservationIgnored var isClosed = false
+    /// 一覧から外した（閉じた）。閉じる流れと保存が、待っている間に閉じられたかを見る（T12）
+    @ObservationIgnored public internal(set) var isClosed = false
     /// 読み込みの世代。読み直しと閉じるときに進め、古い結果を捨てる
     @ObservationIgnored var loadGeneration: UInt64 = 0
 

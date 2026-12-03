@@ -106,6 +106,90 @@ struct TextDocumentChangeTrackingTests {
         #expect(document.hasUnsavedChanges)
     }
 
+    /// 開いているグループの中の変化は、グループが閉じる前から未保存になる（NSTextView の入力はイベントの終わりに閉じる）。
+    /// 閉じた後にアンドゥで戻ると消える
+    @Test func editInsideOpenGroupIsUnsavedBeforeTheGroupCloses() async throws {
+        let (document, buffer) = try await Self.makeDocument()
+        let undoManager = document.undoManager
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        buffer.undoableReplace(0..<0, with: "a", grouped: false)
+        #expect(document.changeCount == 0)
+        #expect(document.hasUnsavedChanges)
+        undoManager.endUndoGrouping()
+        #expect(document.changeCount == 1)
+        #expect(document.hasUnsavedChanges)
+
+        undoManager.undo()
+        #expect(!document.hasUnsavedChanges)
+    }
+
+    /// 開いているグループの中の変化を含む写しを書いたら、そのグループが閉じた時点が保存時点になる
+    /// （閉じる前は未保存。閉じた後はアンドゥで未保存になり、リドゥで戻る）
+    @Test(arguments: [false, true])
+    func savingInsideAnOpenGroup(closesWhileWriting: Bool) async throws {
+        let (document, buffer) = try await Self.makeDocument()
+        let undoManager = document.undoManager
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        buffer.undoableReplace(0..<0, with: "a", grouped: false)
+        let snapshot = document.makeSaveSnapshot()
+        guard case .encoded(let data) = try await snapshot.encode() else {
+            Issue.record("符号化できなかった")
+            return
+        }
+        if closesWhileWriting {
+            undoManager.endUndoGrouping()
+        }
+        document.saveDidSucceed(snapshot, writtenContents: data, stamp: Self.stamp)
+        if !closesWhileWriting {
+            #expect(document.hasUnsavedChanges)
+            undoManager.endUndoGrouping()
+        }
+        #expect(!document.hasUnsavedChanges)
+
+        undoManager.undo()
+        #expect(buffer.string == "one\ntwo\n")
+        #expect(document.hasUnsavedChanges)
+        undoManager.redo()
+        #expect(!document.hasUnsavedChanges)
+    }
+
+    /// 開いているグループの中の写しを書いた後、グループが閉じる前にまた変わったら、書いた時点には戻れない
+    @Test func editAfterSavingInsideAnOpenGroupStaysUnsaved() async throws {
+        let (document, buffer) = try await Self.makeDocument()
+        let undoManager = document.undoManager
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        buffer.undoableReplace(0..<0, with: "a", grouped: false)
+        let snapshot = document.makeSaveSnapshot()
+        guard case .encoded(let data) = try await snapshot.encode() else {
+            Issue.record("符号化できなかった")
+            return
+        }
+        document.saveDidSucceed(snapshot, writtenContents: data, stamp: Self.stamp)
+        buffer.undoableReplace(1..<1, with: "b", grouped: false)
+        undoManager.endUndoGrouping()
+        #expect(document.hasUnsavedChanges)
+
+        // アンドゥは a と b を一緒に戻す。どちらの時点も書いた内容（a だけ）と違う
+        undoManager.undo()
+        #expect(document.hasUnsavedChanges)
+        undoManager.redo()
+        #expect(document.hasUnsavedChanges)
+    }
+
+    /// 本文の版はバッファが変わるたびに進む（閉じる確認で「保存しない」の後の変化を見つける）
+    @Test func contentRevisionAdvancesOnEveryChange() async throws {
+        let (document, buffer) = try await Self.makeDocument()
+        let start = document.contentRevision
+        buffer.replaceCharacters(in: 0..<0, with: "a")
+        #expect(document.contentRevision == start + 1)
+        buffer.undoableReplace(0..<0, with: "b")
+        document.undoManager.undo()
+        #expect(document.contentRevision == start + 3)
+    }
+
     /// 保存の写しの後の編集は、保存が成功しても未保存のまま残る（グループが閉じる前でも）
     @Test func editsAfterSnapshotStayUnsaved() async throws {
         let (document, buffer) = try await Self.makeDocument()

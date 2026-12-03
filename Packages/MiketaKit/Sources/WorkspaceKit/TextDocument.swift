@@ -51,8 +51,13 @@ public final class TextDocument {
     @ObservationIgnored private var savedChangeCount: Int? = 0
     /// アンドゥに積まれずにバッファが変わった（次に回数が動くか、保存が成功するまで未保存として扱う）
     @ObservationIgnored private var hasUncountedEdits = false
-    /// バッファが変わるたびに増える。保存の写しの後に変わったかを見る
-    @ObservationIgnored private var contentRevision: UInt64 = 0
+    /// 本文の版。バッファが変わるたびに増える（購読しない）。保存の写しの後や、閉じるときの確認で「保存しない」を
+    /// 選んだ後に変わったかを見る（T12。設計書 2.2）
+    @ObservationIgnored public private(set) var contentRevision: UInt64 = 0
+    /// 最上位のアンドゥのグループが開いたときの本文の版（グループの中で本文が変わったかを見る）
+    @ObservationIgnored private var revisionAtGroupOpen: UInt64 = 0
+    /// 開いているグループの中の変化を含む写しを書けた。そのグループが閉じたときに、回数と版がこの値なら保存時点にする
+    @ObservationIgnored private var savedPointAwaitingGroupClose: (changeCount: Int, revision: UInt64)?
     /// UndoManager の通知の購読
     @ObservationIgnored private var undoObservers: [any NSObjectProtocol] = []
     /// 保存に使うエンコーディングと BOM の有無。変えるのは `changeFormat(to:)` だけ
@@ -123,9 +128,10 @@ public final class TextDocument {
         preservation?.apply(replacement)
         assert(lineIndex.utf16Length == buffer.length, "行頭の表がバッファと食い違った")
         contentRevision &+= 1
-        // アンドゥのグループの外で、アンドゥ・リドゥでもない変化は、回数に入らない（まとめている入力の続き、IME の変換中の
-        // 文字列、アンドゥに積まない書き換え）。次に回数が動くまで未保存として扱う
-        if undoManager.groupingLevel == 0, !undoManager.isUndoing, !undoManager.isRedoing {
+        // アンドゥ・リドゥでない変化は、次に回数が動くまで未保存として扱う。グループの外の変化（まとめている入力の続き、
+        // IME の変換中の文字列、アンドゥに積まない書き換え）は回数に入らず、グループの中の変化はグループが閉じる
+        // （イベントの終わり）まで回数に入らないため
+        if !undoManager.isUndoing, !undoManager.isRedoing {
             hasUncountedEdits = true
             updateHasUnsavedChanges()
         }
@@ -136,6 +142,7 @@ public final class TextDocument {
     private func observeUndoManager() {
         let center = NotificationCenter.default
         let handlers: [(Notification.Name, @MainActor (TextDocument) -> Void)] = [
+            (.NSUndoManagerDidOpenUndoGroup, { $0.undoGroupDidOpen() }),
             (.NSUndoManagerDidCloseUndoGroup, { $0.undoGroupDidClose() }),
             (.NSUndoManagerDidUndoChange, { $0.recordChange(by: -1) }),
             (.NSUndoManagerDidRedoChange, { $0.recordChange(by: 1) }),
@@ -151,6 +158,17 @@ public final class TextDocument {
         }
     }
 
+    /// 最上位のグループが開いた
+    private func undoGroupDidOpen() {
+        guard undoManager.groupingLevel == 1 else { return }
+        revisionAtGroupOpen = contentRevision
+    }
+
+    /// 開いている最上位のグループの中で本文が変わったか
+    private var hasEditsInOpenGroup: Bool {
+        undoManager.groupingLevel > 0 && contentRevision != revisionAtGroupOpen
+    }
+
     /// グループが閉じた。入れ子のグループは、最上位が閉じたときだけ数える
     private func undoGroupDidClose() {
         guard undoManager.groupingLevel == 0 else { return }
@@ -164,6 +182,13 @@ public final class TextDocument {
         }
         changeCount += delta
         hasUncountedEdits = false
+        // 開いていたグループの中の変化を書いた後で、そのグループが閉じた（その後に変化がなければ、書いた内容の時点）
+        if let awaiting = savedPointAwaitingGroupClose {
+            savedPointAwaitingGroupClose = nil
+            if delta > 0, !undoManager.isRedoing, changeCount == awaiting.changeCount, contentRevision == awaiting.revision {
+                savedChangeCount = changeCount
+            }
+        }
         updateHasUnsavedChanges()
     }
 
@@ -193,7 +218,8 @@ public final class TextDocument {
             lineIndex: lineIndex,
             preservation: preservation,
             changeCount: changeCount,
-            contentRevision: contentRevision
+            contentRevision: contentRevision,
+            includesOpenGroupEdits: hasEditsInOpenGroup
         )
         assert(snapshot.text.utf16.count == lineIndex.utf16Length, "写しが行頭の表と食い違った")
         pendingSave = PendingSave(id: lastSnapshotID, previousPreservation: preservation)
@@ -218,11 +244,33 @@ public final class TextDocument {
         pendingSave = nil
         diskFingerprint = DiskFingerprint(contents: writtenContents, stamp: stamp)
         preservation?.base = writtenContents
-        savedChangeCount = snapshot.changeCount
-        // 写しの後の変化は、回数に入っていても入っていなくても未保存。回数に入っていれば回数で、
-        // まだ入っていなければ（グループが閉じる前、まとめている入力）この印で未保存になる
-        hasUncountedEdits = contentRevision != snapshot.contentRevision
+        savedPointAwaitingGroupClose = nil
+        if snapshot.includesOpenGroupEdits {
+            recordSavedPointOfOpenGroup(snapshot)
+        } else {
+            savedChangeCount = snapshot.changeCount
+            // 写しの後の変化は、回数に入っていても入っていなくても未保存。回数に入っていれば回数で、
+            // まだ入っていなければ（グループが閉じる前、まとめている入力）この印で未保存になる
+            hasUncountedEdits = contentRevision != snapshot.contentRevision
+        }
         updateHasUnsavedChanges()
+    }
+
+    /// 開いている最上位のグループの中の変化を含む写しを書けた。書いた内容は、そのグループが閉じた後の回数に当たる
+    private func recordSavedPointOfOpenGroup(_ snapshot: TextSaveSnapshot) {
+        let closedCount = snapshot.changeCount + 1
+        if undoManager.groupingLevel > 0, changeCount == snapshot.changeCount {
+            // まだ閉じていない。閉じたときに、その後の変化がなければ保存時点にする（それまでは未保存）
+            savedChangeCount = nil
+            savedPointAwaitingGroupClose = (closedCount, snapshot.contentRevision)
+        } else if undoManager.groupingLevel == 0, changeCount == closedCount, contentRevision == snapshot.contentRevision {
+            // 書いている間に閉じ、その後の変化がない
+            savedChangeCount = changeCount
+            hasUncountedEdits = false
+        } else {
+            // 写しの後に変化があった。書いた時点にはもう戻れない（保存するまで未保存）
+            savedChangeCount = nil
+        }
     }
 
     /// 写しから作ったバイト列を書かなかった（表せない文字があった、キャンセルした）か、書けなかったことを知らせる。
@@ -248,6 +296,7 @@ public final class TextDocument {
         roundTripsExactly = true
         preservation = nil
         savedChangeCount = nil
+        savedPointAwaitingGroupClose = nil
         updateHasUnsavedChanges()
     }
 
@@ -266,6 +315,7 @@ public final class TextDocument {
         lineIndex = decoded.lineIndex
         preservation = Self.preservation(for: decoded)
         savedChangeCount = changeCount
+        savedPointAwaitingGroupClose = nil
         hasUncountedEdits = false
         updateHasUnsavedChanges()
     }

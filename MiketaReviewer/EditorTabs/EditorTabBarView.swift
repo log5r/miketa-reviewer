@@ -10,6 +10,8 @@ struct EditorTabBarItem: Equatable {
     var relativePath: String
     /// プレビュータブか（名前を斜体にする。仕様 ED-10）
     var isPreview: Bool
+    /// 未保存の変更があるか（閉じるボタンの位置に点を出す。T12）
+    var isEdited = false
 }
 
 /// 中央のタブバー（設計書 2.3）。Xcode に倣った軽いビュー。
@@ -18,7 +20,9 @@ struct EditorTabBarItem: Equatable {
 ///   「透明度を下げる」「コントラストを上げる」はシステムの素材と色に任せる
 /// - タブの幅はバーの幅を等分し、最小幅を下回るときは最小幅で並べて横にスクロールする（スクローラーは出さない）
 /// - クリックで選び、ダブルクリックで固定にする。どちらもモデルに伝えるだけで、表示は `update(items:selectedID:)` で変わる
-/// - アクセシビリティ: バーは `tabGroup`、タブは `radioButton`（値は選択中なら 1、役割の説明は「タブ」か「プレビュータブ」）
+/// - 左端の閉じるボタン（ポインタが乗っている間だけ見える）と未保存の点（T12）。閉じるのは `onClose` で伝えるだけ
+/// - アクセシビリティ: バーは `tabGroup`、タブは `radioButton`（値は選択中なら 1、役割の説明は「タブ」か「プレビュータブ」）。
+///   未保存のタブはラベルに「編集済み」を添え、閉じるのはカスタムアクション「タブを閉じる」で行う
 final class EditorTabBarView: NSView {
     static let accessibilityIdentifierValue = "editor-tab-bar"
     /// タブの識別子の接頭辞。続けて相対パスを付ける（NFR-09）
@@ -32,6 +36,8 @@ final class EditorTabBarView: NSView {
     var onSelect: (@MainActor (ObjectIdentifier) -> Void)?
     /// タブをダブルクリックした（固定にする）
     var onPin: (@MainActor (ObjectIdentifier) -> Void)?
+    /// タブの閉じるボタンを押した（閉じる流れに渡す。T12）
+    var onClose: (@MainActor (ObjectIdentifier) -> Void)?
 
     /// 並べているタブ（左から）
     private(set) var tabViews: [EditorTabItemView] = []
@@ -102,6 +108,7 @@ final class EditorTabBarView: NSView {
                 view = EditorTabItemView(item: item, icon: iconProvider.icon(forFileNamed: item.name))
                 view.onSelect = { [weak self] id in self?.onSelect?(id) }
                 view.onPin = { [weak self] id in self?.onPin?(id) }
+                view.onClose = { [weak self] id in self?.onClose?(id) }
                 tabContainer.addSubview(view)
             }
             view.isSelected = item.id == selectedID
@@ -215,14 +222,49 @@ final class EditorTabItemView: NSView {
 
     var onSelect: (@MainActor (ObjectIdentifier) -> Void)?
     var onPin: (@MainActor (ObjectIdentifier) -> Void)?
+    var onClose: (@MainActor (ObjectIdentifier) -> Void)?
 
     let iconView: NSImageView
     let titleField = NSTextField(labelWithString: "")
+    /// 左端の閉じるボタン。ポインタが乗っている間だけ見せる（Xcode と同じ。T12）
+    let closeButton: NSButton
+    /// 未保存の印。閉じるボタンと同じ位置に、ポインタが乗っていない間だけ出す（標準のウィンドウタブと同じ点）
+    let editedMarkView: NSImageView
+    /// ポインタがタブの上にあるか
+    private(set) var isHovering = false {
+        didSet {
+            guard isHovering != oldValue else { return }
+            applyCloseControls()
+        }
+    }
+    private var hoverTrackingArea: NSTrackingArea?
 
     init(item: EditorTabBarItem, icon: NSImage) {
         self.item = item
         iconView = NSImageView(image: icon)
+        let closeImage = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold)) ?? NSImage()
+        closeButton = NSButton(image: closeImage, target: nil, action: nil)
+        let markImage = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 7, weight: .regular)) ?? NSImage()
+        editedMarkView = NSImageView(image: markImage)
         super.init(frame: .zero)
+        closeButton.target = self
+        closeButton.action = #selector(closeButtonClicked(_:))
+        closeButton.isBordered = false
+        closeButton.bezelStyle = .accessoryBarAction
+        closeButton.imagePosition = .imageOnly
+        closeButton.contentTintColor = .secondaryLabelColor
+        closeButton.toolTip = String(localized: "Close Tab", comment: "File menu item (Command-W) that closes the selected editor tab")
+        // ポインタを乗せたときだけ見えるボタンを VoiceOver で探させない。タブのカスタムアクションで閉じる
+        closeButton.setAccessibilityElement(false)
+        closeButton.refusesFirstResponder = true
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        editedMarkView.contentTintColor = .secondaryLabelColor
+        editedMarkView.setAccessibilityElement(false)
+        editedMarkView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(closeButton)
+        addSubview(editedMarkView)
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.translatesAutoresizingMaskIntoConstraints = false
         titleField.lineBreakMode = .byTruncatingMiddle
@@ -245,8 +287,14 @@ final class EditorTabItemView: NSView {
             titleField.trailingAnchor.constraint(equalTo: group.trailingAnchor),
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
             centered,
-            group.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 8),
+            group.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: 2),
             group.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            closeButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 16),
+            closeButton.heightAnchor.constraint(equalToConstant: 16),
+            editedMarkView.centerXAnchor.constraint(equalTo: closeButton.centerXAnchor),
+            editedMarkView.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
         ])
         applyItem()
         applyAppearance()
@@ -267,6 +315,46 @@ final class EditorTabItemView: NSView {
         titleField.stringValue = item.name
         titleField.font = Self.titleFont(isPreview: item.isPreview)
         toolTip = item.relativePath
+        applyCloseControls()
+    }
+
+    /// 閉じるボタンはポインタが乗っている間だけ、未保存の点は未保存でポインタが乗っていない間だけ出す
+    private func applyCloseControls() {
+        closeButton.isHidden = !isHovering
+        editedMarkView.isHidden = !item.isEdited || isHovering
+    }
+
+    @objc private func closeButtonClicked(_ sender: Any?) {
+        onClose?(item.id)
+    }
+
+    // MARK: - ポインタ
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+        // スクロールや並びの変化で、ポインタの下のタブが変わったときも合わせる
+        if let window, window.isVisible {
+            let location = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            isHovering = bounds.contains(location)
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovering = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovering = false
     }
 
     private func applyAppearance() {
@@ -310,7 +398,22 @@ final class EditorTabItemView: NSView {
             : String(localized: "Tab", comment: "Accessibility role description of a tab above the editor")
     }
 
-    override func accessibilityLabel() -> String? { item.name }
+    /// 未保存なら「名前、編集済み」（ウィンドウのタイトルの「編集済み」と同じ語）
+    override func accessibilityLabel() -> String? {
+        item.isEdited
+            ? String(localized: "\(item.name), Edited", comment: "Accessibility label of an editor tab with unsaved changes. The argument is the file name")
+            : item.name
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        [NSAccessibilityCustomAction(
+            name: String(localized: "Close Tab", comment: "File menu item (Command-W) that closes the selected editor tab")
+        ) { [weak self] in
+            guard let self else { return false }
+            self.onClose?(self.item.id)
+            return true
+        }]
+    }
 
     override func accessibilityValue() -> Any? {
         NSNumber(value: isSelected ? 1 : 0)

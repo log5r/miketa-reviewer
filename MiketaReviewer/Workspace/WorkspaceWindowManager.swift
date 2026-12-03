@@ -30,6 +30,8 @@ final class WorkspaceWindowManager {
     private let presentWindow: @MainActor (WorkspaceWindowController) -> Void
     /// ファイルのコマンド（パスのコピー、Finder に表示）が使うシステムとのやりとり。各ウィンドウに渡す
     private let fileCommands: FileCommandEnvironment
+    /// 保存と閉じるときの確認（T12）。各ウィンドウに渡し、終了の前の確認にも使う。テストでは画面に出さない偽物に差し替える
+    let unsavedChangesPrompter: any UnsavedChangesPrompting
     private let logger = Logger(subsystem: AppLog.subsystem, category: "App.workspace")
     /// 次のウィンドウの左上を置く位置
     private var cascadePoint = NSPoint.zero
@@ -41,12 +43,14 @@ final class WorkspaceWindowManager {
         trustPolicy: WorkspaceTrustPolicy,
         settings: AppSettings,
         fileCommands: FileCommandEnvironment = .live(),
+        unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
         presentWindow: @escaping @MainActor (WorkspaceWindowController) -> Void = WorkspaceWindowManager.showWindow
     ) {
         self.stateStorage = stateStorage
         self.trustPolicy = trustPolicy
         self.settings = settings
         self.fileCommands = fileCommands
+        self.unsavedChangesPrompter = unsavedChangesPrompter
         self.presentWindow = presentWindow
     }
 
@@ -101,7 +105,8 @@ final class WorkspaceWindowManager {
             stateKeeper: WorkspaceStateKeeper(storage: stateStorage, workspaceID: folder.workspaceID),
             trustPolicy: trustPolicy,
             settings: settings,
-            fileCommands: fileCommands
+            fileCommands: fileCommands,
+            unsavedChangesPrompter: unsavedChangesPrompter
         )
         controller.onClose = { [weak self] closed in
             self?.windowDidClose(closed)
@@ -138,6 +143,36 @@ final class WorkspaceWindowManager {
         for save in Array(closingSaves.values) {
             await save.value
         }
+    }
+
+    /// 終了の前の未保存の確認（終了の段階 `review-unsaved-changes`。T12、設計書 2.2）。終了してよければ true。
+    ///
+    /// すべてのウィンドウの保存を待って未保存の文書を数える。0 なら確かめない。1 つならそのウィンドウを前に出して文書 1 つの確認、
+    /// 2 つ以上ならアプリのモーダルで「変更内容を確認…」の確認を出し、確認するならウィンドウを開いた順に前に出して確かめる。
+    /// キャンセルと保存の失敗で終了をやめる。閉じる確認の最中なら、確認を重ねずに終了をやめる
+    func reviewUnsavedChangesBeforeTermination() async -> Bool {
+        guard !windowControllers.contains(where: \.isClosingWithReview) else { return false }
+        for controller in windowControllers {
+            await controller.session.documents.waitForPendingSaves()
+        }
+        let controllers = windowControllers
+        let count = controllers.reduce(0) { $0 + $1.session.documents.documentsWithUnsavedChanges.count }
+        guard count > 0 else { return true }
+        if count >= 2 {
+            switch await unsavedChangesPrompter.askToReviewChanges(count: count, reason: .quitting, on: nil) {
+            case .cancel:
+                return false
+            case .discard:
+                return true
+            case .review:
+                break
+            }
+        }
+        for controller in controllers where controller.hasUnsavedDocuments {
+            presentWindow(controller)
+            guard await controller.reviewUnsavedChanges(summary: nil) else { return false }
+        }
+        return true
     }
 
     /// `identity` のフォルダを開いているウィンドウ。

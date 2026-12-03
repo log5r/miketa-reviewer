@@ -62,10 +62,35 @@ struct MainMenuBuilderTests {
         #expect(trust.target == nil)
     }
 
-    @Test func fileMenuClosesWindowWithCommandW() throws {
-        let close = try #require(item(in: try submenu(at: 1), action: #selector(NSWindow.performClose(_:))))
-        #expect(close.keyEquivalent == "w")
-        #expect(close.keyEquivalentModifierMask == .command)
+    /// 閉じると保存（T12。仕様 ED-01、設計書 2.3）。クイックルックの後に Xcode と同じ順に並べる
+    @Test func fileMenuHasCloseAndSaveCommands() throws {
+        let fileMenu = try submenu(at: 1)
+        let closeWindow = try #require(item(in: fileMenu, action: #selector(NSWindow.performClose(_:))))
+        #expect(closeWindow.title == CloseCommandTitles.closeWindow)
+        #expect(closeWindow.keyEquivalent == "w")
+        #expect(closeWindow.keyEquivalentModifierMask == [.command, .shift])
+        let closeTab = try #require(item(in: fileMenu, action: #selector(AppDelegate.closeTabOrWindow(_:))))
+        #expect(closeTab.title == CloseCommandTitles.closeTab)
+        #expect(closeTab.keyEquivalent == "w")
+        #expect(closeTab.keyEquivalentModifierMask == .command)
+        let save = try #require(item(in: fileMenu, action: #selector(WorkspaceWindowController.saveDocument(_:))))
+        #expect(save.title == String(localized: "Save"))
+        #expect(save.keyEquivalent == "s")
+        #expect(save.keyEquivalentModifierMask == .command)
+        #expect(save.target == nil)
+        let saveAll = try #require(item(in: fileMenu, action: #selector(WorkspaceWindowController.saveAllEditorDocuments(_:))))
+        #expect(saveAll.title == String(localized: "Save All"))
+        #expect(saveAll.keyEquivalent == "s")
+        #expect(saveAll.keyEquivalentModifierMask == [.command, .option])
+        #expect(saveAll.isAlternate)
+
+        let quickLook = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.toggleQuickLook(_:))))
+        let order = [quickLook, closeWindow, closeTab, save, saveAll].map { fileMenu.index(of: $0) }
+        #expect(order == order.sorted())
+        // 代替の項目は、元の項目のすぐ後に置く
+        #expect(fileMenu.index(of: save) + 1 == fileMenu.index(of: saveAll))
+        // NSDocumentController が受けて有効にしてしまう標準のセレクタは使わない
+        #expect(!allItems(in: mainMenu.menu).contains { $0.action == #selector(NSDocumentController.saveAllDocuments(_:)) })
     }
 
     /// ファイルツリーのコマンド（FT-05、FT-06）。受け手はレスポンダチェーンのファイルツリー

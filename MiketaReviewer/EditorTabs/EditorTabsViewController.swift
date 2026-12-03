@@ -17,6 +17,8 @@ final class EditorTabsViewController: NSViewController {
     let tabViewController = NSTabViewController()
     /// タブがあるかが変わった（中央の領域の中身を切り替える）
     var onHasTabsChange: (@MainActor (Bool) -> Void)?
+    /// タブの閉じるボタンかカスタムアクションで閉じようとした。ウィンドウのコントローラの閉じる流れ（未保存の確認）に渡す（T12）
+    var onCloseRequest: (@MainActor (OpenDocument) -> Void)?
 
     /// 文書ごとのエディタの画面（タブの並び順）
     private(set) var documentViewControllers: [DocumentViewController] = []
@@ -45,6 +47,10 @@ final class EditorTabsViewController: NSViewController {
             guard let self, let document = self.document(for: id) else { return }
             self.documents.select(document)
             self.documents.pin(document)
+        }
+        tabBar.onClose = { [weak self] id in
+            guard let self, let document = self.document(for: id) else { return }
+            self.onCloseRequest?(document)
         }
     }
 
@@ -81,7 +87,7 @@ final class EditorTabsViewController: NSViewController {
 
     // MARK: - モデルの購読（設計書 2.4）
 
-    /// モデルの並び、選択、各文書のパスとプレビューかどうかを購読する。ビューを読む前から始める
+    /// モデルの並び、選択、各文書のパス、プレビューかどうか、未保存かを購読する。ビューを読む前から始める
     /// （タブがないときは中央の領域に載っていないので）
     func startObserving() {
         guard observationTask == nil else { return }
@@ -92,6 +98,7 @@ final class EditorTabsViewController: NSViewController {
                 for document in documents.documents {
                     _ = document.path
                     _ = document.isPreview
+                    _ = document.hasUnsavedChanges
                 }
                 _ = documents.selected
                 _ = documents.editorFocusRequest?.serial
@@ -158,7 +165,8 @@ final class EditorTabsViewController: NSViewController {
                     id: ObjectIdentifier(document),
                     name: document.name,
                     relativePath: document.path.description,
-                    isPreview: document.isPreview
+                    isPreview: document.isPreview,
+                    isEdited: document.hasUnsavedChanges
                 )
             },
             selectedID: documents.selected.map(ObjectIdentifier.init)

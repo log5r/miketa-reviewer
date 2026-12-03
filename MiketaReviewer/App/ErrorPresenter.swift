@@ -5,11 +5,12 @@ import os
 /// エラーをユーザーに見せる文言にして、アラートで知らせる（設計書 9 章）。
 ///
 /// パッケージはユーザーに見せる文字列を持たないので、エラーを文言にするのはここだけにする。
-/// フォルダを開けなかったときのエラー（アラート）と、ファイルを開けなかったときの文言（タブの中に出す。T11）を扱う。
+/// フォルダを開けなかったときのエラー（アラート）と、ファイルを開けなかったときの文言（タブの中に出す。T11）、
+/// ファイルを保存できなかったときの文言（T12。`UnsavedChangesPrompting.reportSaveFailure` がシートで出す）を扱う。
 /// 対応するエラーは後続のタスクで足す。
 struct ErrorPresenter {
     /// アラートに出す文言。
-    struct Content: Equatable {
+    nonisolated struct Content: Equatable {
         var message: String
         var informativeText: String
     }
@@ -86,6 +87,56 @@ struct ErrorPresenter {
             String(localized: "A file system error occurred.", comment: "Shown in a tab when the file couldn't be read for another reason")
         }
         return Content(message: couldNotOpenMessage(name: name), informativeText: detail)
+    }
+
+    /// 保存できなかったとき（T12）の文言。そのウィンドウのシートで出す（設計書 2.2）。保存できたかキャンセルなら nil。
+    /// 文書は未保存のまま残るので、そのことを 2 段落目で伝える
+    static func content(forSaving name: String, result: DocumentSaveResult) -> Content? {
+        let reason: String
+        switch result {
+        case .saved, .cancelled:
+            return nil
+        case .conflict:
+            reason = String(
+                localized: "The file was changed on disk after it was last opened or saved, so it wasn’t overwritten.",
+                comment: "Alert detail when a file couldn't be saved because it changed on disk"
+            )
+        case .missing:
+            reason = String(
+                localized: "The file no longer exists. It may have been moved, renamed, or deleted.",
+                comment: "Alert detail when a file couldn't be saved because it no longer exists"
+            )
+        case .unrepresentableCharacters:
+            reason = String(
+                localized: "The text contains characters that can’t be saved.",
+                comment: "Alert detail when a file couldn't be saved because some characters can't be encoded"
+            )
+        case .failed(let error):
+            reason = saveFailureReason(for: error)
+        }
+        let kept = String(
+            localized: "Your changes are still in the editor.",
+            comment: "Second paragraph of the alert shown when a file couldn't be saved"
+        )
+        return Content(
+            message: String(localized: "“\(name)” couldn’t be saved.", comment: "Alert title when a file couldn't be saved. The argument is the file name"),
+            informativeText: [reason, kept].joined(separator: "\n\n")
+        )
+    }
+
+    private static func saveFailureReason(for error: WorkspaceError) -> String {
+        switch error {
+        case .permissionDenied:
+            String(localized: "You don’t have permission to write to the file.", comment: "Alert detail when a file couldn't be saved because of permissions")
+        case .notARegularFile:
+            String(localized: "The item isn’t a regular file.", comment: "Shown in a tab when the item to open is not a regular file")
+        case .fileSystemFailed(_, errno: ENOSPC):
+            String(localized: "There isn’t enough space on the disk.", comment: "Alert detail when a file couldn't be saved because the disk is full")
+        case .fileSystemFailed(_, errno: EROFS):
+            String(localized: "The volume is read-only.", comment: "Alert detail when a file couldn't be saved because the volume is read-only")
+        default:
+            String(localized: "A file system error occurred while writing the file.", comment: "Alert detail when a file couldn't be saved for another reason")
+        }
     }
 
     private static func couldNotOpenMessage(name: String) -> String {

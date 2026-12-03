@@ -41,6 +41,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     let trustPolicy: WorkspaceTrustPolicy
     /// 中央のタブ（T11）
     let editorTabs: EditorTabsViewController
+    /// 保存と閉じるときの確認（T12。設計書 2.2）
+    let unsavedChangesPrompter: any UnsavedChangesPrompting
 
     /// 新しいウィンドウの中身の大きさ
     static let defaultContentSize = NSSize(width: 1100, height: 720)
@@ -54,12 +56,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         stateKeeper: WorkspaceStateKeeper,
         trustPolicy: WorkspaceTrustPolicy,
         settings: AppSettings,
-        fileCommands: FileCommandEnvironment = .live()
+        fileCommands: FileCommandEnvironment = .live(),
+        unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert()
     ) {
         self.session = session
         self.folderIdentity = folderIdentity
         self.stateKeeper = stateKeeper
         self.trustPolicy = trustPolicy
+        self.unsavedChangesPrompter = unsavedChangesPrompter
         let editorArea = EditorAreaViewController()
         let editorTabs = EditorTabsViewController(
             documents: session.documents,
@@ -105,6 +109,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         Self.applyTitle(of: session.rootURL, to: window)
+        editorTabs.onCloseRequest = { [weak self] document in
+            self?.closeEditorTab(document)
+        }
     }
 
     @available(*, unavailable)
@@ -115,6 +122,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     isolated deinit {
         expandedPathsObservation?.cancel()
         openDocumentsObservation?.cancel()
+        editedObservation?.cancel()
         trustObservation?.cancel()
     }
 
@@ -183,6 +191,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         let documents = session.documents
         await documents.restore(stateKeeper.windowState.openDocuments)
         editorTabs.startObserving()
+        observeEditedState()
         openDocumentsObservation = Task { [weak self] in
             for await state in Observations({ documents.state }) {
                 guard let self else { return }
@@ -237,6 +246,231 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     @objc func showQuickOpen(_ sender: Any?) {
         guard let window else { return }
         quickOpen.show(over: window)
+    }
+
+    // MARK: - 保存（T12。設計書 2.2、2.3）
+
+    /// 未保存の表示の購読。復元の後に始め、閉じるときに止める
+    private var editedObservation: Task<Void, Never>?
+
+    /// どれかの文書が未保存の間だけ、ウィンドウの `isDocumentEdited`（閉じるボタンの点）を真にする
+    private func observeEditedState() {
+        guard editedObservation == nil else { return }
+        let documents = session.documents
+        editedObservation = Task { [weak self] in
+            for await edited in Observations({ documents.documents.contains(where: \.hasUnsavedChanges) }) {
+                guard let self else { return }
+                self.window?.isDocumentEdited = edited
+            }
+        }
+    }
+
+    /// ファイル > 保存（⌘S）。選択中のタブの文書を保存する（未保存の変更がなければ書かない）
+    @objc func saveDocument(_ sender: Any?) {
+        guard canSaveSelectedDocument, let document = session.documents.selected else { return }
+        Task { await save(document) }
+    }
+
+    /// ファイル > すべてを保存（⌥⌘S）。このウィンドウの未保存の文書を、タブの並び順に保存する
+    @objc func saveAllEditorDocuments(_ sender: Any?) {
+        guard hasUnsavedDocuments else { return }
+        Task { await saveAll() }
+    }
+
+    /// 保存できるか（選択中のタブがテキスト）
+    var canSaveSelectedDocument: Bool {
+        session.documents.selected?.textDocument != nil
+    }
+
+    /// このウィンドウに未保存の文書があるか
+    var hasUnsavedDocuments: Bool {
+        !session.documents.documentsWithUnsavedChanges.isEmpty
+    }
+
+    /// 文書を保存し、失敗したら知らせる。保存できたら true（キャンセルと失敗は false）
+    @discardableResult
+    func save(_ document: OpenDocument) async -> Bool {
+        let result = await session.documents.save(document, unrepresentableCharacters: unrepresentableCharacterHandling)
+        guard result == .saved else {
+            await reportSaveFailure(result, of: document)
+            return false
+        }
+        return true
+    }
+
+    /// 未保存の文書をすべて保存し、失敗した文書を順に知らせる。すべて保存できたら true
+    @discardableResult
+    func saveAll() async -> Bool {
+        let outcomes = await session.documents.saveAll(unrepresentableCharacters: unrepresentableCharacterHandling)
+        var savedAll = true
+        for outcome in outcomes where outcome.result != .saved {
+            savedAll = false
+            await reportSaveFailure(outcome.result, of: outcome.document)
+        }
+        return savedAll
+    }
+
+    /// 表せない文字の扱い（仕様 ED-05）。その文書のタブを選んでから、「UTF-8 で保存」か「キャンセル」を尋ねる
+    private var unrepresentableCharacterHandling: UnrepresentableCharacterHandling {
+        .ask { [weak self] characters in
+            guard let self, let window = self.window, !characters.document.isClosed else { return false }
+            self.session.documents.select(characters.document)
+            return await self.unsavedChangesPrompter.askToSaveAsUTF8(
+                documentName: characters.document.name, encoding: characters.encoding, on: window
+            )
+        }
+    }
+
+    private func reportSaveFailure(_ result: DocumentSaveResult, of document: OpenDocument) async {
+        guard let content = ErrorPresenter.content(forSaving: document.name, result: result), let window else { return }
+        await unsavedChangesPrompter.reportSaveFailure(content, on: window)
+    }
+
+    // MARK: - 閉じるときの確認（T12。仕様 ED-01、ED-09、NFR-05。設計書 2.2）
+
+    /// 閉じる確認の流れ（ウィンドウを閉じる、終了）の最中か。最中はタブを閉じず、ウィンドウを閉じる流れを重ねない
+    private(set) var isReviewingUnsavedChanges = false
+    /// 閉じる流れの最中のタブ（同じタブの確認を重ねない）
+    private var closingDocuments: Set<ObjectIdentifier> = []
+    /// 閉じる流れ（タブ、ウィンドウ、終了）のどれかの最中か
+    var isClosingWithReview: Bool {
+        isReviewingUnsavedChanges || !closingDocuments.isEmpty
+    }
+    /// 動いている閉じる流れ（テストで終わりを待つ）
+    private(set) var closeFlowTask: Task<Void, Never>?
+
+    /// タブを閉じる（⌘W、タブの閉じるボタン）。未保存なら確かめてから閉じる
+    func closeEditorTab(_ document: OpenDocument) {
+        guard !isReviewingUnsavedChanges, !closingDocuments.contains(ObjectIdentifier(document)) else { return }
+        closeFlowTask = Task { _ = await closeEditorTabAfterReview(document) }
+    }
+
+    /// 選択中のタブを閉じる（⌘W。`AppDelegate.closeTabOrWindow(_:)` から）
+    func closeSelectedEditorTab() {
+        guard let selected = session.documents.selected else { return }
+        closeEditorTab(selected)
+    }
+
+    /// 未保存なら確かめてからタブを閉じる。閉じたら true（キャンセルと保存の失敗では閉じない）
+    func closeEditorTabAfterReview(_ document: OpenDocument) async -> Bool {
+        let key = ObjectIdentifier(document)
+        guard !closingDocuments.contains(key) else { return false }
+        closingDocuments.insert(key)
+        defer { closingDocuments.remove(key) }
+        var discarded: [ObjectIdentifier: UInt64] = [:]
+        while !document.isClosed {
+            // 保存の直後の ⌘W で確認を出さない。保存が失敗しても黙って閉じない
+            await session.documents.waitForPendingSaves(of: document)
+            guard document.hasUnsavedChanges, !Self.isDiscarded(document, in: discarded) else { break }
+            switch await reviewDocument(document) {
+            case .saved:
+                continue
+            case .discarded(let revision):
+                discarded = revision
+            case .cancelled:
+                return false
+            }
+        }
+        if !document.isClosed {
+            session.documents.close(document)
+        }
+        return true
+    }
+
+    /// ウィンドウを閉じる前と終了の前の確認。閉じて（終了して）よければ true。
+    ///
+    /// 保存を待ってから未保存の文書を数え、`reason` があって 2 つ以上なら先に「変更内容を確認…」の確認を出す。
+    /// 文書ごとの確認では、そのタブを選んでから尋ねる。キャンセルと保存の失敗で流れ全体をやめる。
+    /// 確認を終えた後にもう一度数え、「保存しない」の後に変わった文書や新しく未保存になった文書があれば、また確かめる
+    func reviewUnsavedChanges(summary reason: UnsavedChangesReviewReason?) async -> Bool {
+        guard !isReviewingUnsavedChanges else { return false }
+        isReviewingUnsavedChanges = true
+        defer { isReviewingUnsavedChanges = false }
+        let documents = session.documents
+        var discarded: [ObjectIdentifier: UInt64] = [:]
+        var asksSummary = reason != nil
+        while true {
+            await documents.waitForPendingSaves()
+            let unsaved = documents.documentsWithUnsavedChanges.filter { !Self.isDiscarded($0, in: discarded) }
+            guard !unsaved.isEmpty else { return true }
+            if asksSummary, let reason, unsaved.count >= 2 {
+                asksSummary = false
+                switch await unsavedChangesPrompter.askToReviewChanges(count: unsaved.count, reason: reason, on: window) {
+                case .cancel:
+                    return false
+                case .discard:
+                    for document in unsaved {
+                        discarded.merge(Self.revisionMark(of: document)) { $1 }
+                    }
+                    continue
+                case .review:
+                    break
+                }
+            }
+            for document in unsaved where !document.isClosed && document.hasUnsavedChanges {
+                switch await reviewDocument(document) {
+                case .saved:
+                    break
+                case .discarded(let revision):
+                    discarded.merge(revision) { $1 }
+                case .cancelled:
+                    return false
+                }
+            }
+        }
+    }
+
+    /// 文書 1 つの確認の結果
+    private enum DocumentReview {
+        case saved
+        /// 「保存しない」。値は選んだ時点の本文の版（文書の同一性ごと）
+        case discarded([ObjectIdentifier: UInt64])
+        /// キャンセルか、保存の失敗
+        case cancelled
+    }
+
+    /// タブを選んで、文書 1 つの確認を出す
+    private func reviewDocument(_ document: OpenDocument) async -> DocumentReview {
+        guard let window else { return .cancelled }
+        session.documents.select(document)
+        // シートの間はウィンドウを編集できないので、尋ねる前の版を「保存しない」を選んだ時点の版とする
+        let revision = Self.revisionMark(of: document)
+        switch await unsavedChangesPrompter.askToSaveChanges(documentName: document.name, on: window) {
+        case .save:
+            return await save(document) ? .saved : .cancelled
+        case .dontSave:
+            return .discarded(revision)
+        case .cancel:
+            return .cancelled
+        }
+    }
+
+    /// 文書の本文の版の印（テキストの文書の同一性と版）
+    private static func revisionMark(of document: OpenDocument) -> [ObjectIdentifier: UInt64] {
+        guard let text = document.textDocument else { return [:] }
+        return [ObjectIdentifier(text): text.contentRevision]
+    }
+
+    /// 「保存しない」を選んだ時点から変わっていないか
+    private static func isDiscarded(_ document: OpenDocument, in discarded: [ObjectIdentifier: UInt64]) -> Bool {
+        guard let text = document.textDocument, let revision = discarded[ObjectIdentifier(text)] else { return false }
+        return text.contentRevision == revision
+    }
+
+    /// ウィンドウを閉じるのを、未保存の確認を済ませるまで止める（⇧⌘W、閉じるボタン、タブがないときの ⌘W）。
+    /// 未保存の文書も進行中の保存もなければすぐ閉じる。あれば確認の流れを始め、閉じてよければ `close()` で閉じる
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // タブを閉じる流れの最中は閉じない（確認を重ねない。流れが終わってから閉じ直せる）
+        guard !isClosingWithReview else { return false }
+        guard hasUnsavedDocuments || session.documents.documents.contains(where: \.isSaving) else {
+            return true
+        }
+        closeFlowTask = Task { [weak self] in
+            guard let self, await self.reviewUnsavedChanges(summary: .closingWindow) else { return }
+            // close() は windowShouldClose を呼ばない
+            self.window?.close()
+        }
+        return false
     }
 
     // MARK: - 信頼確認と制限モード（WS-07、設計書 2.2）
@@ -350,6 +584,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         expandedPathsObservation = nil
         openDocumentsObservation?.cancel()
         openDocumentsObservation = nil
+        editedObservation?.cancel()
+        editedObservation = nil
         editorTabs.stopObserving()
         trustObservation?.cancel()
         trustObservation = nil
@@ -371,7 +607,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
 extension WorkspaceWindowController: NSMenuItemValidation {
     /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効。タブを移るコマンドはタブが 2 つ以上のときだけ。
-    /// 行へ移動と検索の項目は選択中のタブがエディタを出しているときだけ（T19。検索の項目はさらにエディタの標準の検証に従う）
+    /// 行へ移動と検索の項目は選択中のタブがエディタを出しているときだけ（T19。検索の項目はさらにエディタの標準の検証に従う）。
+    /// 保存は選択中のタブがテキストのとき、すべてを保存は未保存の文書があるときだけ（T12）
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(trustWorkspace(_:)):
@@ -382,6 +619,10 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             canJumpToLine
         case #selector(performTextFinderAction(_:)):
             validateTextFinderItem(menuItem)
+        case #selector(saveDocument(_:)):
+            canSaveSelectedDocument
+        case #selector(saveAllEditorDocuments(_:)):
+            hasUnsavedDocuments
         default:
             true
         }

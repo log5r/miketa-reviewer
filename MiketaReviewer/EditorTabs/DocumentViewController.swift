@@ -9,7 +9,7 @@ import WorkspaceKit
 ///   どれを出すかは `DocumentPresentation` が決める
 /// - エディタ（`CodeEditorView`）はタブごとに持ち、文書を読み終えたときに 1 回だけ `attach` する
 /// - `CodeTextView` の delegate になり、編集をモデルに知らせ（プレビューを固定にする。ED-10）、
-///   カーソルとスクロールの位置を記録する（WS-05）。T12 はここに `undoManager(for:)` を足す
+///   カーソルとスクロールの位置を記録する（WS-05）。`undoManager(for:)` で文書ごとの UndoManager を返す（T12）
 /// - エディタの上にバナー（`bannerStack`）を積む。T11 は改行コードの混在（ED-05）、T13 は衝突と「ディスク上にない」
 /// - 文書を `attach` したときに、シンタックスハイライト（`SyntaxHighlightController`。T17）を作って持つ。言語は文書の
 ///   名前から決め、名前が変わったら決め直す。タブを閉じたら `stopBackgroundWork()` で止める
@@ -413,6 +413,11 @@ extension DocumentViewController: NSTextViewDelegate {
 
     func textViewDidChangeSelection(_ notification: Notification) {
         recordViewState()
+    }
+
+    /// 文書ごとのアンドゥの履歴（T12。設計書 8.1）。タブを切り替えても履歴が分かれ、保たれる
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        attachedDocument?.undoManager
     }
 }
 

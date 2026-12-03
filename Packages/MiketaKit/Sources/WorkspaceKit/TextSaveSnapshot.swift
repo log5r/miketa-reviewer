@@ -66,6 +66,8 @@ public struct TextSaveSnapshot: Sendable {
     let changeCount: Int
     /// 写しを取ったときのバッファの変化の通し番号
     let contentRevision: UInt64
+    /// 写しが、開いている最上位のアンドゥのグループの中の変化を含む（グループが閉じたときに回数に入る）
+    let includesOpenGroupEdits: Bool
 
     /// 保存のバイト列を作る。投げるのは `CancellationError` だけ。
     ///

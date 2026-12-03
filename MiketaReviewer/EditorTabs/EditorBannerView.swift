@@ -100,7 +100,7 @@ final class EditorBannerView: NSView {
 
         closeButton.image = NSImage(
             systemSymbolName: "xmark",
-            accessibilityDescription: String(localized: "Close", comment: "File menu item, and the button that closes a banner above the editor")
+            accessibilityDescription: String(localized: "Close", comment: "Button that closes a banner above the editor")
         )
         closeButton.isBordered = false
         closeButton.bezelStyle = .accessoryBarAction
@@ -108,7 +108,7 @@ final class EditorBannerView: NSView {
         closeButton.contentTintColor = .secondaryLabelColor
         closeButton.target = self
         closeButton.action = #selector(close(_:))
-        closeButton.toolTip = String(localized: "Close", comment: "File menu item, and the button that closes a banner above the editor")
+        closeButton.toolTip = String(localized: "Close", comment: "Button that closes a banner above the editor")
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
 
         let stack = NSStackView(views: [symbol, messageField] + actionButtons + [closeButton])
