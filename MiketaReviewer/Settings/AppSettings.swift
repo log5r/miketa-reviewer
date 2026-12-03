@@ -9,17 +9,26 @@ import WorkspaceKit
 /// エディタは `Observations` で購読する）。
 ///
 /// 項目を足すときは、`Key` に保存先のキーと既定値を、このクラスに `didSet` で保存するプロパティを、
-/// `init` に読み込みの 1 行を足す。設定ウィンドウ（T21）はこのクラスのプロパティを直接読み書きする。
+/// `init` に読み込みの 1 行を足し、設計書 7.1 の表に行を足す。設定ウィンドウ（T21）はこのクラスのプロパティを
+/// 直接読み書きする。
 @MainActor
 @Observable
 final class AppSettings {
     /// 保存先のキー。名前を変えると以前の値が読めなくなるので変えない
     enum Key {
+        static let appearance = "Appearance"
         static let editorFontName = "EditorFontName"
         static let editorFontSize = "EditorFontSize"
         static let editorTabWidth = "EditorTabWidth"
         static let editorWrapsLines = "EditorWrapsLines"
         static let autosavesWhenInactive = "AutosaveWhenInactive"
+    }
+
+    // MARK: - 一般（SET-02）
+
+    /// 外観（`AppearanceController` が `NSApp.appearance` に当てる）
+    var appearance: AppAppearance {
+        didSet { defaults.set(appearance.rawValue, forKey: Key.appearance) }
     }
 
     // MARK: - エディタ（SET-03）
@@ -82,6 +91,8 @@ final class AppSettings {
 
     init(userDefaults: UserDefaults) {
         defaults = userDefaults
+        appearance = userDefaults.string(forKey: Key.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
+        // フォントが見つからないときは、保存した名前を消さずに既定で使う（フォントが戻れば次の起動で使う。設計書 7.1）
         editorFont = EditorFont(
             name: userDefaults.string(forKey: Key.editorFontName),
             size: (userDefaults.object(forKey: Key.editorFontSize) as? NSNumber).map { CGFloat($0.doubleValue) }
@@ -107,6 +118,23 @@ final class AppSettings {
     }
 }
 
+/// 外観の設定（SET-02）
+nonisolated enum AppAppearance: String, Sendable, CaseIterable {
+    /// システムの設定に従う
+    case system
+    case light
+    case dark
+
+    /// `NSApp.appearance` に当てる値。nil ならシステムに従う
+    var appearanceName: NSAppearance.Name? {
+        switch self {
+        case .system: nil
+        case .light: .aqua
+        case .dark: .darkAqua
+        }
+    }
+}
+
 /// エディタのフォントの設定。名前が nil ならシステムの等幅フォント。
 nonisolated struct EditorFont: Sendable, Hashable {
     /// PostScript 名。nil ならシステムの等幅フォント（SF Mono）
@@ -118,11 +146,28 @@ nonisolated struct EditorFont: Sendable, Hashable {
     static let sizeRange: ClosedRange<CGFloat> = 6...72
     static let `default` = EditorFont(name: nil, size: defaultSize)
 
-    /// 大きさを範囲に収め、空の名前を nil にした値
+    /// フォントパネルで選んだフォントの設定（設計書 2.3）。システムのフォント（名前が `.` で始まる）は名前を保存せず、
+    /// システムの等幅フォントにする
+    init(chosen font: NSFont) {
+        self.init(name: font.fontName, size: font.pointSize)
+        self = sanitized
+    }
+
+    init(name: String?, size: CGFloat) {
+        self.name = name
+        self.size = size
+    }
+
+    /// 大きさを範囲に収め、使えない名前（空、`.` で始まるシステムのフォント、この Mac にないフォント）を nil にした値
     var sanitized: EditorFont {
         let validSize = size.isFinite ? min(max(size, Self.sizeRange.lowerBound), Self.sizeRange.upperBound) : Self.defaultSize
-        let validName = name.flatMap { $0.isEmpty ? nil : $0 }
+        let validName = name.flatMap { Self.isUsableName($0) ? $0 : nil }
         return EditorFont(name: validName, size: validSize)
+    }
+
+    /// 保存して使える PostScript 名か。システムのフォントの名前（`.` で始まる）は OS の版で変わりうるので保存しない
+    static func isUsableName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && NSFont(name: name, size: defaultSize) != nil
     }
 
     /// 実際に使うフォント。名前のフォントが見つからなければシステムの等幅フォント

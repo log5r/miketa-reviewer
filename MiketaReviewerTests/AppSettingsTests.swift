@@ -76,6 +76,67 @@ struct AppSettingsTests {
         #expect(settings.autosavesWhenInactive == AppSettings.defaultAutosavesWhenInactive)
     }
 
+    /// 外観は既定でシステムに従い、保存して読み直せる（T21: SET-02）
+    @Test func appearanceDefaultsToSystemAndRoundTrips() {
+        let defaults = EditorTestSupport.makeUserDefaults()
+        let settings = AppSettings(userDefaults: defaults)
+        #expect(settings.appearance == .system)
+
+        settings.appearance = .dark
+        #expect(defaults.string(forKey: AppSettings.Key.appearance) == "dark")
+        #expect(AppSettings(userDefaults: defaults).appearance == .dark)
+        settings.appearance = .light
+        #expect(AppSettings(userDefaults: defaults).appearance == .light)
+        #expect(AppAppearance.system.appearanceName == nil)
+        #expect(AppAppearance.light.appearanceName == .aqua)
+        #expect(AppAppearance.dark.appearanceName == .darkAqua)
+    }
+
+    @Test(arguments: ["sepia", "", "Dark"])
+    func unknownStoredAppearanceFallsBackToSystem(stored: String) {
+        let settings = EditorTestSupport.makeSettings { $0.set(stored, forKey: AppSettings.Key.appearance) }
+        #expect(settings.appearance == .system)
+    }
+
+    @Test func nonStringStoredAppearanceFallsBackToSystem() {
+        let settings = EditorTestSupport.makeSettings { $0.set(3, forKey: AppSettings.Key.appearance) }
+        #expect(settings.appearance == .system)
+    }
+
+    /// この Mac にないフォントとシステムのフォントの名前（`.` で始まる）は、システムの等幅フォントにする（T21: SET-03）。
+    /// 読み込みでは保存した名前を消さない（フォントが戻れば次の起動で使う）
+    @Test func unusableStoredFontNamesFallBackToTheSystemFont() {
+        let defaults = EditorTestSupport.makeUserDefaults { defaults in
+            defaults.set("No Such Font For MiketaReviewer", forKey: AppSettings.Key.editorFontName)
+            defaults.set(15.0, forKey: AppSettings.Key.editorFontSize)
+        }
+        let settings = AppSettings(userDefaults: defaults)
+        #expect(settings.editorFont == EditorFont(name: nil, size: 15))
+        #expect(defaults.string(forKey: AppSettings.Key.editorFontName) == "No Such Font For MiketaReviewer")
+
+        let system = EditorTestSupport.makeSettings { defaults in
+            defaults.set(".AppleSystemUIFontMonospaced-Regular", forKey: AppSettings.Key.editorFontName)
+        }
+        #expect(system.editorFont.name == nil)
+    }
+
+    @Test func unusableFontNamesAreNotStoredWhenSet() {
+        let defaults = EditorTestSupport.makeUserDefaults()
+        let settings = AppSettings(userDefaults: defaults)
+        settings.editorFont = EditorFont(name: "No Such Font For MiketaReviewer", size: 14)
+        #expect(settings.editorFont == EditorFont(name: nil, size: 14))
+        #expect(defaults.object(forKey: AppSettings.Key.editorFontName) == nil)
+        settings.editorFont = EditorFont(name: ".AppleSystemUIFontMonospaced-Regular", size: 14)
+        #expect(settings.editorFont.name == nil)
+    }
+
+    /// フォントパネルで選んだフォントから作る値（設計書 2.3）
+    @Test func fontChosenInThePanel() throws {
+        #expect(EditorFont(chosen: try #require(NSFont(name: "Menlo-Bold", size: 13))) == EditorFont(name: "Menlo-Bold", size: 13))
+        #expect(EditorFont(chosen: .monospacedSystemFont(ofSize: 16, weight: .regular)) == EditorFont(name: nil, size: 16))
+        #expect(EditorFont(chosen: .systemFont(ofSize: 2)) == EditorFont(name: nil, size: EditorFont.sizeRange.lowerBound))
+    }
+
     @Test func fontSizeIsClampedWhenSet() {
         let settings = EditorTestSupport.makeSettings()
         settings.editorFont = EditorFont(name: nil, size: 1)

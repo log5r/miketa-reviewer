@@ -12,7 +12,7 @@ final class EditorTabsFixture {
     let session: WorkspaceSession
     let tabs: EditorTabsViewController
     let window: NSWindow
-    let settings = EditorTestSupport.makeSettings()
+    let settings: AppSettings
     /// パスのコピーなどで使う、名前つきの専用のペーストボード
     let pasteboard = NSPasteboard.withUniqueName()
     private let recorder = Recorder()
@@ -25,8 +25,9 @@ final class EditorTabsFixture {
     var openedWithDefaultApp: [URL] { recorder.openedWithDefaultApp }
     var documents: OpenDocuments { session.documents }
 
-    /// `files`（相対パスと中身）を `parent` の下に作る
-    init(files: [String: Data], in parent: URL) throws {
+    /// `files`（相対パスと中身）を `parent` の下に作る。`settings` を省くと、この画面だけの設定を作る
+    init(files: [String: Data], in parent: URL, settings: AppSettings? = nil) throws {
+        self.settings = settings ?? EditorTestSupport.makeSettings()
         folder = parent.appending(path: "Workspace-\(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (path, data) in files {
@@ -39,7 +40,7 @@ final class EditorTabsFixture {
         commands.openWithDefaultApp = { recorder.openedWithDefaultApp.append($0) }
         tabs = EditorTabsViewController(
             documents: session.documents,
-            settings: settings,
+            settings: self.settings,
             locator: WorkspaceFileLocator(session: session),
             commands: commands
         )

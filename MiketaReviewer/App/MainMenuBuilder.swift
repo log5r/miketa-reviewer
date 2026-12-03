@@ -9,7 +9,7 @@ import AppKit
 /// - 「ウインドウ」のウインドウの一覧、タブとタイル表示の項目
 /// - 「ヘルプ」の検索欄
 ///
-/// 項目はタスクごとに足す。まだ働かない項目（設定、ヘルプ、フォルダ全体の検索など）は置かない。
+/// 項目はタスクごとに足す。まだ働かない項目（ヘルプ、フォルダ全体の検索など）は置かない。
 /// キー等価に、テキスト編集の標準のキーバインド（⌘・⌥ と矢印、⌘⌫ など）と重なるものを使わない（設計書 2.1）。
 struct MainMenuBuilder {
     /// 組み立てたメニューと、`NSApplication` に知らせる特別なメニュー。
@@ -76,6 +76,12 @@ struct MainMenuBuilder {
         menu.addItem(
             title: String(localized: "About \(appName)", comment: "App menu item. The argument is the app name"),
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:))
+        )
+        menu.addItem(.separator())
+        // 受け手は AppDelegate（T21。設計書 2.3）。標準の位置とキー
+        menu.addItem(
+            title: SettingsStrings.menuItem,
+            action: #selector(AppDelegate.showSettingsWindow(_:)), key: ","
         )
         menu.addItem(.separator())
         let services = NSMenuItem(title: servicesMenu.title, action: nil, keyEquivalent: "")

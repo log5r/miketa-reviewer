@@ -16,6 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let errorPresenter = ErrorPresenter()
     /// ヘルプ > 謝辞 のウィンドウ。初めて開くときに作り、以後は使い回す
     private var acknowledgmentsWindowController: AcknowledgmentsWindowController?
+    /// 設定ウィンドウ（T21）。初めて開くときに作り、以後は使い回す（ウィンドウは 1 つだけ）
+    private(set) var settingsWindowController: SettingsWindowController?
+    /// 外観の設定を `NSApp.appearance` に当てる（T21。設計書 2.2）
+    let appearanceController: AppearanceController
     /// ファイル > 最近使った項目を開く の中身を作る（NSMenu は delegate を弱く参照するので、ここで保持する）
     private let recentFoldersMenuController: RecentFoldersMenuController
     /// ウェルカムウィンドウ（WS-04）。初めて出すときに作り、以後は使い回す
@@ -45,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             fileCommands: configuration.makeFileCommandEnvironment()
         )
         recentFoldersMenuController = RecentFoldersMenuController(store: services.recentFolders)
+        appearanceController = AppearanceController(settings: services.settings)
         super.init()
         windowManager.onDidOpenWorkspace = { [weak self] controller in
             self?.workspaceDidOpen(controller)
@@ -56,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // ログインシェルからの環境の取得を、できるだけ早く始める。バックグラウンドで動き、起動は待たない（設計書 4.2）
         services.shellEnvironment.start()
+        // 最初のウィンドウ（復元、ウェルカム）を出す前に外観を当てる
+        appearanceController.start()
         let mainMenu = MainMenuBuilder().install(in: NSApplication.shared)
         mainMenu.openRecentMenu.delegate = recentFoldersMenuController
         // 復元の完了ハンドラが遅れると、この通知は applicationDidFinishLaunching の後に来る（設計書 2.2）
@@ -185,6 +192,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         default:
             return true
         }
+    }
+
+    /// アプリケーションメニュー > 設定…（⌘,。SET-01、設計書 2.3）。設定ウィンドウを前面に出す。
+    /// 開いていれば同じウィンドウを前に出す
+    @objc func showSettingsWindow(_ sender: Any?) {
+        preparedSettingsWindowController().present()
+    }
+
+    /// 設定ウィンドウのコントローラ。初めてなら作り、以後は同じものを返す（前面には出さない）
+    func preparedSettingsWindowController() -> SettingsWindowController {
+        let controller = settingsWindowController
+            ?? SettingsWindowController(settings: services.settings, userDefaults: services.userDefaults)
+        settingsWindowController = controller
+        return controller
     }
 
     /// ヘルプ > 謝辞（NFR-18）。第三者のライセンス表記のウィンドウを前面に出す。

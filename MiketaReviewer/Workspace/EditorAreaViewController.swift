@@ -41,7 +41,7 @@ final class EditorAreaViewController: NSViewController {
         let view = NSView()
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.group)
-        view.setAccessibilityLabel(String(localized: "Editor", comment: "Accessibility label of the center area of the window"))
+        view.setAccessibilityLabel(String(localized: "Editor", comment: "Accessibility label of the center area of the window, and the Editor pane of Settings"))
         view.setAccessibilityIdentifier(Self.accessibilityIdentifier)
 
         emptyStateLabel.translatesAutoresizingMaskIntoConstraints = false
