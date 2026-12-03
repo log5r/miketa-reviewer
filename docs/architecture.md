@@ -489,6 +489,51 @@ extension WorkspaceSession {
 - ゴミ箱に入れる: 確かめない（Finder と同じ）。`unsavedDocuments(affectedBy:)` が空でなければだけ、シートで確かめる（「ゴミ箱に入れる」が既定、「キャンセル」が Esc。NFR-06）。項目ごとに移し、失敗したらシートで知らせて残りをやめる。
 - 確認と失敗の知らせは `FileOperationPrompting`（アプリのプロトコル。`FileCommandEnvironment` が持つ）の裏に置き、ユニットテストは偽物を渡す。文言は `ErrorPresenter.content(forFileOperation:name:error:)`。
 
+移動とコピー＆ペースト（T15。仕様 FT-02、FT-08、WS-01、ED-04）:
+
+```swift
+// WorkspaceKit
+public enum FileTransferOperation: Sendable, Hashable { case move, copy }
+public enum FileTransferRules {
+    /// ドロップ・貼り付けで実際に動かす項目（親と子が両方あれば親だけ。順序は保つ）。受け付けないなら nil。
+    /// - directory がどれかの項目自身か配下なら nil（自分の中へは移せず、コピーもできない）
+    /// - 移動では、すでに directory の直下にある項目を除く（同じ場所への移動は何もしない）。残りがなければ nil
+    public static func items(_ paths: some Sequence<WorkspacePath>, for operation: FileTransferOperation,
+                             into directory: WorkspacePath) -> [WorkspacePath]?
+}
+// WorkspaceSession に足す（上の「ファイル操作」の入口と同じ規則）
+extension WorkspaceSession {
+    /// directory の直下へ移す。名前は変えない。同じ名前があれば itemExists（上書きしない）。
+    /// すでに directory の直下なら何もせず nil。手順は moveItem(at:to:) と同じ（保存を待ち、パスを付け替える）
+    public func moveItem(at source: WorkspacePath, into directory: WorkspacePath) async throws -> PathMove?
+    /// directory の直下へコピーし、コピーのパスを返す。同じ名前がなければ同じ名前、あれば
+    /// FileNameRules.duplicateName（「a copy.txt」。同じフォルダなら複製と同じ名前）
+    public func copyItem(at source: WorkspacePath, into directory: WorkspacePath, copyWord: String) async throws -> WorkspacePath
+}
+```
+
+- `moveItem(at:into:)` と `copyItem(at:into:copyWord:)` は、directory が source 自身か配下なら、ディスクに触れずに `fileSystemFailed(directory, errno: EINVAL)` を投げる（`rename(2)` が自分の配下への移動で返すのと同じ値。呼び出し側は先に `FileTransferRules` で除く。`FileManager.copyItem` に自分の配下へのコピーをさせない守り）。
+- 名前の衝突（暫定。11 章）: 上書きは取り消せない（ファイル操作のアンドゥ FT-12 は P1）ので、どちらも上書きしない。コピーは複製と同じ名前の付け方にする（Finder の「両方とも残す」に近い。Finder は別のフォルダへのコピーでは置き換えるかを尋ねる）。移動は断り、シートで知らせる（Finder は置き換えるかを尋ねる）。移動先を開いている未保存の古いタブがあるときも同じく断る（T14 の `moveItem(at:to:)` の (2)。文言は計画 8.3 の G52）。
+- 移動で開いているタブが追従するのは T14 と同じ仕組み（`moveItem(at:to:)` の付け替え）。フォルダを移すと配下のタブがすべて追従し、未保存の状態とアンドゥの履歴は同じ文書のまま残る。移動は確かめない（Finder と同じ。未保存の変更は失われないため）。
+- 複数の項目は、`FileTransferRules.items` の順（表示順）に 1 項目ずつ動かし、失敗したらシートで知らせて残りをやめる（T14 のゴミ箱と同じ）。それまでに動かした項目は戻さない（FT-12 は P1）。
+
+アプリ（`FileNavigatorViewController+Transfer.swift`）:
+
+- ツリー内のドラッグ＆ドロップ（`NSOutlineView` のドラッグ）:
+  - ドラッグの中身（`outlineView(_:pasteboardWriterForItem:)`）は行ごとの `NSPasteboardItem` で、アプリ専用の型 `FileTreePasteboard.treeItemType`（値は相対パス）と、ツリーの外へ出すためのファイル URL（`public.file-url`）を載せる。
+  - ドロップを受ける型は専用の型だけにする（`registerForDraggedTypes`）。Finder などほかのアプリからのドラッグ（ファイル URL だけ）は、ツリーのドロップ先にならない（FT-08 は P1、WS-01）。さらに、ドラッグの出どころ（`NSDraggingInfo.draggingSource`）がこのアウトラインのときだけ受ける。同じアプリの別のワークスペースのウィンドウのツリーからのドラッグも「外」として受けない（ワークスペースをまたぐ移動・コピーは仕様にない。暫定。11 章）。
+  - ツリーの外へのドラッグ（暫定。11 章）: ファイル URL として出すことを許す（Xcode のナビゲータと同じく、Finder へのコピー、ターミナルへのパスの入力などに使える）。アプリの外へ許す操作はコピーだけ（`setDraggingSourceOperationMask(.copy, forLocal: false)`）にし、Finder へのドラッグで元を移したり、ゴミ箱へのドラッグで削除したりさせない。アプリの中は移動、コピー、一般（`[.move, .copy, .generic]`）。
+  - ドロップ先: フォルダの行の上ならそのフォルダ、ファイルの行の上ならその親、行の間と行のない場所ならその階層の親（最上位ならルート）。どれも「その項目の上」（`NSOutlineViewDropOnItemIndex`）に付け替える（`setDropItem(_:dropChildIndex:)`）。並び順は名前で決まるので、行の間への挿入の印は出さない。強調は標準（フォルダの行、ルートならアウトライン全体）。フォルダの上で止めると開く（spring-loading）のは `NSOutlineView` の標準の振る舞いに任せ、開く求めは `outlineView(_:shouldExpandItem:)` を通ってモデルの展開になる（T08 の規則のまま）。
+  - 操作: ドラッグの操作のマスクに移動（`.move` か `.generic`）が含まれれば移動、コピーだけ（Option を押している）ならコピー（Finder と同じ）。`FileTransferRules.items` が nil（自分の中、同じ場所だけ）なら受けない（`[]`）。ファイル操作を始められないとき（`canStartFileOperation` が偽）も受けない。
+  - ドロップの後: 移動先のフォルダをモデルで展開し、動かした（コピーした）項目の行が監視から届いたら選ぶ（T14 の複製と同じ）。ツリーは直接書き換えない（3.4）。
+- コピー＆ペースト（⌘C、⌘V）: 編集メニューの標準の項目「コピー」（`copy:`）と「ペースト」（`paste:`）をそのまま使い、新しい項目は足さない。ツリーが最初の応答者の系統にあるときだけ `FileNavigatorViewController` が受ける（テキストの欄の編集中は、その欄が先に受ける）。「カット」は受けない（Finder にもない）。
+  - コピー: 対象（2.5 のコマンドの対象。複数なら表示順）のファイル URL を `FileCommandEnvironment.pasteboard`（通常は一般のペーストボード。テストと UI テストは名前つきのもの）に `NSPasteboard.writeObjects` で書く（`public.file-url`。Finder とやり取りできる標準の型）。対象があるときだけ有効。
+  - ペースト: ペーストボードのファイル URL を読み、ワークスペースの中のパスに直して（`WorkspaceFileLocator.workspacePath(for:)`。ルートの正規化パスとの要素の比較で、ディスクを読まない。シンボリックリンクは解決しない）、貼り付け先にコピーする。貼り付け先は新規作成の「作る場所」と同じ規則（選択中のフォルダか、選択中のファイルの親。選択がなければルート）。閉じているフォルダなら展開する。結果の行は届いたら選ぶ。有効なのは、ファイル操作を始められ、ペーストボードにファイル URL が 1 つ以上あり、すべてがこのワークスペースの中にあり、`FileTransferRules.items(…, for: .copy, …)` が nil でないときだけ。
+  - ワークスペースの外のファイル URL（Finder でコピーしたものなど）の貼り付け（暫定。11 章）: 取り込み（FT-08、P1）に当たるので受けない。1 つでも外のものがあれば「ペースト」を無効にする。
+  - 「移動」は ⌘C・⌘V では行わない（⌘X で切り取って貼り付けで移す操作は Finder にもないので作らない）。
+- 失敗の知らせ: `FileOperationKind` に `.move` と `.copy` を足す（題は「“名前”を移動できませんでした。」「“名前”をコピーできませんでした。」）。移動の `itemExists` の理由は「移動先のフォルダには、同じ名前の項目がすでにあります。」にする。
+- キーボードと VoiceOver: ドラッグ以外に移動する手段はない（⌘C・⌘V はコピーだけ）。VoiceOver のドラッグ＆ドロップの操作は標準のアウトラインに任せる（手で確かめる）。キーボードだけで移す手段（Finder の ⌥⌘V「項目をここに移動」に当たるもの）は仕様になく、作っていない（開発者に確認。11 章）。
+
 ファイルを開く要求（T08）:
 
 ```swift
@@ -2082,7 +2127,7 @@ struct SyntaxTheme {
 - 設定ウィンドウ（2.3）が書くもの（設定の値、最後のペイン、ウィンドウの位置）はすべて `AppServices.userDefaults` に入るので、UI テストでは `-MiketaUserDefaultsPath` のファイルに書かれる。ユニットテストは設定ウィンドウを画面に出さずに作り、大きさの変化はアニメーションなしで確かめ（`animatesResize: false`）、外観の適用（`AppearanceController`）にはホストの `NSApp.appearance` を変えない偽物を渡す。設定の変化が開いているエディタに届くことは、実時間で待たずに、メインアクターを譲る回数の上限で待って確かめる。
 - `UITestLaunch` は既定で `-MiketaTrustWorkspaces YES` を付け、信頼確認で止まらないようにする。信頼確認を確かめる UI テストだけが外す。
 - UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。また、ユーザーのログインシェルと rc を実行しないよう `-MiketaResolveShellEnvironment NO` を渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。`UITestLaunch` は `-MiketaRecentFoldersFile` を常に渡し、ユーザーの最近使った項目に記録させない。最近のフォルダから開くテストは、このファイルに一覧を書いてから起動する。
-- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、最近のフォルダはメモリの上だけに置き（2.2）、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。信頼の扱い（`WorkspaceTrustPolicy`、2.2）には、`.assumeTrusted` か、テストごとの一時ディレクトリの `WorkspaceTrustStore` と画面に出さない偽の確認を渡す（確認のシートを出さない）。ゴミ箱に入れるテストのホストには、テストごとの一時ディレクトリを `trashDirectory` に渡す（ユーザーのゴミ箱に触れない。T14）。ファイル操作の確認と失敗の知らせ（2.5 の `FileOperationPrompting`）には、画面に出さない偽物を渡す。
+- ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、最近のフォルダはメモリの上だけに置き（2.2）、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。信頼の扱い（`WorkspaceTrustPolicy`、2.2）には、`.assumeTrusted` か、テストごとの一時ディレクトリの `WorkspaceTrustStore` と画面に出さない偽の確認を渡す（確認のシートを出さない）。ゴミ箱に入れるテストのホストには、テストごとの一時ディレクトリを `trashDirectory` に渡す（ユーザーのゴミ箱に触れない。T14）。ファイル操作の確認と失敗の知らせ（2.5 の `FileOperationPrompting`）には、画面に出さない偽物を渡す。ツリーのコピー＆ペースト（T15）は、テストごとの名前つきのペーストボード（`FileCommandEnvironment.pasteboard`）に読み書きし、一般のペーストボードを使わない。ツリーのドラッグ＆ドロップ（T15）は、実際にマウスでドラッグせず、偽の `NSDraggingInfo`（出どころ、操作のマスク、ペーストボード）を作ってデータソースの `validateDrop`・`acceptDrop` を呼ぶ。実際のドラッグは UI テスト（`click(forDuration:thenDragTo:)`）で確かめる。
 
 ### 10.3 性能
 
@@ -2128,6 +2173,11 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
 | ゴミ箱のないボリューム（2.5 のファイル操作） | 一部のネットワークボリュームや外部ディスクでは、ゴミ箱に移せない（`trashUnavailable`） | 暫定でシートで知らせるだけにし、完全に削除する経路は作らない（開発者に確認。計画 8.3 の G2） |
+| 移動・コピーの名前の衝突（2.5 の移動とコピー＆ペースト） | 移動先・貼り付け先に同じ名前があるとき。Finder は移動でもコピーでも置き換えるかを尋ねる（同じフォルダへのコピーでは「のコピー」を付ける） | 暫定で上書きしない。コピーは複製と同じ名前の付け方（「a copy.txt」）、移動は断ってシートで知らせる（開発者に確認）。案は、Finder と同じく「置き換える／両方とも残す／停止」を尋ねる（上書きはゴミ箱に移してから行う） |
+| ワークスペースの外のファイルの貼り付け（2.5） | Finder でコピーしたファイル（ワークスペースの外）の ⌘V は、取り込み（FT-08、P1）に当たる | 暫定で受けない（「ペースト」を無効にする。開発者に確認） |
+| ツリーの外へのドラッグ（2.5） | ツリーの項目を Finder やほかのアプリへドラッグして出すか（仕様にない） | 暫定でファイル URL として出し、アプリの外への操作はコピーだけにする（Xcode と同じく出せる。開発者に確認） |
+| ワークスペースをまたぐドラッグ（2.5） | 同じアプリの別のワークスペースのウィンドウのツリーへのドラッグ | 暫定で「外」として受けない（開発者に確認） |
+| キーボードだけでの移動（2.5） | ドラッグ以外に移動する手段がない（⌘C・⌘V はコピー） | 作っていない（開発者に確認）。案は、Finder と同じく ⌘C の後の ⌥⌘V「項目をここに移動」（「ペースト」の代替の項目） |
 | 制限モードのファイル操作（2.5） | 仕様 WS-07 は「ファイルの閲覧と編集だけができる」とし、作成・名前変更・削除・複製を含むかを定めない | 暫定でできるようにする（git の実行とエージェントのセッションに当たらないため。開発者に確認） |
 | フォルダの一覧の失敗（2.5） | 権限がないなどで一覧を読めなかったフォルダ（`FileTreeNode.loadError`）を、ツリーでどう見せるか | 未決（開発者に確認）。T08 では子のない展開したフォルダとして出すだけにしている |
 | 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。T11 では暫定でバイナリの案内と同じ画面に専用の文言を出し、編集させない（8.1 の「エディタの画面」。分岐は `DocumentPresentation` の 1 か所） |
