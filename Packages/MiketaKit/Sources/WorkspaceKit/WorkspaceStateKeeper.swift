@@ -13,7 +13,8 @@ extension CoalescingPolicy {
 /// - 閉じるときは `saveNow()`、終了時は `flush()` を呼ぶ
 ///
 /// 書き込みはメインアクターの外で動き（`StateFile.save` は `@concurrent`）、前の書き込みが終わってから次を始める。
-/// 書き込みの失敗はログに残して続ける。
+/// 前の書き込みは、同じ状態のディレクトリを受け持つキーパーのすべてで共有し、`load()` はそれが終わるのを待ってから読む
+/// （閉じたウィンドウのキーパーが書いている間に、同じフォルダを開き直したとき）。書き込みの失敗はログに残して続ける。
 @MainActor
 public final class WorkspaceStateKeeper {
     public let workspaceID: WorkspaceID
@@ -33,8 +34,11 @@ public final class WorkspaceStateKeeper {
     private var schedule: CoalescingSchedule<ElapsedClock.Instant>
     private var timer: Task<Void, Never>?
     private var timerGeneration = 0
-    /// 最後に始めた書き込み。次の書き込みはこれの完了を待つ
+    /// このキーパーが最後に始めた書き込み（`flush()` で待つ）
     private var lastWrite: Task<Void, Never>?
+    /// 状態のディレクトリごとの、最後に始めた書き込み。同じディレクトリのキーパーで共有し、次の書き込みと読み込みはこれの完了を待つ
+    private static var lastWritesByDirectory: [String: Task<Void, Never>] = [:]
+    private var directoryKey: String { directoryURL.standardizedFileURL.path(percentEncoded: false) }
     /// 最後に書き込みを始めた（か、読んだ）状態。同じ値は書かない。書き込みに失敗したら nil にして、次に必ず書く。
     /// ファイルがなかったときや退避したときは既定値になるので、変更せずに閉じても既定値のファイルを作らない
     private var lastWrittenState: WindowState? = WindowState()
@@ -84,6 +88,8 @@ public final class WorkspaceStateKeeper {
     ///
     /// 読めないファイルは `StateFile` が退避し、既定の状態で開く。
     public func load() async {
+        // 同じディレクトリで書いている途中に読むと、一時ファイルを異常終了の残りとして消すか、古い状態を読む
+        await Self.waitForWrites(in: directoryKey)
         let stateResult = await windowStateFile.load()
         let metadataResult = await metadataFile.load()
         windowState = stateResult.value
@@ -130,6 +136,16 @@ public final class WorkspaceStateKeeper {
             await write.value
             // 待っている間に新しい書き込みが始まっていなければ終わり
             if lastWrite == write { break }
+        }
+    }
+
+    /// 同じディレクトリでこれまでに始まった書き込み（ほかのキーパーのものを含む）がすべて終わるまで待つ
+    private static func waitForWrites(in directoryKey: String) async {
+        while let write = lastWritesByDirectory[directoryKey] {
+            await write.value
+            if lastWritesByDirectory[directoryKey] == write {
+                lastWritesByDirectory[directoryKey] = nil
+            }
         }
     }
 
@@ -187,14 +203,24 @@ public final class WorkspaceStateKeeper {
         onFailure: (@MainActor () -> Void)? = nil,
         _ operation: @escaping @Sendable () async throws -> Void
     ) {
-        let previous = lastWrite
-        lastWrite = Task {
+        let key = directoryKey
+        let previous = Self.lastWritesByDirectory[key]
+        let write = Task {
             await previous?.value
             do {
                 try await operation()
             } catch {
                 stateLogger.error("Could not save \(description, privacy: .public): \(String(describing: error), privacy: .private)")
                 onFailure?()
+            }
+        }
+        lastWrite = write
+        Self.lastWritesByDirectory[key] = write
+        // 終わった書き込みを表から外す（後に別の書き込みが始まっていれば、そちらを残す）
+        Task {
+            await write.value
+            if Self.lastWritesByDirectory[key] == write {
+                Self.lastWritesByDirectory[key] = nil
             }
         }
     }

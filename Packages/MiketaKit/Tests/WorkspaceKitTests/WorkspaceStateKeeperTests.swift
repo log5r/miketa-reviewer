@@ -244,6 +244,32 @@ struct WorkspaceStateKeeperTests {
         #expect(saved.value.layout == layout(width: 120))
     }
 
+    /// 同じワークスペースのほかのキーパー（閉じたウィンドウ）が書いている間は、読むのを待つ（設計書 7.2）。
+    /// 待たないと、書いている途中の一時ファイルを異常終了の残りとして消すか、書き終わる前の古い状態を読む
+    @Test(.timeLimit(.minutes(1))) func loadWaitsForWritesOfAnotherKeeperOfTheSameWorkspace() async throws {
+        let gate = Gate()
+        let file = StateFile<WindowState>(url: storage.workspaceDirectoryURL(for: workspaceID).appending(path: "window-state.json"))
+        let (closing, _) = makeRecordingKeeper { state in
+            await gate.wait()                       // 閉じたウィンドウの書き込みを止めておく
+            try await file.save(state)
+        }
+        closing.update { $0.layout = layout(width: 7) }
+        closing.saveNow()
+        await gate.waitUntilWaiting()
+
+        let reopened = WorkspaceStateKeeper(storage: storage, workspaceID: workspaceID, clock: ManualClock())
+        let loading = Task { await reopened.load() }
+        // 待たない作りなら、この間に読み終える（待つ作りでは、門を開くまで読み終えない）
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!reopened.isLoaded)
+        gate.open()
+        await loading.value
+
+        #expect(reopened.windowState.layout == layout(width: 7))
+        await closing.flush()
+        await reopened.flush()
+    }
+
     // MARK: - 失敗
 
     /// 書き込みに失敗しても止まらず、次の保存の要求で最新の状態を書き直す。

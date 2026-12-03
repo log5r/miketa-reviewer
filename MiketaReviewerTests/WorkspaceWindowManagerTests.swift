@@ -168,6 +168,25 @@ final class WorkspaceWindowManagerTests {
         #expect(manager.windowControllers.count == 1)
     }
 
+    /// 閉じてすぐに開き直すと、閉じたウィンドウの状態の保存が終わってから読む（設計書 7.2）。待つことそのものは
+    /// `WorkspaceStateKeeperTests` で書き込みを止めて確かめる。ここではマネージャを通した流れで、閉じたときの状態が読まれることを見る
+    @Test(.timeLimit(.minutes(1))) func reopeningRightAfterCloseReadsTheClosingWindowsState() async throws {
+        defer { await closeAll() }
+        let folder = try makeFolder("Project")
+        try FileNavigatorFixture.create("A/b.txt", in: folder)
+        let first = try await manager.openWorkspace(at: folder)
+        let tree = first.session.fileTree
+        await tree.waitForPendingLoads()
+        tree.expand(try #require(tree.node(at: WorkspacePath("A")!)))
+        await first.waitForSubscribedState { $0.fileTree.expandedPaths == [WorkspacePath("A")!] }
+
+        first.window?.close()
+        let second = try await manager.openWorkspace(at: folder)
+
+        #expect(second !== first)
+        #expect(second.stateKeeper.windowState.fileTree.expandedPaths == [WorkspacePath("A")!])
+    }
+
     // MARK: - セッション（T07）
 
     @Test func openingStartsSessionWithLocalHostAndReadsFolder() async throws {
