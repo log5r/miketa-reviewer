@@ -17,8 +17,21 @@
     },
   ],
   "files": [
-    { "kind": "folder", "path": "MiketaReviewer", "target-membership": [ "MiketaReviewer" ] },
     {
+      "kind": "folder",
+      "path": "MiketaReviewer",
+      "target-membership": [
+        "MiketaReviewer",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "MiketaReviewer",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
@@ -59,6 +72,7 @@
         "ENABLE_HARDENED_RUNTIME": "YES",
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "MiketaReviewer/Info.plist",
         "LD_RUNPATH_SEARCH_PATHS": "@executable_path/../Frameworks",
         "MARKETING_VERSION": "1.0",
         "PRODUCT_BUNDLE_IDENTIFIER": "devplaceholder.$(PROJECT_UNIQUE_VALUE:identifier).$(PRODUCT_NAME:rfc1034identifier)",

@@ -1,0 +1,136 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Folder" : {
+      "comment" : "Name of the document type the app accepts (CFBundleTypeName)",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダ"
+          }
+        }
+      }
+    },
+    "NSDesktopFolderUsageDescription" : {
+      "comment" : "Privacy - Desktop Folder Usage Description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer needs access to your Desktop folder to open folders there, and so that the git and coding agent commands it runs can read and edit files in them."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デスクトップフォルダ内のフォルダを開くためと、MiketaReviewer が実行する git とコーディングエージェントのコマンドがその中のファイルを読み書きするために使用します。"
+          }
+        }
+      }
+    },
+    "NSDocumentsFolderUsageDescription" : {
+      "comment" : "Privacy - Documents Folder Usage Description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer needs access to your Documents folder to open folders there, and so that the git and coding agent commands it runs can read and edit files in them."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書類フォルダ内のフォルダを開くためと、MiketaReviewer が実行する git とコーディングエージェントのコマンドがその中のファイルを読み書きするために使用します。"
+          }
+        }
+      }
+    },
+    "NSDownloadsFolderUsageDescription" : {
+      "comment" : "Privacy - Downloads Folder Usage Description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer needs access to your Downloads folder to open folders there, and so that the git and coding agent commands it runs can read and edit files in them."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロードフォルダ内のフォルダを開くためと、MiketaReviewer が実行する git とコーディングエージェントのコマンドがその中のファイルを読み書きするために使用します。"
+          }
+        }
+      }
+    },
+    "NSFileProviderDomainUsageDescription" : {
+      "comment" : "Privacy - Access to a File Provider Domain Usage Description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer needs access to files managed by cloud storage and other file providers to open folders there, and so that the git and coding agent commands it runs can read and edit files in them."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クラウドストレージなどのファイルプロバイダが管理するフォルダを開くためと、MiketaReviewer が実行する git とコーディングエージェントのコマンドがその中のファイルを読み書きするために使用します。"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "comment" : "Privacy - Local Network Usage Description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The git and coding agent commands that MiketaReviewer runs may connect to servers on your local network, such as Git hosts and development servers."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer が実行する git とコーディングエージェントのコマンドが、ローカルネットワーク上のサーバー（Git のホストや開発用のサーバーなど）に接続するために使用します。"
+          }
+        }
+      }
+    },
+    "NSNetworkVolumesUsageDescription" : {
+      "comment" : "Privacy - Network Volumes Usage Description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer needs access to network volumes to open folders there, and so that the git and coding agent commands it runs can read and edit files in them."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネットワークボリューム上のフォルダを開くためと、MiketaReviewer が実行する git とコーディングエージェントのコマンドがその中のファイルを読み書きするために使用します。"
+          }
+        }
+      }
+    },
+    "NSRemovableVolumesUsageDescription" : {
+      "comment" : "Privacy - Removable Volumes Usage Description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer needs access to removable volumes to open folders there, and so that the git and coding agent commands it runs can read and edit files in them."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リムーバブルボリューム上のフォルダを開くためと、MiketaReviewer が実行する git とコーディングエージェントのコマンドがその中のファイルを読み書きするために使用します。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
