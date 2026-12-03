@@ -1860,6 +1860,17 @@
         }
       }
     },
+    "“%@” couldn’t be copied." : {
+      "comment" : "Alert title when an item couldn't be copied (Option-drag or paste) in the file tree. The argument is the item name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”をコピーできませんでした。"
+          }
+        }
+      }
+    },
     "“%@” couldn’t be duplicated." : {
       "comment" : "Alert title when an item couldn't be duplicated. The argument is the item name",
       "localizations" : {
@@ -1867,6 +1878,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%@”を複製できませんでした。"
+          }
+        }
+      }
+    },
+    "“%@” couldn’t be moved." : {
+      "comment" : "Alert title when an item couldn't be moved to another folder in the file tree. The argument is the item name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を移動できませんでした。"
           }
         }
       }
@@ -1955,6 +1977,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "必要なアクセス権がありません。"
+          }
+        }
+      }
+    },
+    "An item with the same name already exists in the destination folder." : {
+      "comment" : "Alert detail when an item couldn't be moved because the destination folder has an item with the same name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移動先のフォルダには、同じ名前の項目がすでにあります。"
           }
         }
       }

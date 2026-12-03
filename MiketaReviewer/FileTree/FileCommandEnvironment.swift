@@ -8,7 +8,7 @@ import WorkspaceKit
 /// アプリは `WorkspaceWindowManager` から各ウィンドウに渡す。テストは名前つきの専用のペーストボードと、
 /// Finder やほかのアプリを開かない処理を渡す（ユーザーのクリップボードと Finder に触れない）。
 struct FileCommandEnvironment {
-    /// パスのコピーで書くペーストボード
+    /// パスのコピーと、ツリーのコピー＆ペースト（T15）で読み書きするペーストボード
     var pasteboard: NSPasteboard
     /// Finder に表示する。複数のときはすべてを選択した状態で表示する
     var revealInFinder: @MainActor ([URL]) -> Void
@@ -96,9 +96,76 @@ struct WorkspaceFileLocator: Equatable {
         return rootPath.hasSuffix("/") ? rootPath + path.description : rootPath + "/" + path.description
     }
 
-    /// 項目のファイル URL（Quick Look、Finder に表示に使う）
+    /// 項目のファイル URL（Quick Look、Finder に表示、ペーストボード、ドラッグに使う）
     func fileURL(for path: WorkspacePath) -> URL {
         URL(filePath: absolutePath(for: path), directoryHint: .inferFromPath)
+    }
+
+    /// ファイル URL に当たるワークスペースのパス（ペースト。T15）。ワークスペースの外かファイル URL でなければ nil。
+    ///
+    /// ルートの絶対パスとの要素ごとの比較で決め、ディスクを読まない（シンボリックリンクは解決しない。ツリーのリンクの行の
+    /// URL はリンクそのものを指す）。要素は `String` の等しさ（正準等価）で比べるので、URL が名前を NFD にしていても一致する。
+    /// `.` と `..` は文字列のまま畳む（`standardizedFileURL` は、ファイルがあると `/private` を外すため使わない）
+    func workspacePath(for url: URL) -> WorkspacePath? {
+        guard url.isFileURL else { return nil }
+        let root = rootPath.split(separator: "/").map(String.init)
+        var components: [String] = []
+        for component in url.path(percentEncoded: false).split(separator: "/") {
+            switch component {
+            case ".": continue
+            case "..": _ = components.popLast()
+            default: components.append(String(component))
+            }
+        }
+        guard components.count >= root.count, zip(components, root).allSatisfy({ $0 == $1 }) else { return nil }
+        return WorkspacePath(components: Array(components.dropFirst(root.count)))
+    }
+}
+
+/// ツリーのペーストボードとドラッグの中身（T15。仕様 FT-02、設計書 2.5）
+enum FileTreePasteboard {
+    /// ツリー内のドラッグの型（アプリ専用。値は項目の相対パス）。ドロップはこの型だけを受ける（Finder などからの
+    /// ファイル URL だけのドラッグと区別する。FT-08 の取り込みは P1）
+    static let treeItemType = NSPasteboard.PasteboardType((Bundle.main.bundleIdentifier ?? "MiketaReviewer") + ".file-tree-item")
+
+    /// ドラッグの 1 行分。アプリ専用の型と、ツリーの外へ出すためのファイル URL を載せる
+    static func draggingItem(for path: WorkspacePath, url: URL) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setString(path.description, forType: treeItemType)
+        item.setString(url.absoluteString, forType: .fileURL)
+        return item
+    }
+
+    /// ドラッグの中身の項目（ドラッグした順）。アプリ専用の型のない項目は除く
+    static func draggedPaths(in pasteboard: NSPasteboard) -> [WorkspacePath] {
+        (pasteboard.pasteboardItems ?? []).compactMap { item in
+            item.string(forType: treeItemType).flatMap { WorkspacePath($0) }
+        }
+    }
+
+    /// コピー（⌘C）。ファイル URL を書く（`public.file-url`。Finder とやり取りできる標準の型）
+    static func writeFileURLs(_ urls: [URL], to pasteboard: NSPasteboard) {
+        pasteboard.clearContents()
+        pasteboard.writeObjects(urls.map { $0 as NSURL })
+    }
+
+    /// ペーストボードのファイル URL（書かれた順）
+    static func fileURLs(in pasteboard: NSPasteboard) -> [URL] {
+        let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        return (objects ?? []).compactMap { $0 as? URL }
+    }
+
+    /// ペースト（⌘V）で受け付ける項目。ファイル URL が 1 つ以上あり、すべてがこのワークスペースの中（ルートを除く）のときだけ。
+    /// 1 つでも外のもの（Finder でコピーしたワークスペースの外のファイルなど）があれば nil（取り込みの FT-08 は P1。暫定）
+    static func workspacePaths(in pasteboard: NSPasteboard, locator: WorkspaceFileLocator) -> [WorkspacePath]? {
+        let urls = fileURLs(in: pasteboard)
+        guard !urls.isEmpty else { return nil }
+        var paths: [WorkspacePath] = []
+        for url in urls {
+            guard let path = locator.workspacePath(for: url), !path.isRoot else { return nil }
+            paths.append(path)
+        }
+        return paths
     }
 }
 

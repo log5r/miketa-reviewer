@@ -2,13 +2,17 @@ import AppKit
 import WorkspaceKit
 import os
 
-/// ファイル操作の種類（T14）。失敗の文言の題を決める
+/// ファイル操作の種類（T14、T15）。失敗の文言の題を決める
 nonisolated enum FileOperationKind: Equatable {
     case createFile
     case createFolder
     case rename
     case duplicate
     case moveToTrash
+    /// ツリー内のドラッグでの移動（T15）
+    case move
+    /// ツリー内の Option ドラッグとペーストでのコピー（T15）
+    case copy
 }
 
 /// エラーをユーザーに見せる文言にして、アラートで知らせる（設計書 9 章）。
@@ -184,9 +188,20 @@ struct ErrorPresenter {
             String(localized: "“\(name)” couldn’t be duplicated.", comment: "Alert title when an item couldn't be duplicated. The argument is the item name")
         case .moveToTrash:
             String(localized: "“\(name)” couldn’t be moved to the Trash.", comment: "Alert title when an item couldn't be moved to the Trash. The argument is the item name")
+        case .move:
+            String(localized: "“\(name)” couldn’t be moved.", comment: "Alert title when an item couldn't be moved to another folder in the file tree. The argument is the item name")
+        case .copy:
+            String(localized: "“\(name)” couldn’t be copied.", comment: "Alert title when an item couldn't be copied (Option-drag or paste) in the file tree. The argument is the item name")
         }
         guard let error = error as? WorkspaceError else {
             return Content(message: message, informativeText: error.localizedDescription)
+        }
+        // 移動は上書きしない（T15。設計書 2.5）。名前を選び直す操作ではないので、移動先にあることを伝える
+        if operation == .move, case .itemExists = error {
+            return Content(message: message, informativeText: String(
+                localized: "An item with the same name already exists in the destination folder.",
+                comment: "Alert detail when an item couldn't be moved because the destination folder has an item with the same name"
+            ))
         }
         return Content(message: message, informativeText: fileOperationFailureReason(for: error))
     }

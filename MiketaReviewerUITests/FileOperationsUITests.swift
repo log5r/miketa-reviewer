@@ -1,12 +1,13 @@
 import AppKit
 import XCTest
 
-/// ツリーからのファイル操作（T14。仕様 FT-02、FT-06、NFR-06。設計書 2.5）。
+/// ツリーからのファイル操作（T14、T15。仕様 FT-02、FT-06、NFR-06。設計書 2.5）。
 ///
 /// 行はアプリが相対パスを識別子にしている（行の名前の文字の accessibilityIdentifier）。要素の種類に頼らず、
 /// アウトラインの子孫から識別子で探す。名前の編集欄は探さず、編集が始まると最初の応答者になる欄にそのまま打つ。
 /// 既定の名前（「untitled file」）を英語で確かめるので、英語で起動する。
 /// ゴミ箱に入れた項目は、`-MiketaTrashDirectory` でテストの一時ディレクトリに移させる（ユーザーのゴミ箱に残さない。設計書 10.2）
+/// コピー＆ペーストは、`-MiketaPasteboardName` のテストごとのペーストボードを使う（ユーザーのクリップボードに触れない）
 final class FileOperationsUITests: XCTestCase {
     /// アプリの `FileNavigatorViewController.outlineAccessibilityIdentifier`
     private static let outlineIdentifier = "file-tree"
@@ -122,5 +123,70 @@ final class FileOperationsUITests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: trashDirectory(launch).appending(path: "a.txt").path(percentEncoded: false)
         ))
+    }
+
+    // MARK: - 移動とコピー＆ペースト（T15。仕様 FT-02。設計書 2.5 の「移動とコピー＆ペースト」）
+
+    /// ファイルの行をフォルダの行へドラッグすると、そのフォルダに移る。フォルダは展開し、移った行が中に出る
+    @MainActor
+    func testDraggingFileOntoFolderMovesIt() throws {
+        let launch = try UITestLaunch(for: self)
+        try launch.createItem("a.txt")
+        try launch.createItem("Lib/")
+        let app = makeApplication(launch)
+        let outline = launchTree(app)
+        let file = row("a.txt", in: outline)
+        let folder = row("Lib", in: outline)
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+
+        // 押してから少し待ち、ドラッグとして始めさせる（修飾キーなしは移動）
+        file.click(forDuration: 0.5, thenDragTo: folder)
+
+        XCTAssertTrue(row("Lib/a.txt", in: outline).waitForExistence(timeout: 5))
+        XCTAssertTrue(file.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(UITestLaunch.workspaceWindows(of: app).firstMatch.sheets.count, 0)
+        XCTAssertTrue(exists("Lib/a.txt", in: launch))
+        XCTAssertFalse(exists("a.txt", in: launch))
+    }
+
+    /// ⌘C でファイル URL をペーストボードに書き、⌘V で貼る。同じフォルダに貼ると、上書きせず複製の名前でコピーする
+    @MainActor
+    func testCopyAndPasteDuplicatesFile() throws {
+        let launch = try UITestLaunch(for: self)
+        try launch.createItem("a.txt")
+        try launch.createItem("Lib/")
+        let app = makeApplication(launch)
+        let outline = launchTree(app)
+        let file = row("a.txt", in: outline)
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        file.click()
+
+        app.typeKey("c", modifierFlags: .command)
+
+        // アプリはテストごとのペーストボードに書く（ユーザーのクリップボードに触れない）
+        let copied = launch.pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        XCTAssertEqual(copied?.map(\.lastPathComponent), ["a.txt"])
+
+        // 選んでいるファイルの親（ルート）に貼る。同じ名前があるので「a copy.txt」になり、その行を選ぶ
+        app.typeKey("v", modifierFlags: .command)
+
+        let duplicate = row("a copy.txt", in: outline)
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 5))
+        XCTAssertTrue(file.exists)
+        XCTAssertTrue(exists("a copy.txt", in: launch))
+        XCTAssertTrue(exists("a.txt", in: launch))
+        XCTAssertEqual(
+            try String(contentsOf: launch.workspaceFolder.appending(path: "a copy.txt"), encoding: .utf8),
+            "text\n"
+        )
+
+        // フォルダを選んで貼ると、その中に同じ名前でコピーする
+        row("Lib", in: outline).click()
+        app.typeKey("v", modifierFlags: .command)
+
+        XCTAssertTrue(row("Lib/a.txt", in: outline).waitForExistence(timeout: 5))
+        XCTAssertTrue(exists("Lib/a.txt", in: launch))
+        XCTAssertTrue(exists("a.txt", in: launch))
     }
 }

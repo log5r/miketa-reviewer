@@ -10,7 +10,8 @@ import WorkspaceKit
 /// - ファイルを開く要求は `WorkspaceSession.requestOpen(_:)` に出す（シングルクリックはプレビュー、ダブルクリックと ⌘↓ は
 ///   固定、キーボードで選択を移したときは選択が止まってからプレビュー）。受け手は開いている文書の一覧（T11）
 /// - コマンド（Finder に表示、Quick Look、パスのコピー）は、メインメニューとコンテキストメニューから同じセレクタで届く
-/// - ファイル操作（作成、名前変更、複製、ゴミ箱。T14）は `FileNavigatorViewController+FileOperations.swift`
+/// - ファイル操作（作成、名前変更、複製、ゴミ箱。T14）は `FileNavigatorViewController+FileOperations.swift`、
+///   移動とコピー＆ペースト（ドラッグ＆ドロップ、⌘C・⌘V。T15）は `FileNavigatorViewController+Transfer.swift`
 final class FileNavigatorViewController: NSViewController {
     /// UI テストでツリーを探すための識別子（NFR-09）。行の名前の要素の識別子は項目の相対パス
     static let outlineAccessibilityIdentifier = "file-tree"
@@ -115,6 +116,7 @@ final class FileNavigatorViewController: NSViewController {
         outline.backgroundMenu = makeBackgroundMenu()
         outline.setAccessibilityLabel(String(localized: "Files", comment: "Name of the navigator that shows the file tree"))
         outline.setAccessibilityIdentifier(Self.outlineAccessibilityIdentifier)
+        configureDragAndDrop()
 
         let scrollView = NSScrollView()
         scrollView.documentView = outline
@@ -459,6 +461,10 @@ extension FileNavigatorViewController: NSMenuItemValidation {
             canStartFileOperation && targetNodes(for: menuItem).count == 1
         case #selector(duplicateFileItems(_:)), #selector(moveFileItemsToTrash(_:)):
             canStartFileOperation && !targetNodes(for: menuItem).isEmpty
+        case #selector(copyFileItems(_:)):
+            !targetNodes(for: menuItem).isEmpty
+        case #selector(pasteFileItems(_:)):
+            canStartFileOperation && pasteTransfer(for: menuItem) != nil
         default:
             true
         }

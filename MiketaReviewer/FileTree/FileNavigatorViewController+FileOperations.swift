@@ -210,7 +210,7 @@ extension FileNavigatorViewController {
     // MARK: - 実行と失敗の知らせ
 
     /// ファイル操作を 1 つ実行する。終わるまで、ほかのファイル操作を始めない
-    private func runFileOperation(_ operation: @escaping @MainActor (FileNavigatorViewController) async -> Void) {
+    func runFileOperation(_ operation: @escaping @MainActor (FileNavigatorViewController) async -> Void) {
         fileOperationTask = Task { [weak self] in
             guard let self else { return }
             await operation(self)
