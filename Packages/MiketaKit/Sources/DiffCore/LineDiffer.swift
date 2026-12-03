@@ -36,7 +36,8 @@ public enum LineDiffer {
         from oldText: DiffText, to newText: DiffText, options: LineDiffOptions, budget: DiffBudget
     ) throws -> LineDiff {
         try budget.check()
-        let lines = InternedLines(old: oldText, new: newText)
+        var budget = budget
+        let lines = try InternedLines(old: oldText, new: newText, budget: &budget)
 
         var engine = DiffEngine(
             old: lines.old, new: lines.new, distinctCount: lines.distinctCount,
@@ -59,6 +60,8 @@ public enum LineDiffer {
         if lines.old.count > nextOld || lines.new.count > nextNew {
             changes.append(LineChange(old: nextOld..<lines.old.count, new: nextNew..<lines.new.count))
         }
+        // 比較の回数が確かめる間隔に届かずに終わったときも、キャンセルされた要求の結果は返さない
+        try Task.checkCancellation()
         return LineDiff(changes: changes, approximation: engine.hitCostLimit ? .costLimited : nil)
     }
 }

@@ -183,6 +183,41 @@ struct LineDifferTests {
         #expect(clock.reads == 6)
     }
 
+    /// 1 MB の行 1 つずつの、違う内容。比較の回数はほとんどが行に番号を振るところでかかる
+    private static func longLinePair() -> (DiffText, DiffText) {
+        (DiffText(bytes: [UInt8](repeating: 0x61, count: 1 << 20)),
+         DiffText(bytes: [UInt8](repeating: 0x62, count: 1 << 20)))
+    }
+
+    @Test(arguments: algorithms)
+    func timeoutWhileInterningLongLines(algorithm: DiffAlgorithm) async throws {
+        let (old, new) = Self.longLinePair()
+        // 1 回目（0 秒）で期限を 1.5 秒と決め、2 回目（1 秒）は始める前、3 回目（2 秒）は行を読んでいる途中
+        let clock = SteppingClock(step: .seconds(1))
+        let result = try await LineDiffer.diff(
+            from: old, to: new,
+            options: LineDiffOptions(algorithm: algorithm, timeLimit: .milliseconds(1500)),
+            clock: clock)
+        #expect(result == LineDiff(changes: [LineChange(old: 0..<1, new: 0..<1)], approximation: .timedOut))
+        #expect(clock.reads == 3)
+    }
+
+    @Test(arguments: algorithms)
+    func cancellationWhileInterningLongLinesThrows(algorithm: DiffAlgorithm) async throws {
+        let (old, new) = Self.longLinePair()
+        let clock = SteppingClock(step: .zero) { reads in
+            if reads == 3 {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await LineDiffer.diff(
+                from: old, to: new,
+                options: LineDiffOptions(algorithm: algorithm, timeLimit: .seconds(60)), clock: clock)
+        }
+        #expect(clock.reads == 3)
+    }
+
     @Test func noTimeoutWithoutTimeLimit() async throws {
         let old = DiffText(lines: ["a\n", "b\n"]), new = DiffText(lines: ["a\n", "c\n"])
         let clock = SteppingClock(step: .seconds(100))
