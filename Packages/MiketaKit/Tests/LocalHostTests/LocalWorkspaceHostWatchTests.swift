@@ -86,10 +86,15 @@ struct LocalWorkspaceHostWatchTests {
         })
     }
 
+    /// 始める前の履歴は流さない。監視を始める直前の書き込みは、イベント ID が振られるのが始めた後になって届くことがあるので、
+    /// 別の監視に届くのを待ち、ID が振られたことを確かめてから始める
     @Test func doesNotDeliverChangesFromBeforeWatchStarted() async throws {
         let dir = try TemporaryDirectory()
-        dir.write("before.txt")
         let host = try dir.makeHost()
+        let earlier = Collector(try await host.watchChanges(excluding: []))
+        dir.write("before.txt")
+        #expect(try await eventually { earlier.paths.contains(path("before.txt")) })
+        earlier.stop()
         let collector = Collector(try await host.watchChanges(excluding: []))
         defer { collector.stop() }
 
@@ -137,36 +142,66 @@ struct LocalWorkspaceHostWatchTests {
             let changes = workTreeChanges(in: range)
             return changes.items.union(changes.subtrees).allSatisfy { $0.components.first != ".git" }
         }
-        /// 目印を書き、`start` 以降の作業ツリーの系統に出るまで待って、それまでに届いた数を返す。FSEvents は起きた順に届け、
-        /// まとめは作業ツリーの変化より前に記録した .repository を先に流すので（設計 3.5）、目印が出た時点で、それより前の
-        /// 操作による通知はすべて届いている
-        func settle(_ marker: String, since start: Int) async throws -> Int {
-            dir.write(marker)
-            #expect(try await eventually {
-                workTreeChanges(in: start..<collector.elements.count).scope(affecting: path(marker)) != nil
-            })
+        /// ルートの見直し（通知の欠落、監視を始める前の準備の通知）が混ざったか。混ざった区間は名前ごとの分類を確かめられない
+        func hasRootRescan(in range: Range<Int>) -> Bool { workTreeChanges(in: range).subtrees.contains(.root) }
+
+        /// 目印を書き、目印そのものの通知（.item）が届くまで待って、それまでに届いた数を返す。FSEvents は起きた順に届け、
+        /// 変化の流れは作業ツリーの変化より前に記録した .repository を先に流すので（設計 3.5）、目印が届いた時点で、それより
+        /// 前の操作による通知はすべて届いている。目印がルートの見直しに吸収されたら区切りにならないので、新しい目印を書き直す
+        var markerCount = 0
+        func settle() async throws -> Int {
+            for _ in 0..<5 {
+                markerCount += 1
+                let marker = "marker\(markerCount).txt"
+                let from = collector.elements.count
+                dir.write(marker)
+                var arrived = false
+                _ = try await eventually {
+                    let changes = workTreeChanges(in: from..<collector.elements.count)
+                    arrived = changes.items.contains(path(marker))
+                    return arrived || changes.subtrees.contains(.root)
+                }
+                if arrived { return collector.elements.count }
+            }
+            Issue.record("区切りの目印が届かない")
             return collector.elements.count
         }
+        /// `operation` の通知を、目印で閉じた区間で受ける。ルートの見直しが混ざった試行は合否に使わず、やり直す
+        func receiveInSegment(_ operation: (Int) throws -> Void) async throws -> Range<Int>? {
+            var start = try await settle()
+            for attempt in 0..<3 {
+                try operation(attempt)
+                let end = try await settle()
+                if !hasRootRescan(in: start..<end) { return start..<end }
+                start = end
+            }
+            Issue.record("ルートの見直しが混ざらない区間を作れない")
+            return nil
+        }
 
-        // 監視を始める前の準備（一時ディレクトリと .git を作った）の通知が、始めた後に届くことがある。ルートの配下の
-        // 見直しになり、.git にも及ぶので .repository も流れる。目印で区切り、確かめる区間から外す
-        let start = try await settle("marker0.txt", since: 0)
+        // 監視を始める前の準備（一時ディレクトリと .git を作った）の通知が、始めた後に届くことがある。最初の目印で区切り、
+        // 確かめる区間から外す（receiveInSegment が最初に目印を待つ）
 
-        // 無視する名前だけを変える区間。.repository は流れず、作業ツリーにも .git のパスは出ない
-        try runShell("""
-            echo l > .git/index.lock && rm .git/index.lock && \
-            echo o > .git/objects/ab/cdef && echo f > .git/FETCH_HEAD && echo m > .git/COMMIT_EDITMSG && \
-            mkdir -p .git/miketa && echo i > .git/miketa/index
-            """, in: dir.path)
-        let ignoredEnd = try await settle("marker1.txt", since: start)
-        #expect(!collector.elements[start..<ignoredEnd].contains(.repository))
-        #expect(workTreeChanges(in: start..<ignoredEnd).items.contains(path("marker1.txt")))
-        #expect(hasNoGitPaths(in: start..<ignoredEnd))
+        // 無視する名前だけを変える。.repository は流れず、作業ツリーにも .git のパスは出ない
+        let ignored = try await receiveInSegment { _ in
+            try runShell("""
+                echo l > .git/index.lock && rm .git/index.lock && \
+                echo o > .git/objects/ab/cdef && echo f > .git/FETCH_HEAD && echo m > .git/COMMIT_EDITMSG && \
+                mkdir -p .git/miketa && echo i > .git/miketa/index
+                """, in: dir.path)
+        }
+        if let ignored {
+            #expect(!collector.elements[ignored].contains(.repository))
+            #expect(hasNoGitPaths(in: ignored))
+        }
 
-        // .git 内の意味のある変化の区間。.repository で届き、作業ツリーには混ざらない
-        try runShell("echo 'ref: refs/heads/other' > .git/HEAD && echo x > .git/refs/new", in: dir.path)
-        let headEnd = try await settle("marker2.txt", since: ignoredEnd)
-        #expect(collector.elements[ignoredEnd..<headEnd].contains(.repository))
-        #expect(hasNoGitPaths(in: ignoredEnd..<headEnd))
+        // .git 内の意味のある変化。.repository で届き、作業ツリーには混ざらない（やり直すときは別の内容で書く）
+        let head = try await receiveInSegment { attempt in
+            try runShell("echo 'ref: refs/heads/other\(attempt)' > .git/HEAD && echo x > .git/refs/new\(attempt)", in: dir.path)
+        }
+        if let head {
+            #expect(collector.elements[head].contains(.repository))
+            #expect(hasNoGitPaths(in: head))
+        }
     }
 }
