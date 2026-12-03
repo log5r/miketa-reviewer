@@ -441,6 +441,53 @@ public enum FileTreeOrdering { public static func areInIncreasingOrder(_ lhs: St
 - Quick Look: `QLPreviewPanel` の制御は、レスポンダチェーンにいる `FileNavigatorViewController` が受ける（`acceptsPreviewPanelControl(_:)`）。項目は対象のファイル URL。パネルが開いている間の矢印キーはパネルの delegate からアウトラインに渡し、選択が変わったら `reloadData()` する。
 - アクセシビリティ: アウトラインのラベルは「ファイル」、識別子は `file-tree`。行の名前の文字の要素（`FileTreeCellView` の名前のテキストフィールドのセル）の識別子は、項目の相対パスの文字列にする（UI テストが相対パスで行を引けるように）。行のビュー（`NSTableRowView`）とセルのビュー（`NSTableCellView`）に付けた識別子は、アクセシビリティに出ない。行とセルの要素は AppKit が作る別のオブジェクト（`NSOutlineRow`、`NSTableViewCellMockElement`）で、ビューの識別子を引き継がない。セルの中の要素（名前の文字）は、そのまま子として出る（実機、macOS 27.2）。セルのビューを要素にすれば識別子は出るが、VoiceOver の階層が 1 段増えるのでしない。
 
+ファイル操作（T14。仕様 FT-02、FT-06、NFR-06）:
+
+```swift
+// WorkspaceSession に足す。ファイル操作の入口。ホストの FileManaging を呼び、パスの付け替えだけを操作の結果から行う（3.4）
+extension WorkspaceSession {
+    /// 空のファイル・フォルダを作る。名前は preferredName か、兄弟と重なれば「preferredName 2」…（FileNameRules.availableName）
+    public func createFile(preferredName: String, in directory: WorkspacePath) async throws -> WorkspacePath
+    public func createDirectory(preferredName: String, in directory: WorkspacePath) async throws -> WorkspacePath
+    /// 名前変更。名前を検証し（不正なら WorkspaceError.invalidName）、同じ名前なら何もせず nil を返す
+    public func renameItem(at path: WorkspacePath, to newName: String) async throws -> PathMove?
+    /// 名前変更と移動の共通の入口（T15 の移動もこれを使う）
+    public func moveItem(at source: WorkspacePath, to destination: WorkspacePath) async throws -> PathMove
+    /// 同じフォルダに複製する。名前は FileNameRules.duplicateName（copyWord はアプリが渡す。9 章）
+    public func duplicateItem(at path: WorkspacePath, copyWord: String) async throws -> WorkspacePath
+    /// ゴミ箱に移す（確認はしない。確認の要否はアプリが unsavedDocuments(affectedBy:) で決める）
+    public func trashItem(at path: WorkspacePath) async throws
+    /// paths（自身か配下）にかかる、未保存の変更がある開いている文書。進行中の保存を待ってから数える（NFR-06 の確認の条件）
+    public func unsavedDocuments(affectedBy paths: [WorkspacePath]) async -> [OpenDocument]
+}
+```
+
+- `moveItem` の手順: (1) 元のパス（自身か配下）を開いている文書の進行中の保存を `waitForPendingSaves(of:)` で待つ。(2) 移動先（自身か配下）を開いている別の文書（ディスク上にない古いタブ）に未保存の変更があれば、ディスクに触れずに `itemExists(destination)` を投げる。(3) ホストの `moveItem`。(4) 結果の `PathMove` で `fileTree.relocateExpandedPaths(for:)` と `documents.relocate(for:)` を呼ぶ。ツリーの形は変えず、項目は監視から届く（3.4）。
+- `OpenDocuments.relocate(for:)`（下の「開いている文書の一覧」）は、`move.relocated(_:)` が値を返す文書の `path` を付け替え、照合を予約し直す（`requestDiskCheck(_:)`）。読み込み中の文書は新しいパスで読み直す。移動先を開いていた別の文書は、未保存の変更がなければ閉じる（同じパスのタブを 2 つにしない。未保存なら上の (2) で操作が断られる）。
+- 名前の検証と名前の付け方は `FileNameRules`（3.5）。兄弟の名前はモデルのツリー（表示対象の規則で `.DS_Store` などが抜ける）でなく、ホストの `contents(ofDirectory:)` から取る。大文字小文字は `namesAreCaseSensitive(in:)` に従う。作成と複製は、検証の後に同じ名前が作られて `itemExists` になったら、名前を決め直して数回までやり直す。
+- 複数選択の対象は `WorkspacePath.outermost(_:)` で、親と子が両方あれば親だけにする（重複も除き、順序は保つ）。ホストには 1 項目ずつ渡す（3.5）。
+- ゴミ箱に移したファイルの開いているタブは、監視の経路で「ディスク上にない」状態になる（T13）。ゴミ箱のないボリュームでは `trashUnavailable` をそのまま知らせ、完全に削除する経路は作らない（暫定。11 章）。
+- 制限モード（WS-07）でもファイル操作はできる（暫定。11 章）。git の実行とエージェントのセッションに当たらないため。
+
+アプリ（`FileNavigatorViewController`。受け手はツリーのコマンドと同じ。2.1、上の表）:
+
+| コマンド | メニュー | ショートカット | セレクタ | 有効 |
+|---|---|---|---|---|
+| 新規ファイル | ファイル（先頭）とコンテキストメニュー | ⌘N | `createFile(_:)` | ツリーがレスポンダチェーンにあるとき |
+| 新規フォルダ | 同上 | ⇧⌘N（Finder と同じ） | `createFolder(_:)` | 同上 |
+| 名前を変更 | ファイルとコンテキストメニュー | なし（ツリーでは Return。FT-06） | `renameFileItem(_:)` | 対象が 1 つで、名前を編集していないとき |
+| 複製 | 同上 | ⌘D（Finder と同じ） | `duplicateFileItems(_:)` | 対象が 1 つ以上 |
+| ゴミ箱に入れる | 同上 | なし（ツリーでは ⌘⌫） | `moveFileItemsToTrash(_:)` | 対象が 1 つ以上 |
+
+- どれも、ウィンドウにシートが出ている間は無効にする（確認のシートの ⌘D「保存しない」などと重ねない）。⌘⌫ と Return はテキスト編集のキーなので、メインメニューのキー等価にせず、`FileTreeOutlineView` の `keyDown` で受ける（2.1。⌘↓ と同じ形）。
+- ファイルメニューは、先頭に「新規ファイル」「新規フォルダ」（Finder と Xcode と同じく「開く…」の前）、「クイックルック」の後に区切りを置いて「名前を変更」「複製」「ゴミ箱に入れる」。コンテキストメニューは「タブで開く」、「Finder に表示」「クイックルック」、「新規ファイル」「新規フォルダ」、「名前を変更」「複製」「ゴミ箱に入れる」、「パスをコピー」「相対パスをコピー」の順に区切る。行のない場所のコンテキストメニューは「新規ファイル」「新規フォルダ」だけで、ルートに作る。
+- 作る場所: 対象（2.5 のコマンドの対象）の先頭がフォルダ（展開できる項目）ならその中、ファイルならその親、対象がなければルート。閉じているフォルダの中に作るときは、モデルでそのフォルダを展開する。
+- 新規作成は、作ってから名前を編集する（Finder の「新規フォルダ」と同じ）。既定の名前（「名称未設定ファイル」「名称未設定フォルダ」）で作り、監視の経路でその行が届いたら、選んで名前の編集を始める。届くまでの間に利用者が選択を変えたら、編集は始めない。名前を決めてから作る形（行を仮に差し込む）は、データソースが写しから答える規則（上の「差と UI」）の外の行を作ることになるので採らない。Esc で編集をやめると、既定の名前のまま残る（Finder と同じ）。
+- 名前の編集: 標準の `NSTextField`（セルの名前の欄）をその間だけ編集できるようにし、最初の応答者にする。ファイルは拡張子を除いた部分（`FileNameRules.baseNameRange(of:isDirectory:)`）を選び、フォルダは全体を選ぶ（Finder の慣習）。Return と Tab と欄の外のクリックで確定、Esc（`cancelOperation:`）で取り消す。クリックで名前の編集は始めない（シングルクリックのプレビューと重ねない）。編集中の欄の VoiceOver のラベルは「名前」。編集中の行がモデルの更新で作り直されそうなとき（`reload`）は、その行の作り直しを編集の後に回す。行が消えたら編集をやめる。
+- 確定したら `renameItem(at:to:)` を呼び、成功したら新しいパスの行が監視から届いたときに選ぶ（Finder と同じく選んだままにする）。複製も、届いた複製の行を選ぶ。失敗（不正な名前、名前の衝突、権限など）はシートで知らせ、閉じたら入力した名前のまま編集をやり直す。
+- ゴミ箱に入れる: 確かめない（Finder と同じ）。`unsavedDocuments(affectedBy:)` が空でなければだけ、シートで確かめる（「ゴミ箱に入れる」が既定、「キャンセル」が Esc。NFR-06）。項目ごとに移し、失敗したらシートで知らせて残りをやめる。
+- 確認と失敗の知らせは `FileOperationPrompting`（アプリのプロトコル。`FileCommandEnvironment` が持つ）の裏に置き、ユニットテストは偽物を渡す。文言は `ErrorPresenter.content(forFileOperation:name:error:)`。
+
 ファイルを開く要求（T08）:
 
 ```swift
@@ -534,6 +581,10 @@ public typealias TextDocumentFactory = @MainActor (DecodedText, DiskFingerprint)
     public func recreate(_ document: OpenDocument, unrepresentableCharacters: UnrepresentableCharacterHandling) async -> DocumentSaveResult   // 「保存して作り直す」
     public func autosave(on trigger: AutosaveTrigger, policy: AutosavePolicy) async -> [DocumentSaveOutcome]
     public func waitForPendingDiskChecks() async              // 照合が落ち着くまで待つ（テスト用）
+    // 名前変更・移動（T14、T15。上の「ファイル操作」）
+    @discardableResult
+    public func relocate(for move: PathMove) -> [OpenDocument]   // 付け替えた文書を返す
+    public func documents(affectedBy paths: some Sequence<WorkspacePath>) -> [OpenDocument]   // 自身か配下を開いている文書（タブの並び順）
 }
 /// 開いている文書（タブ）。同一性がそのまま 1 つのタブ。パスが変わっても（T14 の付け替え）同じオブジェクト
 @MainActor @Observable public final class OpenDocument {
@@ -677,7 +728,7 @@ public struct AutosaveFailure: Sendable, Equatable { public let result: Document
 
 後続のタスクがつなぐ所（本タスクでは作らない）:
 
-- T14・T15（名前変更・移動）: `relocate(for move: PathMove)` を足し、`move.relocated(_:)` が値を返す文書（フォルダの名前変更では配下すべて）の `path` を付け替える。同じオブジェクトのまま `path` が変わるので、タブ、エディタ、未保存の状態、アンドゥの履歴はそのまま残り、タブのタイトルは購読で変わる。名前変更・移動の前に、対象の文書の進行中の保存を `waitForPendingSaves(of:)` で待つ（保存が元のパスに書いた後で動かす。待たずに動かすと、保存が元のパスに `itemNotFound` で失敗するか、ファイルを作り直さないので `.missing` になる）。動かしている間に始まった保存は、書く直前の `path` を使う。付け替えた文書は照合を予約し直す（内部の `requestDiskCheck(_:)`。進行中の照合は、写す前にパスの変化に気づいて新しいパスでやり直す）。付け替えの前に届いた元のパスの変化で `.missing` になっていても、新しいパスの照合で `.present` に戻る。ゴミ箱に移したファイルの文書は、監視の経路で `.missing` になる（3.5）。
+- T14・T15（名前変更・移動）: T14 で作った（上の「ファイル操作」。T15 の移動は `WorkspaceSession.moveItem(at:to:)` を通す）。`relocate(for move: PathMove)` を足し、`move.relocated(_:)` が値を返す文書（フォルダの名前変更では配下すべて）の `path` を付け替える。同じオブジェクトのまま `path` が変わるので、タブ、エディタ、未保存の状態、アンドゥの履歴はそのまま残り、タブのタイトルは購読で変わる。名前変更・移動の前に、対象の文書の進行中の保存を `waitForPendingSaves(of:)` で待つ（保存が元のパスに書いた後で動かす。待たずに動かすと、保存が元のパスに `itemNotFound` で失敗するか、ファイルを作り直さないので `.missing` になる）。動かしている間に始まった保存は、書く直前の `path` を使う。付け替えた文書は照合を予約し直す（内部の `requestDiskCheck(_:)`。進行中の照合は、写す前にパスの変化に気づいて新しいパスでやり直す）。付け替えの前に届いた元のパスの変化で `.missing` になっていても、新しいパスの照合で `.present` に戻る。ゴミ箱に移したファイルの文書は、監視の経路で `.missing` になる（3.5）。
 - T17（ハイライト）: 言語は `OpenDocument.path` から `SyntaxKit` の言語の登録で決める。`path` が変わったら決め直す。塗る先は文書の textStorage で、エディタの画面が表示範囲を先に塗る（8.1 の「シンタックスハイライトの適用」）。
 - T19（検索、行へ移動）: 検索は最初の応答者の `CodeTextView` に標準のセレクタで届く。フォーカスがエディタの外にあるときの検索と行へ移動（2.3）は、ウィンドウのコントローラが選択中のタブのエディタ（`EditorTabsViewController.selectedDocumentViewController`）へ渡す。プレビューでの置換は `didChangeText` を通るので固定になる。
 - T20（クイックオープン）: 下の「ファイル名の索引とクイックオープン」で作った。`session.requestOpen(_:)` で開き、エディタへのフォーカスは `FileOpenRequest.movesFocusToEditor` で求める。
@@ -954,6 +1005,33 @@ public struct CoalescingPolicy: Sendable { public var quietPeriod: Duration; pub
 - 複数選択の操作は、呼び出し側が 1 項目ずつ呼ぶ。ホストはまとめた操作を持たない。
 - 名前の検証（空、`/` を含む、`.` と `..`、UTF-8 で 255 バイト超、兄弟との衝突）と、複製の名前の付け方は、`WorkspaceKit` の純粋関数にする（T14）。衝突の判定は `namesAreCaseSensitive(in:)` の結果に従い、自分自身の大文字小文字だけの変更は衝突としない。複製の名前に付ける語（「のコピー」など）はユーザーに見える文字列なので、アプリが引数で渡す（9 章）。最後の判定はホストの上書きしない操作が行い、検証の後に作られたものとの衝突は `itemExists` で返る。
 
+```swift
+public enum FileNameProblem: Sendable, Hashable {
+    case empty                    // 空
+    case invalidCharacter         // "/" か NUL を含む
+    case reserved                 // "." か ".."
+    case tooLong                  // NFD の UTF-8 で 255 バイトを超える（ホストは NFD で作る）
+    case alreadyExists(String)    // 兄弟と衝突する。値はその兄弟の名前
+}
+public enum FileNameRules {
+    public static let maximumByteCount: Int    // 255
+    public static func problem(with name: String) -> FileNameProblem?           // 名前そのもの（兄弟を見ない）
+    /// original は名前変更の元の名前（新規は nil）。兄弟の中の元の名前自身とは衝突としない（大文字小文字だけの変更）
+    public static func problem(with name: String, original: String?, siblings: some Sequence<String>, caseSensitive: Bool) -> FileNameProblem?
+    public static func namesCollide(_ a: String, _ b: String, caseSensitive: Bool) -> Bool   // 正準等価。区別しないなら大文字小文字も無視
+    public static func availableName(_ name: String, isDirectory: Bool, siblings: some Sequence<String>, caseSensitive: Bool) -> String
+    public static func duplicateName(of name: String, isDirectory: Bool, copyWord: String, siblings: some Sequence<String>, caseSensitive: Bool) -> String
+    public static func baseNameRange(of name: String, isDirectory: Bool) -> Range<Int>   // 拡張子を除いた部分（UTF-16）
+}
+extension WorkspacePath {
+    public static func outermost(_ paths: some Sequence<WorkspacePath>) -> [WorkspacePath]   // 親と子が両方あれば親だけ
+}
+```
+
+- 拡張子は、ファイルの名前の最後の `.` から後ろ（`.` の前と後ろが空でないとき）。フォルダは拡張子を持たない（`.gitignore`、`a.`、フォルダの `v1.2` は全体が名前）。
+- 番号の付け方（Finder と同じ）: `availableName` は「name」が空いていればそのまま、なければ「name 2」「name 3」…（拡張子の前）。`duplicateName` は「a.txt」→「a copy.txt」→「a copy 2.txt」…。元の名前が既に「… copy」「… copy N」で終わっていれば、その番号から続ける（「a copy.txt」の複製は「a copy 2.txt」）。語と番号は半角の空白で区切る（日本語の Finder の「a のコピー.txt」と同じ形になる）。255 バイトを超えるときは拡張子の前を縮める。
+- 検証に当たらない名前は `WorkspaceError.invalidName(FileNameProblem)` で投げる（`WorkspaceSession.renameItem`）。
+
 変更イベント:
 
 - FSEvents のフラグは、作成・変更・削除・名前変更の区別に使えない。名前変更では元と先の両方のパスに `Renamed` が付き、どちらが元かは分からない。フラグは同じパスの過去の変化のものが重なり、作成済みのファイルへの追記にも `Created` が、名前変更の後の削除にも `Renamed` が付く。ディレクトリの名前変更では、配下の項目のイベントは来ない（いずれも実機）。そこで、イベントは「このパスが変わったかもしれないので見直す」という意味だけを持たせ、受け手がスタンプや存在を確かめる。外部での名前変更が削除と新規作成として扱われる（仕様 ED-04）のは、この結果である。
@@ -973,7 +1051,7 @@ public struct CoalescingPolicy: Sendable { public var quietPeriod: Duration; pub
 
 エラー（9 章）:
 
-- `WorkspaceError` にファイル系の場合を足す。値はパスと、必要なら `errno` だけにし、ユーザーに見せる文字列は持たない。`itemNotFound(WorkspacePath)`、`itemExists(WorkspacePath)`、`notADirectory(WorkspacePath)`、`notARegularFile(WorkspacePath)`、`permissionDenied(WorkspacePath)`、`fileTooLarge(WorkspacePath, size: Int64)`、`modifiedOnDisk(WorkspacePath)`、`trashUnavailable(WorkspacePath)`、`watchUnavailable`、`fileSystemFailed(WorkspacePath, errno: Int32)`（ほかの POSIX のエラー。容量不足、読み取り専用など）。
+- `WorkspaceError` にファイル系の場合を足す。値はパスと、必要なら `errno` だけにし、ユーザーに見せる文字列は持たない。`itemNotFound(WorkspacePath)`、`itemExists(WorkspacePath)`、`notADirectory(WorkspacePath)`、`notARegularFile(WorkspacePath)`、`permissionDenied(WorkspacePath)`、`fileTooLarge(WorkspacePath, size: Int64)`、`modifiedOnDisk(WorkspacePath)`、`trashUnavailable(WorkspacePath)`、`watchUnavailable`、`fileSystemFailed(WorkspacePath, errno: Int32)`（ほかの POSIX のエラー。容量不足、読み取り専用など）。T14 で `invalidName(FileNameProblem)`（名前の検証に当たらない。上の「ファイル操作」）を足した。
 - `LocalWorkspaceHost` は POSIX の `errno` と `CocoaError`（下位の POSIX のエラーを含む）を上の場合に写す。キャンセルは `CancellationError` のまま投げる。
 
 対象 OS:
@@ -2046,6 +2124,8 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 「保存して作り直す」で親のフォルダがないとき（2.5） | フォルダごと消された・移されたファイル | 暫定でフォルダを作らずに失敗を知らせる（開発者に確認） |
 | 会話の描画の性能 | ストリーミング中に Markdown を作り直す費用 | 未計測 |
 | CLI の未確認事項 | 仕様 10 章に挙げた Claude Code と Codex の未確認事項 | 実装時に確かめる |
+| ゴミ箱のないボリューム（2.5 のファイル操作） | 一部のネットワークボリュームや外部ディスクでは、ゴミ箱に移せない（`trashUnavailable`） | 暫定でシートで知らせるだけにし、完全に削除する経路は作らない（開発者に確認。計画 8.3 の G2） |
+| 制限モードのファイル操作（2.5） | 仕様 WS-07 は「ファイルの閲覧と編集だけができる」とし、作成・名前変更・削除・複製を含むかを定めない | 暫定でできるようにする（git の実行とエージェントのセッションに当たらないため。開発者に確認） |
 | フォルダの一覧の失敗（2.5） | 権限がないなどで一覧を読めなかったフォルダ（`FileTreeNode.loadError`）を、ツリーでどう見せるか | 未決（開発者に確認）。T08 では子のない展開したフォルダとして出すだけにしている |
 | 復号できないテキストファイル（8.1） | 対応するどのエンコーディングでも復号できないファイル（`.undecodable`。Latin-1 など）の見せ方 | 未決（開発者に確認）。T11 では暫定でバイナリの案内と同じ画面に専用の文言を出し、編集させない（8.1 の「エディタの画面」。分岐は `DocumentPresentation` の 1 か所） |
 | 読み込みの上限（2.5） | 巨大ファイルの扱い（ED-15、P1）までの間、開く文書のサイズの上限をどうするか | 暫定で 256 MiB（`OpenDocuments.defaultMaximumFileSize`）。超えると「大きすぎて開けません」の表示（開発者に確認） |
