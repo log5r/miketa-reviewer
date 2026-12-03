@@ -472,7 +472,7 @@ final class FileTransferTabTests {
         #expect(session.documents.documents.count == 1)
         #expect(document.hasUnsavedChanges)
         #expect(document.diskStatus == .present)
-        #expect(try #require(controller.editorTabs.documentViewController(for: document)) === documentController)
+        #expect(controller.editorTabs.documentViewController(for: document) === documentController)
         #expect(controller.selectedEditorTextView === textView)
         // アンドゥの履歴も残る（戻すと開いた時点に戻り、やり直すと編集が戻る）
         #expect(textView.undoManager === undoManager)
