@@ -166,10 +166,13 @@ final class EditorTabsUITests: XCTestCase {
         XCTAssertTrue(waitUntilSelected(tab("a.txt", in: window)))
         XCTAssertTrue(waitForValue(of: textView(in: window), toBe: "alpha"))
 
-        // 選び直したタブでは、保存したカーソルの位置（文末）に打てる
+        // 選び直したタブでは、保存したカーソルの位置（文末）に打てる。
+        // タブのクリックではフォーカスはツリーに残る（復元でもエディタへ移さない。計画 8.3 の G24）。テキストのクリックは
+        // カーソルを動かすので、キーボード（⇥ で次のキービュー）でエディタへ移してから打つ
         tab("b.txt", in: window).click()
         let restored = textView(in: window)
         XCTAssertTrue(waitForValue(of: restored, toBe: "first\nsecond"))
+        app.typeKey(.tab, modifierFlags: [])
         app.typeText("!")
         XCTAssertTrue(waitForValue(of: restored, toBe: "first\nsecond!"))
     }
