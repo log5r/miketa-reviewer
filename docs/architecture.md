@@ -96,6 +96,7 @@ let package = Package(
 - Info.plist で `CFBundleDocumentTypes` に `public.folder`（役割は Viewer）を宣言する。Dock へのドロップ（WS-01）に要る。「最近使った項目」への記録には要らない（宣言のないアプリでも記録できた。実機、T04）。
 - メインメニューはコードで組み立てる（`MainMenuBuilder`）。xib を使わない理由は次のとおり。差分がレビューしやすいこと、エージェントが安全に編集できること、コマンドの定義と同じ場所に書けることである。文字列は `String(localized:)` で String Catalog に載せる。`NSApp.windowsMenu`、`servicesMenu`、`helpMenu` を設定する。全画面やウィンドウタブなど、AppKit が自動で足す項目は重複させない。
 - コマンドはすべてセレクタで定義する。メニュー項目とツールバー項目は target を nil にしてレスポンダチェーンへ送り、有効・無効は受け手の `validateMenuItem(_:)` と `validateUserInterfaceItem(_:)` で決める。同じコマンドをメニューとツールバーで別々に実装しない。
+- アプリケーションメニューは標準の並び（「MiketaReviewer について」、区切り、「設定…」、区切り、「サービス」、区切り、隠す・ほかを隠す・すべてを表示、区切り、終了）にする。「設定…」（⌘,）は `showSettingsWindow(_:)` を target なしで送り、受け手は `AppDelegate`（T21。2.3 の「設定ウィンドウの組み立て」）。
 - メインメニューのキー等価に、テキスト編集の標準のキーバインド（⌘・⌥ と矢印、⌘⌫ など）と重なるものを使わない。メニューのキー等価はビューの `keyDown` より先に、無効な項目でもキーを消費するので、すべてのテキスト入力（フィールドエディタ、検索バー、パネルを含む）でその編集のキーが効かなくなる。そのようなキーは、対象のビューが最初の応答者のときのキー入力として扱う（例: ツリーの ⌘↓。2.5）。
 
 ### 2.2 ウィンドウとセッション
@@ -110,7 +111,8 @@ AppDelegate
 
 - アプリ全体で共有するのは `AppServices` の 4 つだけにする。グローバルなシングルトンは増やさない。ウィンドウ内の部品は `WorkspaceSession` を初期化時に受け取る。
 - 解決済みのシェル環境（4.2 の `ShellEnvironment`）は `AppServices.shellEnvironment` に持ち、`applicationWillFinishLaunching` で `start()` を呼んで取得を始める。起動はその完了を待たない。どのシェル環境を作るか（実際に取得する、アプリの環境で固定する）は `AppLaunchConfiguration.makeShellEnvironment()` が決める（10.2）。
-- 設定は `AppSettings`（`@MainActor @Observable final class`、アプリターゲット）にし、`AppServices.settings` として 1 つだけ持つ。値は `AppServices.userDefaults` に保存し、`UserDefaults.standard` を直接使わない。項目ごとに保存先のキーと既定値を持ち、読み込みと書き込みで不正な値を直す（範囲外は範囲に収める）。プロパティの `didSet` で保存する。項目を足すタスク（T13 の自動保存、T21 の外観）は、キー、`didSet` で保存するプロパティ、`init` の読み込みを足す。開いている部品は `Observations` で購読し、変更を即時に反映する（2.4）。
+- 設定は `AppSettings`（`@MainActor @Observable final class`、アプリターゲット）にし、`AppServices.settings` として 1 つだけ持つ。値は `AppServices.userDefaults` に保存し、`UserDefaults.standard` を直接使わない。項目ごとに保存先のキーと既定値を持ち、読み込みと書き込みで不正な値を直す（範囲外は範囲に収める）。プロパティの `didSet` で保存する。項目を足すタスク（T13 の自動保存、T21 の外観）は、キー、`didSet` で保存するプロパティ、`init` の読み込みを足す。開いている部品は `Observations` で購読し、変更を即時に反映する（2.4）。項目の一覧は 7.1 の「設定の項目」。
+- 外観の設定（T21）は `AppearanceController`（アプリターゲット）が `NSApp.appearance` に当てる。`AppDelegate` が持ち、`applicationWillFinishLaunching`（最初のウィンドウを出す前）で当ててから `Observations` で購読し、変わるたびに当て直す。当てる先は初期化時に関数で受け取り、ユニットテストはホストの `NSApp.appearance` を変えない偽物を渡す。
 - 同じフォルダかどうか（WS-02）は、実行中のウィンドウ同士では `URLResourceKey.fileResourceIdentifierKey` で比べる。永続化のキーには 7.1 の正規化パスを使う。
 - NSDocument は使わない。ウィンドウはフォルダに対応し、ファイルはウィンドウ内のタブである。そのため、NSDocument の「1 文書 1 ウィンドウ」のモデルと合わない。文書モデルは `WorkspaceKit` の自前の型にし、外部変更の検知（ED-04）はワークスペースのファイル監視から受ける。最近のフォルダは `NSDocumentController.shared.noteNewRecentDocumentURL(_:)` に記録する。ファイルメニューの「最近使った項目を開く」のサブメニューは自前で組み立てる（下の「最近のフォルダ」）。
 - ウィンドウの復元（WS-05、NFR-08）には AppKit の仕組み（`restorationClass`、`encodeRestorableState(with:)`）を使い、記録するのはフォルダのパスだけにする。タブやレイアウトは 7 章の永続化から読む。こうすると、システム設定の「アプリ終了時にウィンドウを閉じる」が尊重される。`applicationSupportsSecureRestorableState` は true を返す。
@@ -192,6 +194,7 @@ AppDelegate
 - 自動保存しないとき: 設定で切ったとき、そのウィンドウで閉じる確認の流れ（タブ、ウィンドウ）の最中、ウィンドウを閉じた後（`windowWillClose` の後。閉じるとメインでなくなるので、確認で「保存しない」を選んで閉じたウィンドウの文書を書かないため）、終了の流れの最中（`applicationShouldTerminate` で始まり、終了しなかったときに戻す。`WorkspaceWindowManager.isTerminating`）。確認のシートを出している間に別のアプリへ切り替えても、利用者がまだ選んでいない（「保存しない」を選ぶかもしれない）文書を書かない。自分のシートや開くパネル（`NSPanel`）ではウィンドウはメインのままなので、それだけでは自動保存しない。
 - 自動保存の結果は文書ごとに知らせる。`.saved` と `.cancelled` は知らせない。`.conflict` と `.missing` はモデルが文書の状態にし、バナー（8.1）で知らせる。そのほか（表せない文字、権限、容量など）はモデルが `OpenDocument.autosaveFailure` に入れ、そのタブのバナー（「自動保存できませんでした」と理由、ボタン「保存」）で知らせる（暫定。計画 8.3 で確認）。非アクティブのときに前面に出てこないよう、シートとアラートは使わない。文書は未保存のまま残る。
 - 利用者が求めた保存（⌘S、すべてを保存、閉じる確認の「保存」）の失敗は、T12 のとおりシートでも知らせる（求めた操作が行われなかったことを伝えるため）。`.conflict` と `.missing` はシートに加えて文書の状態とバナーにもなる（解決の操作はバナーから行う）。
+- 設定ウィンドウ（T21）との関係: 設定ウィンドウは普通の `NSWindow` なのでメインになれ、ワークスペースのウィンドウから設定ウィンドウへ移ると `windowDidResignMain` で自動保存が走る（ED-08 の「同じアプリの別のウィンドウへ移ったとき」に当たる）。
 - バナーの操作（8.1）: 「自分の変更を保持」「ディスクの内容を読み込む」はモデル（`keepLocalChanges`、`reloadFromDisk`）を直接呼ぶ。「タブを閉じる」は必ず `closeEditorTab(_:)`（未保存なら確認を出す）を通し、`OpenDocuments.close(_:)` を直接呼ばない。「保存して作り直す」と自動保存の失敗のバナーの「保存」は、ウィンドウのコントローラの保存（表せない文字の確認と失敗のシートを持つ）を通す。`DocumentViewController` はこれらを `EditorTabsViewController` の `onCloseRequest`、`onSaveRequest`、`onRecreateRequest` でウィンドウのコントローラに渡す。
 
 ### 2.3 ビューの構成
@@ -233,7 +236,7 @@ AppDelegate
 | コマンド | ショートカット | セレクタ | 受け手 | 有効・項目名 |
 |---|---|---|---|---|
 | ウインドウを閉じる | ⇧⌘W | `performClose(_:)` | キーウィンドウ（NSWindow） | AppKit の標準の検証。ワークスペースのウィンドウは `windowShouldClose(_:)` で確かめる（2.2）。⌘W の項目が「ウインドウを閉じる」と読める間は隠し（`isHidden`）、`allowsKeyEquivalentWhenHidden` で ⇧⌘W は効いたままにする（同じ名前の項目を 2 つ並べない。⌘W の項目の検証で切り替える） |
-| タブを閉じる／ウインドウを閉じる | ⌘W | `closeTabOrWindow(_:)` | `AppDelegate` | キーウィンドウがワークスペースのウィンドウで、選択中のタブがあれば「タブを閉じる」（そのタブを閉じる）。タブがなければ「ウインドウを閉じる」（`performClose(_:)` と同じ）。ほかのウィンドウ（ウェルカム、謝辞など）では「ウインドウを閉じる」で、閉じられるウィンドウのときだけ有効 |
+| タブを閉じる／ウインドウを閉じる | ⌘W | `closeTabOrWindow(_:)` | `AppDelegate` | キーウィンドウがワークスペースのウィンドウで、選択中のタブがあれば「タブを閉じる」（そのタブを閉じる）。タブがなければ「ウインドウを閉じる」（`performClose(_:)` と同じ）。ほかのウィンドウ（ウェルカム、設定、謝辞など）では「ウインドウを閉じる」で、閉じられるウィンドウのときだけ有効 |
 | 保存 | ⌘S | `saveDocument(_:)` | `WorkspaceWindowController` | 選択中のタブがテキストのとき。未保存の変更がなければ書かない |
 | すべてを保存 | ⌥⌘S（「保存」の代替。⌥ を押すと出る） | `saveAllEditorDocuments(_:)` | `WorkspaceWindowController` | そのウィンドウに未保存の文書があるとき。対象はそのウィンドウの文書（Xcode と同じくワークスペースの範囲） |
 
@@ -268,6 +271,33 @@ AppDelegate
 - 入力はウィンドウのシート（`LineJumpSheetController`。標準の `NSTextField` と `NSButton`）で受ける。見出し、行番号の欄（初期値は挿入位置の行、全体を選択）、受け付ける範囲の説明、「キャンセル」（Esc）と「移動」（既定、Return）からなる。「移動」は入力が正しいときだけ有効。HIG のシート（ウィンドウの内容に対する短い入力）に当たり、どこにフォーカスがあっても同じ位置に出て、VoiceOver でも普通のダイアログとして読める。
 - 入力の解釈は純粋関数（`LineJumpTarget.parse(_:lineCount:)`）にする。前後の空白を除き、全角の数字は半角として読む。1 以上の 10 進の整数で、文書の行数以下のときだけ受け付ける（空、数字以外、符号、小数、「行:列」は受け付けない。「行:列」は仕様にないため）。行は 1 始まりで、`LineIndex` の行（CR、LF、CRLF のどれも区切り）に当たる。
 - 移動では、その行の先頭に挿入位置を置き（選択の長さは 0）、`TextEngineAdapter.scrollToLine(_:)` で見える位置へスクロールし（表示範囲の外のレイアウトを強制しない。8.1）、エディタを最初の応答者にする。シートを出している間に行数が変わっても、最後の行に収める。
+
+設定ウィンドウの組み立て（T21。仕様 SET-01〜SET-03、ED-08、NFR-08。アプリターゲットの `MiketaReviewer/Settings/`）:
+
+```swift
+enum SettingsPane: String, CaseIterable {               // 並びがツールバーの並び。rawValue は識別子
+    case general, editor
+    var title: String { get }                            // 「一般」「エディタ」。ツールバーの項目名とウィンドウのタイトル
+    var symbolName: String { get }                       // SF Symbols
+}
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    init(settings: AppSettings, userDefaults: UserDefaults, animatesResize: Bool = true)
+    var selectedPane: SettingsPane { get set }
+    func present()                                       // 前面に出す（なければ作らない。作るのは AppDelegate）
+}
+final class SettingsTabViewController: NSTabViewController   // tabStyle = .toolbar
+```
+
+- 開き方: `AppDelegate.showSettingsWindow(_:)`（アプリケーションメニューの「設定…」、⌘,。2.1）。初めて開くときに `SettingsWindowController` を作って持ち、以後は同じウィンドウを前面に出す（ウィンドウは 1 つだけ）。閉じても破棄しない（謝辞のウィンドウと同じ）。
+- ウィンドウ: `styleMask` は `[.titled, .closable]`（大きさは変えられず、しまうボタンとズームボタンは出ない。標準の設定ウィンドウと同じ）、`toolbarStyle = .preference`、`tabbingMode = .disallowed`、`isRestorable = false`（次の起動で開き直さない。Xcode、Safari と同じ）、識別子 `settings-window`。`contentViewController` は `SettingsTabViewController`（`tabStyle = .toolbar`）で、ペインは `SettingsPane` の並びの `NSTabViewItem`（識別子は `rawValue`、ラベルは `title`、画像は `symbolName`）。ウィンドウのタイトルは、選んだペインの `title` が `NSTabViewController` の伝播（`canPropagateSelectedChildViewControllerTitle`）で入る。
+- ペインの中身は SwiftUI（`GeneralSettingsView`、`EditorSettingsView`）を `NSHostingController` で載せる。体裁は `Form` の `.columns`（左に右揃えのラベル、右にコントロール。Xcode、Safari、テキストエディットの設定ウィンドウと同じ）。値は `@Bindable` で `AppSettings` を直接読み書きする（変更は `didSet` で保存され、`Observations` で開いている部品に伝わる。2.2、8.1）。
+- 大きさ: ペインの幅はすべて同じ（`SettingsPane.contentWidth`）にし、高さは中身の理想の高さにする。`NSHostingController.sizingOptions` は空にする（`.preferredContentSize` を含めると、`NSTabViewController` がウィンドウの大きさをアニメーションなしで変える。実機、macOS 27.2）。ペインを選ぶと `SettingsTabViewController.tabView(_:didSelect:)` がウィンドウの左上を保ったまま `setFrame(_:display:animate:)` で大きさを変える。アニメーションするのは、ウィンドウが見えていて「視差効果を減らす」がオフのときだけ。中身は上端に揃え、アニメーションの間に動かない。理想の高さは、同じルートのビューを入れた計測用の `NSHostingView` の `fittingSize` で求める。
+- 最後に選んだペインと、ウィンドウの位置（`NSWindow.frameDescriptor`）は `AppServices.userDefaults` に保存し（キー `SettingsSelectedPane`、`SettingsWindowFrame`）、次に開くときに戻す（Safari、Mail、Xcode と同じく最後のペインで開く）。`setFrameAutosaveName` は `UserDefaults.standard` に書くので使わない（UI テストが利用者の設定に書かないため。10.2）。保存したペインの識別子が読めなければ「一般」で開く。
+- フォント（SET-03）: 「エディタ」のペインに今のフォントの名前と大きさを出し、「変更…」で標準のフォントパネル（`NSFontPanel`）を出す（テキストエディット、ターミナル、Xcode と同じ）。押すと `NSFontManager.shared` の `target` を設定ウィンドウのコントローラにし、今のフォントを選択として渡してパネルを出す。パネルの `changeFont(_:)` は `convert(_:)` で得たフォントを `AppSettings.editorFont` に入れる。システムの等幅フォント（名前が `.` で始まる。`.AppleSystemUIFontMonospaced-…`）を選んだときは名前を nil（システムの等幅フォント）にし、大きさだけを入れる（`.` で始まる名前は保存しない）。パネルの項目は書体、大きさ、コレクションに限る（`validModesForFontPanel(_:)`）。設定ウィンドウを閉じたら、`target` が自分なら外してパネルを閉じる。エディタの `CodeTextView` は `usesFontPanel = false` なので、パネルの変更を受けない。
+- 「一般」のペイン: 外観（ポップアップ。システム、ライト、ダーク）、自動保存（チェックボックス「ウインドウが非アクティブになったとき」と説明。計画 8.3 の G42 の暫定で 1 項目だけ）。「エディタ」のペイン: フォント、タブ幅（数の欄とステッパー。範囲外の入力は欄の書式で受け付けない）、行の折り返し（チェックボックスと、表示メニューの「行を折り返す」はそのエディタだけを切り替えることの説明）。
+- 項目のないペインは出さない。後のフェーズでは、`SettingsPane` に場合を足し（並びがツールバーの並びになる）、SwiftUI のビューを作って `SettingsPane.makeContentView` に足し、項目を `AppSettings`（7.1）に足す。差分（SET-04）と Git（SET-05）はフェーズ 2、エージェント（SET-06）はフェーズ 3、不可視文字（SET-03）はフェーズ 4 で、「エディタ」のペインに足す。
+- ほかの流れとの関係: ⌘W は `CloseCommandTarget` で設定ウィンドウが対象（`.window`）になり、項目名は「ウインドウを閉じる」、⇧⌘W の項目は隠れる（2.3）。設定ウィンドウはワークスペースのウィンドウではないので、`WorkspaceWindowManager.windowControllers`、未保存の確認と状態の保存（終了の流れ）、ウェルカムウィンドウの判定の「ワークスペースのウィンドウがある」に入らない。ウェルカムウィンドウの判定（`WelcomeWindowPolicy`）は変えない。設定ウィンドウだけが見えているときに Dock のアイコンを押すと、AppKit が渡す `hasVisibleWindows` が真なので AppKit に任せる（何も起きない。見えているウィンドウがあるときの標準の振る舞い）。起動時の判定の時点では設定ウィンドウは開いていない（復元しないため）。
+- アクセシビリティ（NFR-09）: 各コントロールのラベルはフォームのラベルの文字（SwiftUI が付ける）。ラベルの文字の外にある欄（タブ幅の数の欄とステッパー）には `accessibilityLabel` を付ける。識別子は `settings-appearance`、`settings-autosave-when-inactive`、`settings-font`、`settings-change-font`、`settings-tab-width`、`settings-wrap-lines`。キーボードだけで操作できる（フルキーボードアクセスでツールバーの項目とコントロールに移れる。フォントパネルも標準の部品）。
 
 会話の表示に SwiftUI や WKWebView を使わない理由は次のとおり。長い会話でも行の仮想化が効くこと、テキストの選択と VoiceOver を標準の挙動で得られること、ハイライタを差分ビューアと共有できることである。
 
@@ -1360,7 +1390,18 @@ public actor JSONLineChannel {
 - 書き込みは一時ファイルに書いてから置き換える（アトミック）。ウィンドウの状態は、変更をまとめて保存し、閉じるときと終了時にも保存する。
 - 保存先のルート（上の図の `MiketaReviewer/`）は、パッケージが決めずに引数で受け取る（7.2）。アプリは `~/Library/Application Support/MiketaReviewer/`、UI テストは DEBUG の起動引数 `-MiketaStateDirectory` の一時ディレクトリ、ユニットテストのホストは使い捨ての一時ディレクトリを渡す（10.2）。
 - 最近のフォルダは `NSDocumentController` が管理する。読み書きは `RecentFolderStore` で包む（2.2）。設定は UserDefaults に置く。パッケージは UserDefaults を直接読まず、設定値を引数で受け取る。
-- 自動保存の設定（T13。仕様 SET-02、7.11）: `AppSettings.autosavesWhenInactive`（キー `AutosaveWhenInactive`、既定は真）。パッケージには `AppSettings.autosavePolicy`（`AutosavePolicy`。2.5）として渡す。設定ウィンドウの UI は T21 で作る。エージェント送信前の保存の設定（フェーズ 3）を別の項目にするかは未決（計画 8.3 で確認）。
+- 設定の項目（`AppSettings`。2.2）。キーは保存先の UserDefaults のキーで、変えると以前の値が読めなくなるので変えない。不正な値は読み込みと書き込みで直す。
+
+| プロパティ | キー | 既定値 | 範囲と不正な値の扱い | 反映の経路 | 足したタスク |
+|---|---|---|---|---|---|
+| `appearance`（`AppAppearance`: `system`、`light`、`dark`） | `Appearance`（文字列） | `system` | 知らない文字列は `system` | `AppearanceController` が `NSApp.appearance` に当てる（2.2） | T21 |
+| `autosavesWhenInactive` | `AutosaveWhenInactive` | 真 | 真偽値でなければ既定 | `WorkspaceWindowController.requestAutosave()` が `autosavePolicy` として読む（2.2） | T13 |
+| `editorFont`（`EditorFont`: 名前と大きさ） | `EditorFontName`（文字列。nil ならキーを消す）、`EditorFontSize`（数） | 名前 nil（システムの等幅フォント）、大きさ `NSFont.systemFontSize` | 大きさは 6〜72 に収める（数でなければ既定）。空の名前、`.` で始まる名前、この Mac にないフォントの名前は nil にする（読み込みでは保存した名前を消さない。フォントが戻れば次の起動で使う） | `CodeTextView` が `editorSnapshot` を購読する（8.1） | T10、T21 |
+| `tabWidth` | `EditorTabWidth` | 4 | 1〜16 に収める | 同上 | T10 |
+| `wrapsLines` | `EditorWrapsLines` | 真 | 真偽値でなければ既定 | 同上。表示メニューで切り替えたエディタは除く（8.1） | T10 |
+
+- 設定ウィンドウの最後に選んだペインと位置も `AppServices.userDefaults` に置く（キー `SettingsSelectedPane`、`SettingsWindowFrame`。2.3）。設定の項目ではないので `AppSettings` には入れない。
+- 自動保存の設定（T13。仕様 SET-02、7.11）は、パッケージには `AppSettings.autosavePolicy`（`AutosavePolicy`。2.5）として渡す。エージェント送信前の保存の設定（フェーズ 3）を別の項目にするかは未決（計画 8.3 の G42）。
 - リポジトリの中には何も置かない。例外はスナップショットの隠し参照と、記録中の一時インデックスである（7.10）。
 - 状態はパスに結び付くので、フォルダが移動されると、移動先は新しいワークスペースとして扱われる。WS-11 では移動・削除を検知してウィンドウを閉じるよう案内するだけにし、状態の引き継ぎはしない。元のパスに戻せば状態も戻る。
 
@@ -1706,6 +1747,8 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 - `CodeTextView` はサブクラスなので、NSTextStorage、NSLayoutManager、NSTextContainer を組んで `init(frame:textContainer:)` で作る（`NSTextView(usingTextLayoutManager: false)` と同じ TextKit 1 の構成）。
 - 文書を開くときは `TextStorageBuffer.makeDocument(decoded:diskFingerprint:)` でバッファと `TextDocument` を作って結び付ける。バッファは textStorage の delegate になり、文字の変化だけを `bufferDidChange` に渡す。
 - 文書ごとの UndoManager（T12。`TextDocument.undoManager`）は、`CodeTextView.delegate`（`NSTextViewDelegate`）の `undoManager(for:)` で返す。`CodeTextView` 自身は `delegate` を使わない。`undoManager` プロパティの上書きでは、メニューの「取り消す」（レスポンダチェーンの `undo:`）がウィンドウの UndoManager に向かってしまう（実機）。
+- 設定の反映（T10、T21）: `CodeTextView` は `AppSettings.editorSnapshot`（フォント、タブ幅、折り返し）を `Observations` で購読し、変わった項目だけを当てる。フォントとタブ幅は文書の textStorage の体裁（属性だけ。アンドゥと行頭の表は変わらない）、入力の属性、ガターの幅に当てる。タブ幅は、タブ文字の表示幅と、インデントを判定できない文書で Tab キーが入れるスペースの数（計画 8.3 の G4）に使う。購読はエディタごとなので、すべてのウィンドウとタブのエディタに即時に伝わり、まだ作っていないタブのエディタは作るときの値で始まる。
+- 折り返しの設定と表示メニューの「行を折り返す」（計画 8.3 の G3）: メニューはそのエディタだけを切り替え（`wrapsLinesOverride`）、設定の値は変えない。設定の折り返しを変えると、メニューで切り替えていないエディタは設定に従い、切り替えたエディタはそのエディタを閉じるまで自分の状態を保つ（暫定。11 章）。新しく開くエディタは設定の値で始まる。
 - `TextEngineAdapter` の `applyHighlights(_:in:theme:)` は T17 で足した。textStorage の文字色を範囲で当てる下回り（`TextKit1EngineAdapter.applyForegroundColors(_:in:)`）は T10 で用意した。
 - ガターと現在行の強調は、表示範囲にかかる行だけの矩形を求める。`lineFragmentRect(forGlyphAt:effectiveRange:withoutAdditionalLayout:)` に true を渡す問い合わせは、レイアウトが無効になった後の古い矩形を返すことがあるので使わない（実機）。表示範囲の行に限ってレイアウトを許す。
 - ガターは `clipsToBounds = true` にし、背景の塗りも自分の境界の中に限る。macOS 14 以降の既定（`clipsToBounds = false`）では、ルーラーに渡る描画の範囲が境界を越え、塗った背景が本文とその上のタブバーを覆い隠した（行番号だけが見える。実機、macOS 27.2、T11 の UI テストで判明）。
@@ -1955,6 +1998,7 @@ struct SyntaxTheme {
 | `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピー（FT-05）などで、一般のペーストボードの代わりにその名前のペーストボードに書く。UI テストがユーザーのクリップボードに触れないため | T08 |
 
 - システムの検索ペーストボード（`NSPasteboard.Name.find`）はユーザーのすべてのアプリで共有され、`NSTextFinder` には別のペーストボードを使わせる API がない。そのため、ユニットテストは検索バーを出さず、検索・置換・「選択部分を検索に使用」を実行しない（メニューの構成、標準の検証、置換と同じ編集の経路を確かめる。ウィンドウの段で受ける経路は、検索ペーストボードに書かない「検索バーを隠す」で確かめる）。UI テストは検索バーを出す（同じ内容が書き込まれるだけ）が、検索欄と置換欄には入力しない。検索と置換の結果は手で確かめる（T19）。
+- 設定ウィンドウ（2.3）が書くもの（設定の値、最後のペイン、ウィンドウの位置）はすべて `AppServices.userDefaults` に入るので、UI テストでは `-MiketaUserDefaultsPath` のファイルに書かれる。ユニットテストは設定ウィンドウを画面に出さずに作り、大きさの変化はアニメーションなしで確かめ（`animatesResize: false`）、外観の適用（`AppearanceController`）にはホストの `NSApp.appearance` を変えない偽物を渡す。設定の変化が開いているエディタに届くことは、実時間で待たずに、メインアクターを譲る回数の上限で待って確かめる。
 - `UITestLaunch` は既定で `-MiketaTrustWorkspaces YES` を付け、信頼確認で止まらないようにする。信頼確認を確かめる UI テストだけが外す。
 - UI テストは、前回のウィンドウの状態を読まないよう `-ApplePersistenceIgnoreState YES` も渡す。AppKit の復元の保存先（`~/Library/Saved Application State/`）は差し替えられないが、この引数があると AppKit は既存の状態に触れず、新しい状態を一時的な場所に書く（AppKit の文字列「ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to …」で確認）。そのため UI テストでは AppKit の復元そのものは確かめず、再起動は起動引数で同じフォルダを開いて、レイアウトが `-MiketaStateDirectory` の状態ファイルから戻ることを確かめる。AppKit の復元は手で確かめる。また、ユーザーのログインシェルと rc を実行しないよう `-MiketaResolveShellEnvironment NO` を渡す。一時フォルダを作ってこれらの引数で起動する共通の手助けは、`MiketaReviewerUITests` の `UITestLaunch` に置く。`UITestLaunch` は `-MiketaRecentFoldersFile` を常に渡し、ユーザーの最近使った項目に記録させない。最近のフォルダから開くテストは、このファイルに一覧を書いてから起動する。
 - ユニットテストのホストとして起動されたとき（環境変数 `XCTestConfigurationFilePath` があるとき。`AppLaunchConfiguration.isUnitTestHost`）は、起動時にウィンドウやパネルを出さず（起動引数のフォルダ、ウィンドウの復元、ウェルカムウィンドウ）、UserDefaults と状態の保存先には一時ディレクトリを使い、最近のフォルダはメモリの上だけに置き（2.2）、前回のウィンドウの状態を読まず（`WorkspaceWindowRestoration` も何も復元しない）、ログインシェルを実行しない（シェル環境はアプリの環境を `init(fixed:)` で使う）。起動時の処理を足すタスクは、この判定に従う。ユニットテストが作る `WorkspaceWindowManager` と `WorkspaceStateKeeper` には、テストごとの一時ディレクトリの `StateStorage` を渡す。信頼の扱い（`WorkspaceTrustPolicy`、2.2）には、`.assumeTrusted` か、テストごとの一時ディレクトリの `WorkspaceTrustStore` と画面に出さない偽の確認を渡す（確認のシートを出さない）。
@@ -2007,6 +2051,8 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 読み込みの上限（2.5） | 巨大ファイルの扱い（ED-15、P1）までの間、開く文書のサイズの上限をどうするか | 暫定で 256 MiB（`OpenDocuments.defaultMaximumFileSize`）。超えると「大きすぎて開けません」の表示（開発者に確認） |
 | csh のシェル環境（4.2） | csh と tcsh は子プロセスに 3 以上の記述子を渡さない（実機）ので、仕様 10.8 の「専用の fd で受ける」が使えない | 暫定で標準出力を乱数の印で挟んで受ける（開発者に確認）。案はほかに、名前付きの一時ファイルへ書かせる、csh では取得せずに退避する。暫定の方法では標準出力と標準エラーがパイプなので、rc が出力を向け直さずに起動した常駐プロセスは、シェルが終わった後に書くと SIGPIPE で終わる（4.2。ほかのシェルでは `/dev/null` に向けて避けている） |
 | nu と fish のシェル環境（4.2） | 開発機に nu と fish がなく、表の引数で実際に取得できるかを確かめていない。nu の `-e` と標準入力が `/dev/null` の組み合わせ、nu と fish から起動した子プロセスに記述子 63 が渡るか | 未確認。自動のテストは偽のシェルで引数だけを確かめる |
+| 折り返しの設定の変更と、個別に切り替えたエディタ（8.1） | 表示メニューの「行を折り返す」で切り替えたエディタを、設定の折り返しを変えたときにどうするか（仕様に定めがない） | 暫定で、切り替えたエディタは閉じるまで自分の状態を保つ（開発者に確認）。案は、設定を変えたら個別の切り替えを捨てて設定に揃える |
+| 等幅でないフォント（2.3） | 標準のフォントパネルでは等幅でないフォントも選べる（SET-03 は「フォント」とだけ定める） | 暫定で、選んだフォントをそのまま使う（ターミナルと同じ。開発者に確認）。案は、等幅でないフォントを受け付けない、等幅フォントだけのポップアップにする |
 | `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 は「`LANG` などを補う」とするが、値と範囲が決まっていない | 未決（開発者に確認）。いまは補わない。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する |
 
 ---
