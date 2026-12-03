@@ -73,6 +73,36 @@ struct ThirdPartyNoticesTests {
         }
     }
 
+    /// 固定ファイルの行（id、target）。target はクエリの取り込み元の行では `-`
+    private static func lockRows() throws -> [(id: String, target: String)] {
+        let lock = try String(contentsOf: repositoryRoot.appending(path: "scripts/grammars.lock"), encoding: .utf8)
+        return lock.split(separator: "\n").compactMap { line in
+            let columns = line.split(whereSeparator: \.isWhitespace)
+            guard columns.count == 8, !columns[0].hasPrefix("#") else { return nil }
+            return (String(columns[0]), String(columns[1]))
+        }
+    }
+
+    private static func directoryNames(in relativePath: String) throws -> Set<String> {
+        let url = repositoryRoot.appending(path: relativePath, directoryHint: .isDirectory)
+        let contents = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])
+        return Set(try contents.filter { try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }
+            .map(\.lastPathComponent))
+    }
+
+    /// 取り込んだ文法の C ターゲット、同梱するクエリ、クエリの取り込み元が、どれも固定ファイルにある
+    /// （固定ファイルを通さずに取り込んだものがあると、上の検査では表記の漏れに気づけない）。
+    @Test func everyImportedGrammarAndQueryIsInTheLock() throws {
+        let rows = try Self.lockRows()
+        let grammarRows = rows.filter { $0.target != "-" }
+        #expect(try Self.directoryNames(in: "Packages/MiketaGrammars/Sources")
+            == Set(grammarRows.map(\.target) + ["MiketaGrammars"]))
+        #expect(try Self.directoryNames(in: "Packages/MiketaGrammars/Sources/MiketaGrammars/Queries")
+            == Set(grammarRows.map(\.id)))
+        #expect(try Self.directoryNames(in: "Packages/MiketaGrammars/QuerySources")
+            == Set(rows.filter { $0.target == "-" }.map(\.id)))
+    }
+
     /// 同じ項目を 2 度載せない（同じリポジトリから取り込んだ typescript と tsx など）。
     @Test func listsEachEntryOnce() throws {
         let entries = try ThirdPartyNotices.load().entries
