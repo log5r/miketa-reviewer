@@ -32,6 +32,8 @@ final class WorkspaceWindowManager {
     private let fileCommands: FileCommandEnvironment
     /// ゴミ箱に入れる操作で、ユーザーのゴミ箱の代わりに移すディレクトリ（UI テスト。設計書 10.2）。nil ならゴミ箱
     private let trashDirectory: URL?
+    /// ホストが git を実行するための設定（T34。設計書 3.5）。nil なら git を使わない（ユニットテストのマネージャ）
+    private let git: LocalGitConfiguration?
     /// 保存と閉じるときの確認（T12）。各ウィンドウに渡し、終了の前の確認にも使う。テストでは画面に出さない偽物に差し替える
     let unsavedChangesPrompter: any UnsavedChangesPrompting
     private let logger = Logger(subsystem: AppLog.subsystem, category: "App.workspace")
@@ -46,6 +48,7 @@ final class WorkspaceWindowManager {
         settings: AppSettings,
         fileCommands: FileCommandEnvironment = .live(),
         trashDirectory: URL? = nil,
+        git: LocalGitConfiguration? = nil,
         unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
         presentWindow: @escaping @MainActor (WorkspaceWindowController) -> Void = WorkspaceWindowManager.showWindow
     ) {
@@ -54,6 +57,7 @@ final class WorkspaceWindowManager {
         self.settings = settings
         self.fileCommands = fileCommands
         self.trashDirectory = trashDirectory
+        self.git = git
         self.unsavedChangesPrompter = unsavedChangesPrompter
         self.presentWindow = presentWindow
     }
@@ -92,7 +96,7 @@ final class WorkspaceWindowManager {
         }
         let host: LocalWorkspaceHost
         do {
-            host = try LocalWorkspaceHost(folder: folder.url, trashDirectory: trashDirectory)
+            host = try LocalWorkspaceHost(folder: folder.url, trashDirectory: trashDirectory, git: git)
         } catch {
             // 解決した直後に消えたか、アクセスできなくなった
             throw .unreachable(url)

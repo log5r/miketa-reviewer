@@ -15,8 +15,11 @@ final class FakeTrustPrompter: WorkspaceTrustPrompting {
     var holdsDecision = false
     /// 信頼済みに切り替える前の確認の答え
     var confirmationAnswer = true
+    /// 信頼を取り消す前の確認の答え（T34）
+    var revokeAnswer = true
     private(set) var decisionRequests: [String] = []
     private(set) var confirmationRequests: [String] = []
+    private(set) var revokeRequests: [String] = []
     private var pendingDecision: CheckedContinuation<TrustDecision?, Never>?
 
     func canPresent(on window: NSWindow) -> Bool {
@@ -32,6 +35,11 @@ final class FakeTrustPrompter: WorkspaceTrustPrompting {
     func confirmTrust(folderName: String, on window: NSWindow) async -> Bool {
         confirmationRequests.append(folderName)
         return confirmationAnswer
+    }
+
+    func confirmRevoke(folderName: String, on window: NSWindow) async -> Bool {
+        revokeRequests.append(folderName)
+        return revokeAnswer
     }
 
     func answerPendingDecision(_ decision: TrustDecision?) {
@@ -346,6 +354,12 @@ final class WorkspaceTrustTests {
         return try #require(fileMenu.items.first { $0.action == #selector(WorkspaceWindowController.trustWorkspace(_:)) })
     }
 
+    /// ファイルメニューの「フォルダの信頼を取り消す…」（T34）
+    private func revokeMenuItem() throws -> NSMenuItem {
+        let fileMenu = try #require(MainMenuBuilder(appName: "MiketaReviewer").build().menu.items[1].submenu)
+        return try #require(fileMenu.items.first { $0.action == #selector(WorkspaceWindowController.revokeWorkspaceTrust(_:)) })
+    }
+
     /// メニューの項目の有効・無効を、AppKit が決めるときと同じ受け手と方法で求める。受け手がなければ無効。
     private func validate(_ item: NSMenuItem, in window: NSWindow) throws -> Bool {
         guard let target = target(for: try #require(item.action), in: window) else { return false }
@@ -427,6 +441,94 @@ final class WorkspaceTrustTests {
         #expect(controller.session.trust == .restricted)
         #expect(await store.decision(for: try WorkspaceID(folder: folder)) == .restricted)
         #expect(try isIndicatorVisible(controller))
+    }
+
+    // MARK: - 信頼の取り消し（T34）
+
+    @Test func fileMenuHasRevokeCommandAfterTrustCommand() throws {
+        let fileMenu = try #require(MainMenuBuilder(appName: "MiketaReviewer").build().menu.items[1].submenu)
+        let trustIndex = try #require(fileMenu.items.firstIndex { $0.action == #selector(WorkspaceWindowController.trustWorkspace(_:)) })
+        let item = try revokeMenuItem()
+        #expect(fileMenu.items[trustIndex + 1] === item)
+        #expect(item.title == String(localized: "Revoke Folder Trust…"))
+        #expect(item.keyEquivalent.isEmpty)
+        #expect(item.target == nil)
+    }
+
+    /// 取り消しの項目は信頼済みのときだけ有効。「フォルダを信頼…」とは片方だけが有効になる
+    @Test func revokeMenuItemIsEnabledOnlyWhenTrusted() async throws {
+        defer { await closeAll() }
+        prompter.canPresentSheet = false
+        let controller = try await manager.openWorkspace(at: try makeFolder())
+        let window = try #require(controller.window)
+        #expect(target(for: #selector(WorkspaceWindowController.revokeWorkspaceTrust(_:)), in: window) === controller)
+
+        for decision in [TrustDecision?.none, .restricted, .trusted] {
+            if let decision {
+                try await controller.session.decideTrust(decision)
+            }
+            let trusted = decision == .trusted
+            #expect(try validate(revokeMenuItem(), in: window) == trusted)
+            #expect(try validate(trustMenuItem(), in: window) == !trusted)
+        }
+    }
+
+    /// 確認してから取り消す。記録が消え、制限モードの表示が出て、リポジトリの状態は制限モードになる
+    @Test func revokeCommandConfirmsThenRestricts() async throws {
+        defer { await closeAll() }
+        let folder = try makeFolder("Trusted")
+        try await store.record(.trusted, for: try WorkspaceID(folder: folder))
+        let controller = try await manager.openWorkspace(at: folder)
+        #expect(controller.session.isTrusted)
+        #expect(try !isIndicatorVisible(controller))
+
+        controller.revokeWorkspaceTrust(nil)
+        #expect(controller.isPresentingTrustPrompt)
+        #expect(try validate(revokeMenuItem(), in: try #require(controller.window)) == false)
+        await waitUntil { !controller.session.isTrusted }
+
+        #expect(prompter.revokeRequests == ["Trusted"])
+        #expect(controller.session.trust == .restricted)
+        #expect(await store.decision(for: try WorkspaceID(folder: folder)) == nil)
+        await waitUntil { (try? self.isIndicatorVisible(controller)) == true }
+        #expect(try isIndicatorVisible(controller))
+        await waitUntil {
+            if case .restricted = controller.session.repository.state { true } else { false }
+        }
+        if case .restricted = controller.session.repository.state {} else {
+            Issue.record("リポジトリの状態が制限モードでない: \(controller.session.repository.state)")
+        }
+        #expect(!controller.isPresentingTrustPrompt)
+    }
+
+    @Test func cancellingRevokeKeepsTrust() async throws {
+        defer { await closeAll() }
+        prompter.revokeAnswer = false
+        let folder = try makeFolder()
+        try await store.record(.trusted, for: try WorkspaceID(folder: folder))
+        let controller = try await manager.openWorkspace(at: folder)
+
+        controller.revokeWorkspaceTrust(nil)
+        await waitUntil { !controller.isPresentingTrustPrompt }
+
+        #expect(prompter.revokeRequests.count == 1)
+        #expect(controller.session.isTrusted)
+        #expect(await store.decision(for: try WorkspaceID(folder: folder)) == .trusted)
+    }
+
+    /// 取り消しの確認は「キャンセル」が既定（Return）。取り消しは既定にしない（言語によらずキーを明示する）
+    @Test func revokeAlertDefaultsToCancel() {
+        let alert = WorkspaceTrustAlert.makeRevokeAlert(folderName: "Project")
+
+        #expect(alert.messageText.contains("Project"))
+        #expect(!alert.informativeText.isEmpty)
+        #expect(alert.buttons.map(\.title) == [String(localized: "Cancel"), String(localized: "Revoke Trust")])
+        #expect(alert.buttons[0].keyEquivalent == "\r")
+        #expect(alert.buttons[1].keyEquivalent.isEmpty)
+        #expect(alert.buttons[1].hasDestructiveAction)
+        #expect(alert.buttons.map { $0.accessibilityIdentifier() } == [
+            WorkspaceTrustAlert.ButtonIdentifier.revokeCancel, WorkspaceTrustAlert.ButtonIdentifier.revoke,
+        ])
     }
 
     // MARK: - 制限モードの表示

@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import GitCLI
+import LocalHost
 import ProcessKit
 import WorkspaceKit
 
@@ -117,6 +119,21 @@ struct AppLaunchConfiguration {
     var trashDirectory: URL? {
         debugOptions.trashDirectory
     }
+
+    /// ワークスペースのホストが git を実行するための設定（T34。設計書 3.5、10.2）。
+    ///
+    /// - `-MiketaIsolateGitConfig YES`: ユーザーとシステムの git の設定を読ませない（git を実行する UI テスト）
+    /// - 設定の git のパス（SET-05）は T52 で渡す。それまでは探す（設計書 4.3）
+    func makeGitConfiguration(shellEnvironment: ShellEnvironment) -> LocalGitConfiguration {
+        var executor = GitRepositoryExecutor.Configuration()
+        if debugOptions.isolatesGitConfig {
+            executor.environmentOverrides = Self.gitConfigIsolation
+        }
+        return LocalGitConfiguration(shellEnvironment: shellEnvironment, executor: executor)
+    }
+
+    /// ユーザーとシステムの git の設定を読ませない変数（設計書 10.1、10.2）
+    static let gitConfigIsolation = ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
 
     /// 通常の起動での状態の保存先のルート。バンドル ID は仮の値なので、フォルダ名はアプリ名で固定する
     static var applicationSupportStateDirectory: URL {

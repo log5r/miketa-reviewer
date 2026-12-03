@@ -32,7 +32,7 @@ let package = Package(
         ),
         .target(
             name: "WorkspaceKit",
-            dependencies: ["DiffCore"],
+            dependencies: ["DiffCore", "GitKit"],
             swiftSettings: commonSwiftSettings
         ),
         .target(
@@ -74,7 +74,7 @@ let package = Package(
         ),
         .testTarget(
             name: "WorkspaceKitTests",
-            dependencies: ["WorkspaceKit"],
+            dependencies: ["WorkspaceKit", "GitKit"],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
@@ -89,7 +89,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LocalHostTests",
-            dependencies: ["LocalHost", "WorkspaceKit", "ProcessKit"],
+            dependencies: ["LocalHost", "WorkspaceKit", "ProcessKit", "GitCLI", "GitKit"],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(

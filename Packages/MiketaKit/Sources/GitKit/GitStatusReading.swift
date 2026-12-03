@@ -48,3 +48,9 @@ public protocol GitStatusReading: Sendable {
     /// git の一覧（仕様 NAV-01）。追跡中のファイルと、無視されていない未追跡ファイル。リポジトリ全体のパス
     func listFiles() async throws -> [RepoPath]
 }
+
+/// Git の操作の口（設計書 5.1）。ワークスペースのホストが、信頼済みのときだけ返す。
+///
+/// 領域のプロトコル（`GitIndexWriting`、`GitCommitting`、`GitBranching`、`GitRemoteOperating`）は、
+/// それぞれを作るタスクがこの合成に足す。T34 の時点では状態と内容の読み取りだけ
+public typealias GitClient = GitStatusReading

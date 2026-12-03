@@ -17,6 +17,8 @@ protocol WorkspaceTrustPrompting {
     func askForDecision(folderName: String, on window: NSWindow) async -> TrustDecision?
     /// 制限モードから信頼済みに切り替える前の確認。信頼するなら true
     func confirmTrust(folderName: String, on window: NSWindow) async -> Bool
+    /// 信頼を取り消す前の確認（T34）。取り消すなら true
+    func confirmRevoke(folderName: String, on window: NSWindow) async -> Bool
 }
 
 /// 信頼の確認を、ウィンドウのシート（`NSAlert`）で出す（設計書 2.2）。
@@ -24,6 +26,7 @@ protocol WorkspaceTrustPrompting {
 /// - 初めて開くとき: 「制限モードで開く」（既定。Return）と「信頼する」。Esc に当たるボタンは置かない
 ///   （どちらを選んでもウィンドウは開いたままで、取り消す選択肢がないため）
 /// - 信頼済みに切り替えるとき: 「信頼する」（既定。Return）と「キャンセル」（Esc）
+/// - 信頼を取り消すとき（T34）: 「キャンセル」（既定。Return）と「信頼を取り消す」。取り消しは既定にしない
 struct WorkspaceTrustAlert: WorkspaceTrustPrompting {
     /// UI テストでボタンを探すための識別子（NFR-09）
     enum ButtonIdentifier {
@@ -31,6 +34,8 @@ struct WorkspaceTrustAlert: WorkspaceTrustPrompting {
         static let trust = "trust-prompt-trust"
         static let confirmTrust = "trust-confirmation-trust"
         static let cancel = "trust-confirmation-cancel"
+        static let revoke = "trust-revoke-revoke"
+        static let revokeCancel = "trust-revoke-cancel"
     }
 
     func canPresent(on window: NSWindow) -> Bool {
@@ -45,6 +50,11 @@ struct WorkspaceTrustAlert: WorkspaceTrustPrompting {
     func confirmTrust(folderName: String, on window: NSWindow) async -> Bool {
         let response = await Self.makeConfirmationAlert(folderName: folderName).beginSheetModal(for: window)
         return response == .alertFirstButtonReturn
+    }
+
+    func confirmRevoke(folderName: String, on window: NSWindow) async -> Bool {
+        let response = await Self.makeRevokeAlert(folderName: folderName).beginSheetModal(for: window)
+        return response == .alertSecondButtonReturn
     }
 
     // MARK: - アラートの組み立て
@@ -88,6 +98,33 @@ struct WorkspaceTrustAlert: WorkspaceTrustPrompting {
         let cancel = alert.addButton(withTitle: String(localized: "Cancel", comment: "Button that closes an alert without doing anything"))
         cancel.setAccessibilityIdentifier(ButtonIdentifier.cancel)
         cancel.keyEquivalent = "\u{1b}"
+        return alert
+    }
+
+    /// 信頼を取り消す前の確認（T34。設計書 2.2）。1 つ目のボタン（既定。Return）がキャンセル、2 つ目が取り消す。
+    ///
+    /// NSAlert は 1 つ目のボタンの既定のキーを題名の言語で変える（英語の「Cancel」は Esc、日本語は Return。実機、
+    /// macOS 27）ので、キーは明示する
+    static func makeRevokeAlert(folderName: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(
+            localized: "Revoke trust in “\(folderName)”?",
+            comment: "Title of the alert shown before revoking trust in a folder. The argument is the folder name"
+        )
+        alert.informativeText = String(
+            localized: "MiketaReviewer stops running Git in this folder and returns to Restricted Mode. Git operations you already started finish first. You’ll be asked again the next time you open the folder.",
+            comment: "Explanation in the alert shown before revoking trust in a folder"
+        )
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel", comment: "Button that closes an alert without doing anything"))
+        cancel.setAccessibilityIdentifier(ButtonIdentifier.revokeCancel)
+        cancel.keyEquivalent = "\r"
+        let revoke = alert.addButton(withTitle: String(
+            localized: "Revoke Trust",
+            comment: "Button in the alert that revokes trust in a folder"
+        ))
+        revoke.setAccessibilityIdentifier(ButtonIdentifier.revoke)
+        revoke.keyEquivalent = ""
+        revoke.hasDestructiveAction = true
         return alert
     }
 

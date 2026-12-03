@@ -144,7 +144,7 @@ AppDelegate
 - 確認の前と確認中は `.undetermined` で、制限モードと同じに扱う（git を実行しない、セッションを開始しない。2.5）。シートの後ろでファイルの一覧は読む（制限モードでもできることなので）。
 - 制限モードの表示は、ツールバーの状態の表示（`WorkspaceToolbar.statusItemIdentifiers`）の項目 `restrictedMode` にする。盾の記号と「制限モード」の文字のボタンで、`trust` が `.trusted` 以外の間だけ出す（`NSToolbarItem.isHidden`）。`Observations` で `session.trust` を購読して切り替える（2.4）。
 - 信頼済みへの切り替え: ツールバーの項目と「ファイル」>「フォルダを信頼…」は、同じセレクタ `trustWorkspace(_:)`（受け手は `WorkspaceWindowController`）を送る。確認のシート（「信頼する」が既定、「キャンセル」が Esc）で信頼を選ぶと `session.decideTrust(.trusted)` を呼ぶ。項目は `trust` が `.trusted` 以外で、確認のシートを出していないときだけ有効にする。
-- 信頼の取り消し（フェーズ 2。仕様 WS-07）: 「ファイル」>「フォルダの信頼を取り消す…」がセレクタ `revokeWorkspaceTrust(_:)`（受け手は `WorkspaceWindowController`）を送る。確認のシート（「取り消す」と「キャンセル」。「キャンセル」が既定で Esc）で取り消すと、記録を消して `session.trust` を制限モードに戻す。`GitClient` は `Observations { session.trust }` で変化を受けて手放す（実行中の操作の扱いは T34 でここに書く）。項目は `trust` が `.trusted` のときだけ有効にする。「フォルダを信頼…」とは `trust` の値で片方だけが有効になる。2026-12-03 に決定。
+- 信頼の取り消し（フェーズ 2。仕様 WS-07）: 「ファイル」>「フォルダの信頼を取り消す…」がセレクタ `revokeWorkspaceTrust(_:)`（受け手は `WorkspaceWindowController`）を送る。確認のシート（「キャンセル」（既定。Return）と「信頼を取り消す」。取り消しは既定にしない。NSAlert は 1 つ目のボタンのキーを題名の言語で変えるので、キーは明示する）で取り消すと、記録を消して `session.trust` を制限モードに戻す。`GitClient` は `RepositoryModel`（2.5）が `Observations { session.trust }` で変化を受けて手放す。実行中の状態の読み取りはキャンセルする（プロセスグループごと終わる。4.1）。ユーザーが始めた書き込みの操作（ステージ、コミットなど。T35 以降）は途中で止めずに終わらせ（止めるとインデックスが中途の形で残りうるため）、その後は新しい操作を始めない。記録は `WorkspaceTrustStore.removeDecision(for:)` で消し、`trust` は `.restricted` にする（次に開くときにまた確認する）。項目は `trust` が `.trusted` のときだけ有効にする。「フォルダを信頼…」とは `trust` の値で片方だけが有効になる。2026-12-03 に決定。
 - 信頼の記録はフォルダの正規化パス（7.1。記録の API は 7.3）に結び付く。信頼したフォルダを消して同じパスに別のものを置いても、信頼済みのままにする（2026-12-03 に決定）。
 - 記録に失敗しても、そのウィンドウの状態は選んだとおりにする。失敗はログ（カテゴリ `App.trust`）に残し、ユーザーには知らせない。次に開くときに確認が出る（安全側）。
 
@@ -589,6 +589,39 @@ public func requestOpen(_ request: FileOpenRequest)              // 受け手に
 - `loadTrust()` は、初期化時に渡した `WorkspaceTrustBinding`（記録のストアと、照合に使う `WorkspaceID`）で記録を読み、`trust` を決める。記録がない、記録が読めない（7.3）ときは `.undetermined` のまま。binding が nil なら何もしない。`decideTrust(_:)` を呼んだ後に読み終えた結果は捨てる（読み込みが判定を上書きしない）。
 - `decideTrust(_:)` は、先に `trust` を変えてから、binding があれば記録する。記録に失敗したら `WorkspaceError.stateFileFailed` を投げるが、`trust` は戻さない（このセッションではユーザーの選んだとおりにし、次に開くときにまた確認する）。binding が nil のときはメモリ上だけで変える（DEBUG の `.assumeTrusted`。2.2）。
 - フェーズ 2・3 が判定を読む形: git の実行（状態の取得を含む）と `GitClient` の取得（5.1）、エージェントのセッションの開始（6.4）は、`isTrusted` が真のときだけ行う。信頼済みへの切り替えは `Observations { session.trust }` で受け、その時点で `GitClient` を得る。判定をほかの場所（`WorkspaceHost`、`TurnCoordinator`、アプリの UI）に写して持たない。
+- `revokeTrust()`（T34）は、`trust` を `.restricted` にしてから、binding があれば記録を消す（`WorkspaceTrustStore.removeDecision(for:)`）。消せなければ `WorkspaceError.stateFileFailed` を投げるが、`trust` は戻さない。
+
+リポジトリの状態（T34。仕様 GIT-01、WS-06、WS-07、NFR-03、NFR-11）:
+
+```swift
+@MainActor @Observable public final class RepositoryModel {   // WorkspaceSession.repository
+    public private(set) var state: RepositoryState
+    public private(set) var isRefreshing: Bool         // 読み込み済みの後の読み直しの最中
+    public private(set) var lastRefreshError: (any Error)?   // 最後の読み直しの失敗。状態は前の読み込み済みのまま
+    public func refresh()                              // 読み直しを頼む（読み込み済みと、使えない・リポジトリでないときのやり直し）
+}
+public enum RepositoryState: Sendable {
+    case unchecked                     // 未確認。始める前と、信頼が未確認（.undetermined）の間
+    case restricted                    // 制限モード（.restricted）。git を実行しない
+    case notRepository                 // リポジトリでない（WS-06。git init の提案）
+    case unavailable(any Error)        // git が使えない、リポジトリを読めない。理由は GitError など（9 章）
+    case loading                       // 最初の読み込みの最中
+    case loaded(RepositorySnapshot)
+}
+public struct RepositorySnapshot: Sendable {
+    public var location: RepositoryLocation
+    public var mapping: RepositoryPathMapping
+    public var status: RepositoryStatus      // includeIgnored: true（FT-03 の淡色）
+}
+```
+
+- `WorkspaceSession` が初期化時に作り、`start()` の後、監視を始めたところで（始められなかったときも）動かし始め、`close()` で止める。`Observations { session.trust }` で信頼の変化を受ける（初めの値も受ける）。`.trusted` になったら `.loading` にしてホストからリポジトリを開き（3.5 の `openGitRepository(_:)`）、状態を読む。`.trusted` 以外になったら、実行中の読み取りをキャンセルし、`GitClient` を手放して、`.unchecked` か `.restricted` にする。`isTrusted` が偽の間は、ホストの Git の口を呼ばず、git を 1 回も実行しない。
+- 監視を始められなかったとき（`watchStatus` が `.unavailable`）も、信頼済みなら開いたときに 1 回は状態を読む。その後の自動の読み直しは監視に依存する。
+- 変化の受け方: セッションは、ファイルツリーと受け手（`addChangeReceiver`）の後、索引の前に、`.workTree` と `.repository` の両方を渡す。変化は `FileChangeFeed` が既にまとめている（NFR-03）ので、モデルでは時間でまとめない。ただし、1 回のまとめで `.repository` と `.workTree` の 2 つが続けて届くので、読み直しの Task を作ってから git を呼ぶまでの間に来た要求は、その Task にまとめる（これから最新の状態を読むため）。2 つが別のメインアクターの処理で届き、間に読み取りが始まったときは、次の段落のとおりキャンセルして読み直す。読み込み済みと読み込み中なら読み直す。読み直しの途中で次の変化が来たら、実行中の読み直しをキャンセルし（古い結果は捨てる）、新しく読み直す。結果は、最後に始めた読み直しのものだけを当てる。リポジトリでないときは `.repository` の変化（`.git` ができた）でだけ開き直す。使えないときは自動ではやり直さない（`refresh()` で頼む）。
+- 変化が状態の読み取りより短い間隔で続くと、読み直しがキャンセルされ続けて状態が古いままになる。まとめの上限（`maximumDelay` 0.5 秒）より読み取りが長いリポジトリで、作業ツリーの変化が続くとき（ビルドの出力など）に起きうる。既知の限界とする（11 章）。
+- 読み直しの失敗は、読み込み済みの状態を残して `lastRefreshError` に置く。最初の読み込みの失敗は `.unavailable` にする。
+- エラー: ホストの Git の口は `GitCLI` の `GitError` をそのまま投げる（`WorkspaceKit` は型を知らない。文言にするのはアプリの `ErrorPresenter`。9 章）。`RepositoryPathMapping` を作れない（作業ツリーの根がワークスペースのルートを含まない）ときは `RepositoryError.workspaceOutsideWorkTree` にする。
+- テストは、偽のホストと偽の `GitClient`（呼ばれた回数を数える）で行う（`WorkspaceKitTests`）。
 
 開いている文書の一覧（T11。仕様 ED-01、ED-06、ED-10、FT-01、WS-05）:
 
@@ -910,7 +943,9 @@ FSEvents（latency 0.1 秒）─→ 分類（3.5）
 ```
 
 - `.git` 内の `objects/`、`*.lock`、`FETCH_HEAD`、`COMMIT_EDITMSG`、`miketa/`（スナップショットの一時インデックス）は無視する。自分の操作で再読込が繰り返されないようにするためである。
-- `MustScanSubDirs` を受けたら、そのサブツリーを走査し直す。ワークツリーでは `.git` がファイルになるので、実体の git ディレクトリも監視する。
+- `MustScanSubDirs` を受けたら、そのサブツリーを走査し直す。
+- git ディレクトリがルートの外にあるとき（ワークツリーやサブモジュールで `.git` がファイルのとき、サブフォルダを開いたとき）は、ローカルのホストがその git ディレクトリと共通の git ディレクトリも監視し、そこでの変化をルート直下の `.git` の配下のパス（`.git/<git ディレクトリからの相対パス>`）として流す（T34）。分類（3.5）はルートの `.git` と同じに扱い、`objects/` や `*.lock` を捨てる。git ディレクトリは、監視を始めるときに、ルートから上へ `.git`（ディレクトリかファイル）を探して決める。ファイルなら `gitdir: <パス>` を読み、その中の `commondir` で共通の git ディレクトリを得る。git を実行しないので、制限モードでも同じに監視する（監視は git を実行しない）。上へ探す範囲は git の既定と同じく、ファイルシステムの境界を越えない。`GIT_DIR` などの環境変数と `GIT_CEILING_DIRECTORIES` は見ない。
+- サブフォルダを開いたとき、ワークスペースの外の作業ツリーの変化は届かないので、それだけでは読み直さない（インデックスと参照の変化は git ディレクトリの監視で届く）。既知の限界とする（11 章）。
 - FSEvents に `IgnoreSelf` は付けない。アプリ自身の保存やファイル操作も含め、すべての変化をこの経路 1 本でファイルツリーと文書に反映する。例外は、アプリ内の名前変更・移動（仕様 FT-02）で開いている文書のパスを付け替えることで、これは操作の結果から行う。監視からは名前変更が削除と新規作成として届き、追従先を決められないためである（仕様 ED-04）。アプリ自身の保存を外部変更と誤認しないよう、文書モデルが書き込んだ直後の指紋を記録して照合する（8.1）。
 - 制限モード（仕様 WS-07）のワークスペースでは、`.git` 内の変化を受けても git を実行しない（5.1）。
 
@@ -945,7 +980,7 @@ public protocol FileChangeWatching: Sendable {
     func watchChanges(excluding directories: [WorkspacePath]) async throws -> AsyncStream<[FileSystemEvent]>
 }
 public typealias WorkspaceFileSystem = FileListing & FileContentAccessing & FileManaging & FileChangeWatching
-/// フェーズ 1 はファイル系だけ。GitClient を返す口（5.1）は、フェーズ 2 で領域のプロトコルとして足し、この合成に加える
+/// フェーズ 2 で Git の口（GitRepositoryOpening。T34）を足した
 public typealias WorkspaceHost = WorkspaceFileSystem
 ```
 
@@ -1031,6 +1066,32 @@ public struct CoalescingPolicy: Sendable { public var quietPeriod: Duration; pub
 - シンボリックリンク: `WorkspacePath` はリンクを解決しない論理的なパスである。FSEvents は実体のパスを返す（実機。`/var/…` を監視しても `/private/var/…` で届く）ので、`LocalWorkspaceHost` は正規化したルートを要素単位で取り除いて変換し、ルートの外のパスは捨てる。リンク先のディレクトリの中の変化は、リンク先がワークスペース内なら実体のパスで届き、外なら届かない。ホストはこの対応を取らない（11 章）。`SymbolicLinkTarget.pathInWorkspace` は、モデルが展開の循環を見つけるのに使う。
 - 開いている文書は `WorkspacePath` で識別する。アトミックな保存はファイルの識別子（inode）を変えるためである（T12）。
 - Git 層の `RepoPath`（5.2）とは別の型にする。`RepoPath` はリポジトリのルートからのバイト列で、ワークスペースのルートと一致するとは限らない（サブフォルダを開いた場合、7.12）。変換はフェーズ 2 で `WorkspaceKit` に置く（`WorkspaceKit` が `GitKit` に依存する向き。1.1）。
+
+Git の口とパスの変換（T34。5.1、仕様 WS-06、WS-07）:
+
+```swift
+public typealias WorkspaceHost = WorkspaceFileSystem & GitRepositoryOpening
+public protocol GitRepositoryOpening: Sendable {
+    /// ワークスペースのリポジトリを開く。git の実行ファイルの探索（4.3、4.4 の版の検査）と検出（5.2）を行う
+    func openGitRepository(_ access: TrustedGitAccess) async throws -> GitRepositoryAvailability
+}
+public struct TrustedGitAccess: Sendable {}   // init は WorkspaceKit の internal。RepositoryModel が信頼済みのときだけ作る
+public enum GitRepositoryAvailability: Sendable {
+    case repository(any GitClient, RepositoryLocation)
+    case notRepository
+}
+public struct RepositoryPathMapping: Sendable, Hashable {
+    public init?(workspaceRoot: URL, workTree: URL)   // どちらも realpath の形。ルートが作業ツリーの外なら nil
+    public var workspacePrefix: [String] { get }       // 作業ツリーの根からワークスペースのルートまで。一致すれば空
+    public func repoPath(for path: WorkspacePath) -> RepoPath
+    public func workspacePath(for path: RepoPath) -> WorkspacePath?   // ワークスペースの外、UTF-8 でないパスは nil
+}
+```
+
+- `TrustedGitAccess` は、`.trusted` 以外では `GitClient` を得られないことを型で保つためのものである（5.1）。初期化子が `WorkspaceKit` の internal なので、`LocalHost` もアプリも作れない。作るのは `RepositoryModel` だけで、`session.trust` が `.trusted` のときに限る。偽のホストを使うテストは `@testable import` で作る。
+- `LocalWorkspaceHost` は `init(folder:trashDirectory:git:)` で `LocalGitConfiguration`（解決済みのシェル環境の `ShellEnvironment`、設定の git のパス（SET-05）、`GitRepositoryExecutor.Configuration`）を受け取る。省くと（テストのホストなど）`openGitRepository` は `GitError.gitNotFound(nil)` を投げる。開くたびに、シェル環境を await し、`GitRepositoryExecutor.locateGit` で探して版を確かめ、`GitRepository.open(folder: rootURL, …)` で検出する。結果はキャッシュしない（`RepositoryModel` が持つ）。
+- パスの変換: `repoPath(for:)` は `workspacePrefix` とワークスペースのパスの要素を `/` でつなぎ、NFC にしてバイト列にする（macOS の git は `core.precomposeunicode` が既定で真で、パスを NFC で記録するため）。`workspacePath(for:)` は、UTF-8 として解釈できて、`workspacePrefix` の配下にあるものだけを返す。末尾の `/`（無視したディレクトリ。5.2）は除く。サブフォルダを開いたとき（K6）、ワークスペースの外の変更は `RepoPath` のまま一覧に出し、差分だけを開ける（T43）。
+- 比べるのは `realpath` の形どうしである（`rootURL` は呼び出し側が正規化する。`rev-parse --show-toplevel` も実体のパスを返す）。大文字小文字を区別しないボリュームで、両者の大文字小文字が食い違うことは考えない。
 - 手元の URL との変換は、`LocalWorkspaceHost` の具体型だけが持つ（`rootURL`、`fileURL(for:)`、`workspacePath(for:)`）。アプリはこれを Quick Look、Finder に表示、NSWorkspace、ペーストボード、パスのコピーに使う。プロトコルには入れない。絶対パスの文字列を作るときは、`URL.path` でなく、ルートのパスと相対パスの文字列をつなぐ（URL を通すと NFD になるため）。
 
 一覧:
@@ -1474,6 +1535,7 @@ public protocol GitIndexWriting: Sendable {
 }
 // GitCommitting、GitBranching、GitRemoteOperating も同じ形。fetch / pull / push は進捗の AsyncThrowingStream を返す
 public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting & GitBranching & GitRemoteOperating
+// T34 の時点では GitStatusReading だけ。領域のプロトコルを作るタスクが合成に足す
 ```
 
 - フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
@@ -2595,6 +2657,7 @@ struct SyntaxTheme {
 | `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダ（2.2）を、ユーザーの最近使った項目（`NSDocumentController`）でなく、そのファイルに読み書きする。中身はフォルダの絶対パスの JSON の配列（新しい順）。ファイルがなければ空の一覧 | T04 |
 | `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピー（FT-05）などで、一般のペーストボードの代わりにその名前のペーストボードに書く。UI テストがユーザーのクリップボードに触れないため | T08 |
 | `-MiketaTrashDirectory` | 絶対パス（ディレクトリ） | ファイルの「ゴミ箱に入れる」（T14）で、ユーザーのゴミ箱の代わりにそのディレクトリへ移す（3.5 の `LocalWorkspaceHost(folder:trashDirectory:)`）。UI テストがユーザーのゴミ箱に項目を残さないため。ゴミ箱に入れる UI テストだけが渡す | T14 |
+| `-MiketaIsolateGitConfig` | `YES` / `NO` | `YES` なら、アプリが実行する git に `GIT_CONFIG_GLOBAL=/dev/null` と `GIT_CONFIG_NOSYSTEM=1` を渡し、ユーザーとシステムの git の設定を読ませない（3.5 の `LocalGitConfiguration`、4.4 の `environmentOverrides`）。git を実行する UI テストが渡す（計画 2 の 8.2 の L3） | T34 |
 
 - システムの検索ペーストボード（`NSPasteboard.Name.find`）はユーザーのすべてのアプリで共有され、`NSTextFinder` には別のペーストボードを使わせる API がない。そのため、ユニットテストは検索バーを出さず、検索・置換・「選択部分を検索に使用」を実行しない（メニューの構成、標準の検証、置換と同じ編集の経路を確かめる。ウィンドウの段で受ける経路は、検索ペーストボードに書かない「検索バーを隠す」で確かめる）。UI テストは検索バーを出す（同じ内容が書き込まれるだけ）が、検索欄と置換欄には入力しない。検索と置換の結果は手で確かめる（T19）。
 - 設定ウィンドウ（2.3）が書くもの（設定の値、最後のペイン、ウィンドウの位置）はすべて `AppServices.userDefaults` に入るので、UI テストでは `-MiketaUserDefaultsPath` のファイルに書かれる。ユニットテストは設定ウィンドウを画面に出さずに作り、大きさの変化はアニメーションなしで確かめ（`animatesResize: false`）、外観の適用（`AppearanceController`）にはホストの `NSApp.appearance` を変えない偽物を渡す。設定の変化が開いているエディタに届くことは、実時間で待たずに、メインアクターを譲る回数の上限で待って確かめる。
@@ -2667,6 +2730,8 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 折り返しの設定の変更と、個別に切り替えたエディタ（8.1） | 表示メニューの「行を折り返す」で切り替えたエディタを、設定の折り返しを変えたときにどうするか（仕様に定めがない） | 暫定で、切り替えたエディタは閉じるまで自分の状態を保つ（開発者に確認）。案は、設定を変えたら個別の切り替えを捨てて設定に揃える |
 | 等幅でないフォント（2.3） | 標準のフォントパネルでは等幅でないフォントも選べる（SET-03 は「フォント」とだけ定める） | 暫定で、選んだフォントをそのまま使う（ターミナルと同じ。開発者に確認）。案は、等幅でないフォントを受け付けない、等幅フォントだけのポップアップにする |
 | `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 の「`LANG` などを補う」の値と範囲 | フェーズ 2 では補わない（2026-12-03 に決定。仕様 10.8 も直した）。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する。エージェントの CLI に要るかはフェーズ 3 で確かめる |
+| 状態の読み直しの飢餓（2.5 の `RepositoryModel`） | 変化が状態の読み取りより短い間隔で続くと、読み直しがキャンセルされ続け、状態が古いままになる | 既知の限界とする（T34）。案は、一定の時間を超えたらキャンセルせずに読み終えてから次を読む |
+| サブフォルダを開いたときの作業ツリーの変化（3.4） | ワークスペースの外（リポジトリの中）の作業ツリーの変化は監視に届かず、状態を読み直さない | 既知の限界とする（T34）。インデックスと参照の変化は届く |
 
 ---
 

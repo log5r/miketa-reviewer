@@ -8,7 +8,8 @@ import os
 /// 開いている文書の一覧（T11）、ファイル名の索引（T20）を持つ。外部変更の反映（T13）は、同じ変化の流れを受け取る部品として後から足す。
 ///
 /// 信頼の状態（`trust`。仕様 WS-07、設計 2.5）も持つ。git の実行（フェーズ 2）とエージェントのセッションの開始
-/// （フェーズ 3）は、`isTrusted` が真のときだけ行う。
+/// （フェーズ 3）は、`isTrusted` が真のときだけ行う。リポジトリの状態（`repository`。T34）は、信頼の状態を購読して
+/// 信頼済みの間だけ git を実行する。
 @MainActor
 @Observable
 public final class WorkspaceSession {
@@ -24,6 +25,8 @@ public final class WorkspaceSession {
     public let documents: OpenDocuments
     /// ファイル名の索引（T20、クイックオープン）。`start()` で作り始め、`close()` で止める
     public let fileIndex: FileNameIndex
+    /// リポジトリの状態（T34）。監視を始めた後に動かし始め、`close()` で止める
+    public let repository: RepositoryModel
     /// 監視の状態
     public private(set) var watchStatus: WatchStatus = .idle
     /// 信頼の状態（仕様 WS-07）。`.trusted` 以外は制限モードとして扱う
@@ -67,6 +70,7 @@ public final class WorkspaceSession {
         fileTree = FileTree(listing: host)
         documents = OpenDocuments(content: host, makeTextDocument: makeTextDocument)
         fileIndex = FileNameIndex(listing: host)
+        repository = RepositoryModel(workspaceRoot: rootURL, opener: host)
         fileOpenHandler = documents
         // 開いている文書は、ファイルツリーの次に変化を受け取る（外部変更の反映。T13、設計 2.5）
         changeReceivers = [documents]
@@ -86,6 +90,7 @@ public final class WorkspaceSession {
         fileTree.cancelLoading()
         documents.cancelLoading()
         fileIndex.stop()
+        repository.stop()
     }
 
     /// 監視を始めてからルートを読む（設計 3.5）。2 回目からは何もしない
@@ -124,6 +129,7 @@ public final class WorkspaceSession {
         fileTree.cancelLoading()
         documents.cancelLoading()
         fileIndex.stop()
+        repository.stop()
     }
 
     /// `close()` の後、監視の Task が終わるまで待つ（テスト用）
@@ -137,7 +143,8 @@ public final class WorkspaceSession {
         fileOpenHandler?.handleOpenRequest(request)
     }
 
-    /// 変化を受け取る部品を足す。ファイルツリーと開いている文書（`documents`）の後に、足した順に渡す。索引（`fileIndex`）はセッションが最後に渡す（設計 2.5、3.5）
+    /// 変化を受け取る部品を足す。ファイルツリーと開いている文書（`documents`）の後に、足した順に渡す。
+    /// その後にリポジトリの状態（`repository`）、最後に索引（`fileIndex`）にセッションが渡す（設計 2.5、3.5）
     public func addChangeReceiver(_ receiver: any WorkspaceChangeReceiving) {
         changeReceivers.append(receiver)
     }
@@ -165,15 +172,29 @@ public final class WorkspaceSession {
         try await trustBinding.store.record(decision, for: trustBinding.workspaceID)
     }
 
+    /// 信頼を取り消す（設計 2.2）。先に `trust` を `.restricted` にしてから、読み書き先があれば記録を消す。
+    ///
+    /// リポジトリの状態の読み取りはキャンセルされ、`GitClient` は手放される（`repository` が信頼の変化を受ける）。
+    /// 記録を消すので、次に開くときにまた確認する。
+    /// - Throws: `WorkspaceError.stateFileFailed`（記録を消せなかった）。そのときも `trust` は戻さない
+    public func revokeTrust() async throws {
+        hasDecidedTrust = true
+        trust = .restricted
+        guard let trustBinding else { return }
+        try await trustBinding.store.removeDecision(for: trustBinding.workspaceID)
+    }
+
     // MARK: - 監視
 
     /// 監視を始めた（`changes` が nil なら始められなかった）。ルートを読み始め、索引を作り始めて、受け取る流れを返す。
     ///
-    /// 索引は、監視を始めた後（作成中の変化を取りこぼさない）、ルートの一覧を頼んだ後に作り始める（設計 2.5）
+    /// 索引は、監視を始めた後（作成中の変化を取りこぼさない）、ルートの一覧を頼んだ後に作り始める（設計 2.5）。
+    /// リポジトリの状態も、監視を始めた後に動かし始める。監視を始められなかったときも、信頼済みなら 1 回は読む
     private func didStartWatching(_ changes: AsyncStream<WorkspaceChange>?) -> AsyncStream<WorkspaceChange>? {
         watchStatus = changes == nil ? .unavailable : .watching
         fileTree.loadRoot()
         fileIndex.build()
+        repository.start { [weak self] in self?.trust ?? .undetermined }
         return changes
     }
 
@@ -188,6 +209,7 @@ public final class WorkspaceSession {
         for receiver in changeReceivers {
             receiver.workspaceDidChange(change)
         }
+        repository.workspaceDidChange(change)
         fileIndex.workspaceDidChange(change)
     }
 }

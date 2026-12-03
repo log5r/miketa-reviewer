@@ -19,6 +19,7 @@ import os
 /// | `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダをユーザーの最近使った項目でなく、そのファイルに読み書きする |
 /// | `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピーなどで、一般のペーストボードの代わりにその名前のペーストボードに書く |
 /// | `-MiketaTrashDirectory` | 絶対パス（ディレクトリ） | ゴミ箱に入れる操作で、ユーザーのゴミ箱の代わりにそのディレクトリへ移す |
+/// | `-MiketaIsolateGitConfig` | `YES` / `NO`（既定 `NO`） | `YES` なら、アプリが実行する git にユーザーとシステムの git の設定を読ませない |
 struct DebugLaunchOptions: Equatable {
     /// `-MiketaOpenFolder`: 起動時に開くフォルダ（指定した順）
     var foldersToOpen: [URL] = []
@@ -37,6 +38,9 @@ struct DebugLaunchOptions: Equatable {
     var pasteboardName: String?
     /// `-MiketaTrashDirectory`: ゴミ箱に入れる操作（T14）で、ユーザーのゴミ箱の代わりに移すディレクトリ（設計書 3.5、10.2）
     var trashDirectory: URL?
+    /// `-MiketaIsolateGitConfig`: アプリが実行する git に `GIT_CONFIG_GLOBAL=/dev/null` と `GIT_CONFIG_NOSYSTEM=1` を渡す
+    /// （T34。設計書 10.2）
+    var isolatesGitConfig = false
 
     /// すべて既定値（何も指定しない）の起動引数。
     init() {}
@@ -108,6 +112,11 @@ struct DebugLaunchOptions: Equatable {
         "-MiketaTrashDirectory": { options, value in
             guard let url = absoluteFileURL(value, isDirectory: true) else { return false }
             options.trashDirectory = url
+            return true
+        },
+        "-MiketaIsolateGitConfig": { options, value in
+            guard let flag = boolean(value) else { return false }
+            options.isolatesGitConfig = flag
             return true
         },
     ]
