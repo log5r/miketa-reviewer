@@ -43,10 +43,11 @@ final class FileOperationsUITests: XCTestCase {
         return outline
     }
 
-    /// 相対パスの行
+    /// 相対パスの行。識別子だけで比べる（`matching(identifier:)` は値やラベルにも当たるので、「Lib/a.txt」の行も
+    /// 名前の「a.txt」で見つかってしまう）
     @MainActor
     private func row(_ path: String, in outline: XCUIElement) -> XCUIElement {
-        outline.descendants(matching: .any).matching(identifier: path).firstMatch
+        outline.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", path)).firstMatch
     }
 
     /// 開くためのフォルダに `relative` があるか
@@ -140,8 +141,8 @@ final class FileOperationsUITests: XCTestCase {
         XCTAssertTrue(file.waitForExistence(timeout: 5))
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
 
-        // 押してから少し待ち、ドラッグとして始めさせる（修飾キーなしは移動）
-        file.click(forDuration: 0.5, thenDragTo: folder)
+        // 押してから少し待ってドラッグとして始めさせ、フォルダの上でも少し止めてドロップ先が決まってから離す（修飾キーなしは移動）
+        file.click(forDuration: 0.5, thenDragTo: folder, withVelocity: .slow, thenHoldForDuration: 0.5)
 
         XCTAssertTrue(row("Lib/a.txt", in: outline).waitForExistence(timeout: 5))
         XCTAssertTrue(file.waitForNonExistence(timeout: 5))
