@@ -63,7 +63,7 @@
 | T28 | DiffCore: 行内差分 | T26 | DF-02、NFR-04 | 作業中 |
 | T29 | DiffCore: ハンクと行モデル | T26 | DF-01、DF-04、DF-05、DF-06、NFR-02 | 作業中 |
 | T30 | DiffCore: 選択からの新しい内容（IndexEdit） | T26 | DF-15、NFR-14 | 作業中 |
-| T31 | GitKit: 領域モデルとパーサ | フェーズ 1 | GIT-01、DF-17、NFR-14 | 未着手 |
+| T31 | GitKit: 領域モデルとパーサ | フェーズ 1 | GIT-01、DF-17、NFR-14 | 作業中 |
 | T32 | GitCLI: git 実行の土台 | T31 | GIT-08、NFR-04、NFR-15 | 未着手 |
 | T33 | GitCLI: 状態の読み取りと内容の取得 | T32 | GIT-01、GIT-09（判定）、DF-13、NAV-01 | 未着手 |
 | T34 | リポジトリの状態のモデルと、制限モードでの git の停止 | T33 | GIT-01、WS-06、WS-07、NFR-03、NFR-11 | 未着手 |
@@ -226,7 +226,7 @@ flowchart LR
 - 作る・変えるもの:
   - パッケージ: 新しいターゲット `GitKit` と `GitKitTests`。`MiketaCore` に足す。`DiffCore` への依存は、`DiffCore` の型を使うプロトコル（T35 の `GitIndexWriting`）を足すときに足す（設計 1.2）。
   - `GitKit`: `RepoPath`（生のバイト列と表示用の文字列。設計 5.2）、`ObjectID`、`RepositoryStatus`（ブランチ、上流、ahead/behind、項目の分類: 通常、名前変更・コピー、競合、未追跡、無視）、進行中の操作の種類（マージ、リベース、チェリーピック、revert）、インデックスの項目、参照、ツリー同士の変更（`TreeChange`）、ファイルの種類（通常、実行可能、シンボリックリンク、サブモジュール）。LFS のポインタの判定（内容を見る純粋関数）。
-  - パーサ（純粋関数。設計 5.2）: `status --porcelain=v2 -z --branch`、`ls-files -s -z`、`ls-files -z`、`for-each-ref`（区切りは `%00`）、`diff-tree -r -z -M --name-status`。
+  - パーサ（純粋関数。設計 5.2）: `status --porcelain=v2 -z --branch`、`ls-files -s -z`、`ls-files -z`、`for-each-ref`（区切りは `%00`）、`diff-tree -r -z -M`（raw 形式。モードを読むため。設計 5.2）。
   - 固定例（`Tests/GitKitTests/Fixtures/`）と、実際の git で固定例を作り直すスクリプト。
 - 完了条件:
   - ユニットテスト: UTF-8 として解釈できないパス、空白・改行・タブを含む名前、名前変更とコピー、競合のすべての種類、未追跡、無視、モードの変化、サブモジュール、ブランチの見出し（detached、最初のコミットの前、上流なし、上流が消えた）、ahead/behind、参照の一覧、ステージ番号のあるインデックスの項目、LFS のポインタの判定。壊れた入力でクラッシュせずエラーを返す。

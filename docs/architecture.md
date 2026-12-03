@@ -1360,9 +1360,111 @@ public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting 
 
 ### 5.2 パーサ
 
-- パーサは入力の `Data` から領域モデルを返す純粋関数にして、`GitKit` に置く。対象は `status --porcelain=v2 -z --branch`、`ls-files -s -z`、`for-each-ref`（区切りは `%00`）、`diff-tree -r -z -M --name-status`、`log -z`（P1）など。
+- パーサは入力の `Data` から領域モデルを返す純粋関数にして、`GitKit` に置く。対象は `status --porcelain=v2 -z --branch`、`ls-files -s -z`、`for-each-ref`（区切りは `%00`）、`diff-tree -r -z -M`（raw 形式）、`log -z`（P1）など。
 - パスは `-z` の出力をバイト列として受け取り、UTF-8 として解釈できないものも失わないように `RepoPath`（生のバイト列と表示用の文字列）で持つ。
 - テストは、実際の git から採った出力の固定例（`Tests/GitKitTests/Fixtures/`）で行う。
+
+領域モデルとパーサ（T31。仕様 GIT-01、DF-17、NFR-14）:
+
+```swift
+public struct RepoPath: Sendable, Hashable, Comparable {   // リポジトリのルートからの相対パス
+    public let bytes: [UInt8]                              // git に渡すときはこれを使う
+    public var string: String { get }                      // 表示用。UTF-8 でないバイトは U+FFFD にする
+    public var isValidUTF8: Bool { get }
+}
+public struct ObjectID: Sendable, Hashable {               // SHA-1（40 桁）か SHA-256（64 桁）の小文字の 16 進
+    public let hex: String
+    public var isZero: Bool { get }                        // 「オブジェクトがない」を表す 0 だけの値
+}
+public struct FileMode: Sendable, Hashable {               // 8 進の値（100644 など）
+    public let rawValue: UInt32
+    public var kind: FileKind? { get }                     // 000000 とツリーと未知の値は nil
+}
+public enum FileKind: Sendable, Hashable { case regular, executable, symbolicLink, submodule }
+
+public enum ChangeKind: Sendable, Hashable { case modified, typeChanged, added, deleted, renamed, copied, unmerged }
+public struct SubmoduleState: Sendable, Hashable { public var commitChanged, hasTrackedChanges, hasUntrackedChanges: Bool }
+public struct TrackedChange: Sendable, Hashable {          // porcelain v2 の「1」と「2」
+    public var path: RepoPath
+    public var originalPath: RepoPath?                     // 名前変更とコピーの元
+    public var similarity: Int?                            // 名前変更とコピーの類似度（0〜100）
+    public var staged: ChangeKind?                         // X。nil は変更なし
+    public var unstaged: ChangeKind?                       // Y
+    public var submodule: SubmoduleState?                  // サブモジュールでなければ nil
+    public var headMode, indexMode, worktreeMode: FileMode
+    public var headID, indexID: ObjectID
+}
+public enum ConflictKind: Sendable, Hashable, CaseIterable {   // XY の 7 通り
+    case bothDeleted, addedByUs, deletedByThem, addedByThem, deletedByUs, bothAdded, bothModified
+}
+public struct Conflict: Sendable, Hashable {               // porcelain v2 の「u」
+    public var path: RepoPath
+    public var kind: ConflictKind
+    public var submodule: SubmoduleState?
+    public var stageModes: [FileMode]                      // ステージ 1〜3（共通の祖先、自分、相手）
+    public var worktreeMode: FileMode
+    public var stageIDs: [ObjectID]
+}
+public enum StatusEntry: Sendable, Hashable {
+    case tracked(TrackedChange), conflict(Conflict), untracked(RepoPath), ignored(RepoPath)
+}
+public struct BranchStatus: Sendable, Hashable {
+    public enum Head: Sendable, Hashable { case branch(String), detached }
+    public var head: Head
+    public var commit: ObjectID?                           // 最初のコミットの前は nil
+    public var upstream: String?
+    public var aheadBehind: AheadBehind?                   // 上流がない、または上流が消えたときは nil
+    public var upstreamGone: Bool { get }                  // 上流を設定しているが、その参照がない
+}
+public struct AheadBehind: Sendable, Hashable { public var ahead, behind: Int }
+public struct RepositoryStatus: Sendable, Hashable {
+    public var branch: BranchStatus
+    public var entries: [StatusEntry]
+}
+public enum InProgressOperation: Sendable, Hashable, CaseIterable { case merge, rebase, cherryPick, revert }
+
+public struct IndexEntry: Sendable, Hashable { public var mode: FileMode; public var id: ObjectID; public var stage: Int; public var path: RepoPath }
+public struct Ref: Sendable, Hashable {
+    public enum Kind: Sendable, Hashable { case localBranch, remoteBranch, tag, other }
+    public enum Tracking: Sendable, Hashable { case inSync, diverged(ahead: Int, behind: Int), gone }
+    public var name: String                                // refs/heads/main など
+    public var kind: Kind { get }
+    public var shortName: String { get }                   // main、origin/main、v1.0
+    public var target: ObjectID
+    public var peeledTarget: ObjectID?                     // 注釈つきタグが指すコミット
+    public var isHead: Bool
+    public var symbolicTarget: String?                     // refs/remotes/origin/HEAD など
+    public var upstream: String?
+    public var tracking: Tracking?                         // 上流がなければ nil
+}
+public struct TreeChange: Sendable, Hashable {             // diff-tree の raw 形式の 1 項目
+    public var kind: ChangeKind
+    public var oldPath, newPath: RepoPath                  // 名前変更とコピー以外は同じ
+    public var oldMode, newMode: FileMode
+    public var oldID, newID: ObjectID
+    public var similarity: Int?
+}
+public struct LFSPointer: Sendable, Hashable { public var oid: String; public var size: Int }
+
+public enum GitParser {                                    // 入力は git の標準出力のバイト列
+    public static func status(_ data: Data) throws(GitParseError) -> RepositoryStatus
+    public static func indexEntries(_ data: Data) throws(GitParseError) -> [IndexEntry]   // ls-files -s -z
+    public static func paths(_ data: Data) throws(GitParseError) -> [RepoPath]            // ls-files -z
+    public static let refFormat: String                    // for-each-ref の --format に渡す（区切りは %00）
+    public static func refs(_ data: Data) throws(GitParseError) -> [Ref]
+    public static func treeChanges(_ data: Data) throws(GitParseError) -> [TreeChange]    // diff-tree -r -z -M
+    public static func lfsPointer(_ content: some Collection<UInt8>) -> LFSPointer?       // 内容を見て判定する
+}
+public struct GitParseError: Error, Sendable, Hashable { public var command: String; public var offset: Int; public var reason: String }
+```
+
+- パーサは入力を最後まで読み、形の合わない入力では `GitParseError` を投げる（途中までの結果は返さない）。クラッシュしない（範囲外の添字を使わない）。知らない種類の項目（新しい版の git が足したもの）もエラーにする。読み落として状態を誤って表示するより、知らせて気付けるほうがよいためである。ただし status の `#` で始まる見出しは、知らないものを読み飛ばす（git の文書が、見出しは指定に応じて増えるとしているため）。
+- 状態の取得は `status --porcelain=v2 -z --branch --untracked-files=all` にする（`--ignored` は無視したファイルを見せるときだけ足す）。名前変更とコピーの検出は git の設定（`status.renames`）に従う（SET-07）。
+- `diff-tree` は `--name-status` ではなく raw 形式にする。モードとオブジェクト ID が出るので、モードの変化、シンボリックリンク、サブモジュールのポインタの変化を判定できる（DF-17）。
+- 参照の名前（ブランチ、上流、タグ）は `String` で持つ。git の参照名は制御文字を含まない（`check-ref-format`）が、UTF-8 でないバイトは表示用と同じく置き換わる（既知の限界）。for-each-ref の 1 項目は改行で区切られ、項目の中は NUL で区切る。
+- LFS のポインタは、内容の長さが 1,024 バイト未満で、`version https://git-lfs.github.com/spec/v1` の行で始まり、`oid sha256:`（64 桁）と `size` の行を持つものとする（LFS の仕様の文書）。
+- 進行中の操作は porcelain の出力に出ないので、`GitKit` は種類の型だけを持ち、git ディレクトリのファイルによる判定は T33（`GitCLI`）で行う。バイナリの判定は `WorkspaceKit`（T09）のものを使い、`GitKit` は `WorkspaceKit` に依存しない（1.1）。
+- 固定例は `scripts/make-git-fixtures.sh` が一時ディレクトリに作ったリポジトリで実際の git を実行して書き出す（ユーザーの設定を読まない。日時と作者を固定する）。テストは書き出したものだけを読み、実行時に git を呼ばない。書き出した git の版を固定例と一緒に置く。APFS は UTF-8 でないファイル名を作れないので、そのパスはインデックスにだけ置いて作る（`update-index --cacheinfo`）。
 
 ### 5.3 インデックスへの書き込み（blob 方式）
 
@@ -1396,7 +1498,7 @@ public enum SnapshotKind: String, Sendable { case turnStart = "turn-start", turn
 - 記録の手順は次のとおり。`$GITDIR/miketa/` に本物のインデックスの複製を一時インデックスとして作り、`add -u`、未追跡ファイルの `add`、`write-tree`、`commit-tree`（親は HEAD、HEAD がなければ親なし）、`update-ref` の順に実行する。最後に一時インデックスを消す。起動時には、残っている一時インデックスを掃除する。
 - 記録と復元の git 実行に限って、次を付ける: `core.hooksPath=/dev/null`、`core.splitIndex=false`（`GIT_CONFIG_COUNT` で渡す）、作者とコミッタの名前・メール（`MiketaReviewer` / `miketa@invalid`）。LFS のフィルタのために、PATH は解決済みのものを渡す。
 - 未追跡ファイルは `ls-files -z -o --exclude-standard --exclude-from=<アプリ専用の除外>` で列挙し、サイズの上限（既定 10 MB）を超えるものと、末尾が `/` のもの（ネストしたリポジトリ）を除く。除外したファイルはコミットメッセージの trailer に書き、UI に出す。アプリ専用の除外はワークスペースの状態の中（7.1）に置き、ユーザーの `core.excludesFile` には触れない。
-- 比較はツリー同士で行う（`diff-tree -r -M -z --name-status <start> <end>`）。`git diff <snap>` は、ユーザーのインデックスを通すので不正確になり、使わない。
+- 比較はツリー同士で行う（`diff-tree -r -M -z <start> <end>`。raw 形式は 5.2）。`git diff <snap>` は、ユーザーのインデックスを通すので不正確になり、使わない。
 - 復元は次のとおり。ファイル単位は `git restore --source=<snap> --worktree -- <paths>` で行い、スナップショットにもインデックスにもないパスはゴミ箱へ移す。全体の復元では、先に `pre-restore` を記録し、その一時インデックスで `read-tree -m -u <now> <snap>^{tree}` を実行する。
 - 掃除（RV-13、P1。P0 の間は参照が溜まるだけで、掃除しない）は次のとおり。参照の削除は `update-ref --stdin` でまとめて行う。保持期間は、ターンのものが 14 日、破棄・reset・復元の前のものが 30 日である。LFS を使うリポジトリでは、どちらも 7 日にする。掃除はワークスペースを開いたときと、開いている間は 1 日 1 回行う。アプリは gc を実行しない。
 

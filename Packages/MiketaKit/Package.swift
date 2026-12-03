@@ -12,7 +12,7 @@ let package = Package(
     platforms: [.macOS("27.2"), .iOS("27.2")],
     products: [
         // 全 OS。iOS でのビルド検査はこのプロダクトだけを対象にする（設計書 1.3）
-        .library(name: "MiketaCore", targets: ["DiffCore", "WorkspaceKit", "SyntaxKit"]),
+        .library(name: "MiketaCore", targets: ["DiffCore", "GitKit", "WorkspaceKit", "SyntaxKit"]),
         // macOS 専用
         .library(name: "MiketaMac", targets: ["ProcessKit", "LocalHost"]),
     ],
@@ -24,6 +24,10 @@ let package = Package(
     targets: [
         .target(
             name: "DiffCore",
+            swiftSettings: commonSwiftSettings
+        ),
+        .target(
+            name: "GitKit",
             swiftSettings: commonSwiftSettings
         ),
         .target(
@@ -54,6 +58,12 @@ let package = Package(
         .testTarget(
             name: "DiffCoreTests",
             dependencies: ["DiffCore"],
+            resources: [.copy("Fixtures")],
+            swiftSettings: commonSwiftSettings
+        ),
+        .testTarget(
+            name: "GitKitTests",
+            dependencies: ["GitKit"],
             resources: [.copy("Fixtures")],
             swiftSettings: commonSwiftSettings
         ),
