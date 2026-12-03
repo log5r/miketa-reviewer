@@ -194,8 +194,36 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             for await paths in Observations({ tree.expandedPaths }) {
                 guard let self else { return }
                 self.stateKeeper.update { $0.fileTree = FileTreeState(expandedPaths: paths) }
+                self.stateSubscriptionDidDeliver()
             }
         }
+    }
+
+    /// 購読が写した状態を待っている条件（テスト用）
+    private var subscribedStateWaiters: [(condition: (WindowState) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
+
+    /// 状態の保存の購読（ツリーの展開状態、開いているタブ）が `stateKeeper` に写した状態が `condition` を満たすまで待つ
+    /// （テスト用の入口。設計書 7.2）。呼んだ時点で満たしていれば、すぐに返る。実時間では待たない
+    func waitForSubscribedState(where condition: @escaping (WindowState) -> Bool) async {
+        guard !condition(stateKeeper.windowState) else { return }
+        await withCheckedContinuation { continuation in
+            subscribedStateWaiters.append((condition, continuation))
+        }
+    }
+
+    /// 購読が状態を写した。満たされた待ちを返す
+    private func stateSubscriptionDidDeliver() {
+        guard !subscribedStateWaiters.isEmpty else { return }
+        let state = stateKeeper.windowState
+        var waiting: [(condition: (WindowState) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
+        for waiter in subscribedStateWaiters {
+            if waiter.condition(state) {
+                waiter.continuation.resume()
+            } else {
+                waiting.append(waiter)
+            }
+        }
+        subscribedStateWaiters = waiting
     }
 
     /// 開いているタブを復元し、以後の変化を保存する（WS-05、設計書 7.2）。
@@ -211,6 +239,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             for await state in Observations({ documents.state }) {
                 guard let self else { return }
                 self.stateKeeper.update { $0.openDocuments = state }
+                self.stateSubscriptionDidDeliver()
             }
         }
     }

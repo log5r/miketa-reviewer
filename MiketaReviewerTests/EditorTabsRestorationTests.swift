@@ -119,6 +119,40 @@ final class EditorTabsRestorationTests {
         await close(second)
     }
 
+    /// 開く・選ぶ・固定にする・閉じるは、閉じるのを待たずに購読が状態に写す（設計書 7.2）。
+    /// 購読の配送を `waitForSubscribedState` で待ち、実時間では待たない。閉じるときの `recordCurrentState()` は通さない
+    @Test(.timeLimit(.minutes(1))) func tabChangesAreRecordedByTheSubscription() async throws {
+        let folder = try makeFolder(["a.txt": "a", "b.txt": "b"])
+        let controller = try await openWindow(folder)
+        let documents = controller.session.documents
+        /// 写した状態が、タブ（プレビューは名前の後に「*」）と選択に一致する
+        func recorded(_ tabs: [String], selected: String) -> (WindowState) -> Bool {
+            { state in
+                state.openDocuments.tabs.map { $0.path.description + ($0.isPreview ? "*" : "") } == tabs
+                    && state.openDocuments.selectedPath == WorkspacePath(selected)
+            }
+        }
+
+        let a = documents.open(path("a.txt"), presentation: .pinned)
+        await controller.waitForSubscribedState(where: recorded(["a.txt"], selected: "a.txt"))
+        let b = documents.open(path("b.txt"), presentation: .preview)
+        await controller.waitForSubscribedState(where: recorded(["a.txt", "b.txt*"], selected: "b.txt"))
+        documents.select(a)
+        await controller.waitForSubscribedState(where: recorded(["a.txt", "b.txt*"], selected: "a.txt"))
+        documents.pin(b)
+        await controller.waitForSubscribedState(where: recorded(["a.txt", "b.txt"], selected: "a.txt"))
+        documents.close(b)
+        await controller.waitForSubscribedState(where: recorded(["a.txt"], selected: "a.txt"))
+
+        // 保存するのは購読が写した状態（閉じる前にまとめて書かせる）
+        await controller.stateKeeper.flush()
+        let saved = await stateFile(for: folder).load().value.openDocuments
+        #expect(saved.tabs.map(\.path) == [path("a.txt")])
+        #expect(saved.selectedPath == path("a.txt"))
+        await documents.waitForPendingLoads()
+        await close(controller)
+    }
+
     /// 復元する前の空の一覧で、保存済みのタブを上書きしない。タブがなければ空の表示
     @Test func windowWithoutTabsShowsTheEmptyState() async throws {
         let folder = try makeFolder(["a.txt": "a"])

@@ -90,7 +90,9 @@ final class FileTreeStateRestorationTests {
         #expect(await stateFile(for: folder).load().value.fileTree.expandedPaths == [path("A"), path("A/B")])
     }
 
-    @Test func expandingAndCollapsingIsSavedAndRestored() async throws {
+    /// 展開と折りたたみは、閉じるのを待たずに購読が状態に写す（設計書 7.2）。購読の配送を `waitForSubscribedState` で待ち、
+    /// 実時間では待たない
+    @Test(.timeLimit(.minutes(1))) func expandingAndCollapsingIsSavedAndRestored() async throws {
         let folder = try makeFolder(["A/B/c.txt", "D/e.txt"])
         let first = try await openWindow(folder)
         let tree = first.session.fileTree
@@ -99,9 +101,14 @@ final class FileTreeStateRestorationTests {
         tree.expand(try #require(tree.node(at: path("A/B"))))
         tree.expand(try #require(tree.node(at: path("D"))))
         await tree.waitForPendingLoads()
+        let expanded: Set = [path("A"), path("A/B"), path("D")]
+        await first.waitForSubscribedState { $0.fileTree.expandedPaths == expanded }
         tree.collapse(try #require(tree.node(at: path("D"))))
-        // 購読が変化を保存の対象に写す
-        try await waitUntil { first.stateKeeper.windowState.fileTree.expandedPaths == [path("A"), path("A/B")] }
+        // 購読が変化を保存の対象に写す。書くのは購読が写した状態（閉じるときの recordCurrentState() を通さない）
+        let collapsed: Set = [path("A"), path("A/B")]
+        await first.waitForSubscribedState { $0.fileTree.expandedPaths == collapsed }
+        await first.stateKeeper.flush()
+        #expect(await stateFile(for: folder).load().value.fileTree.expandedPaths == [path("A"), path("A/B")])
         await close(first)
 
         let second = try await openWindow(folder)
