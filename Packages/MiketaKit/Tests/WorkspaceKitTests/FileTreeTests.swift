@@ -40,6 +40,27 @@ struct FileTreeLoadingTests {
         #expect(source.children == nil)
     }
 
+    /// 一覧の名前（ホストが作る NFD）と形の違うパス（NFC）でも項目を引ける（T14 の作成・複製の結果の行を選ぶ）
+    @Test func nodeLookupIgnoresTheNormalizationForm() async throws {
+        let host = FakeWorkspaceHost()
+        let decomposed = "a \u{30D2}\u{309A}.txt"   // ヒ + 半濁点（NFD）
+        let composed = "a \u{30D4}.txt"              // ピ（NFC）
+        for name in ["a.txt", decomposed, "a z.txt", "A \u{30D4}.txt", "b"] {
+            host.addFile(name)
+        }
+        host.addDirectory("\u{30D5}\u{3099}")       // ブ（NFD）
+        let tree = await makeLoadedTree(host)
+
+        let node = try #require(tree.node(at: path(composed)))
+        #expect(node.name.unicodeScalars.elementsEqual(decomposed.unicodeScalars))
+        #expect(tree.node(at: path(decomposed)) === node)
+        #expect(tree.node(at: path("\u{30D6}")) != nil)
+        #expect(tree.node(at: path("a \u{30D4}\u{30D4}.txt")) == nil)
+        for name in ["a.txt", "a z.txt", "A \u{30D4}.txt", "b"] {
+            #expect(tree.node(at: path(name))?.name == name)
+        }
+    }
+
     @Test func expandingReadsOnlyThatDirectory() async throws {
         let host = FakeWorkspaceHost()
         host.addDirectory("src")

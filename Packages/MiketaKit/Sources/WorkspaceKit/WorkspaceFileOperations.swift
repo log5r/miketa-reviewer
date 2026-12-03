@@ -21,6 +21,7 @@ extension WorkspaceSession {
 
     /// 名前を変える。名前を検証し（不正なら `WorkspaceError.invalidName`）、同じ名前なら何もせず nil を返す。
     /// 大文字小文字を区別しないボリュームでも、大文字小文字だけの変更はできる
+    @discardableResult
     public func renameItem(at path: WorkspacePath, to newName: String) async throws -> PathMove? {
         guard let parent = path.parent else { throw WorkspaceError.permissionDenied(path) }
         guard newName != path.name else { return nil }

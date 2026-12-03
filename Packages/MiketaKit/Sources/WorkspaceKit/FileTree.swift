@@ -219,6 +219,21 @@ public final class FileTree: WorkspaceChangeReceiving {
     private func child(named name: String, in directory: FileTreeNode) -> FileTreeNode? {
         guard let children = directory.children else { return nil }
         let names = directory.childNames
+        // 並び（localizedStandardCompare）は正準等価な形（NFC と NFD）で位置が違う。一覧の名前の形が探す名前と違っても
+        // 見つかるよう、そのまま、NFD、NFC の順に探す（ホストは NFD で作り、アプリが組み立てる名前は NFC のことが多い）
+        var tried: [String] = []
+        for candidate in [name, name.decomposedStringWithCanonicalMapping, name.precomposedStringWithCanonicalMapping]
+        where !tried.contains(where: { $0.utf8.elementsEqual(candidate.utf8) }) {
+            tried.append(candidate)
+            if let index = Self.index(of: candidate, in: names) {
+                return children[index]
+            }
+        }
+        return nil
+    }
+
+    /// 並んだ `names` の中の `name` の添字（二分探索）
+    private static func index(of name: String, in names: [String]) -> Int? {
         var low = 0
         var high = names.count
         while low < high {
@@ -230,7 +245,7 @@ public final class FileTree: WorkspaceChangeReceiving {
             }
         }
         guard low < names.count, names[low] == name else { return nil }
-        return children[low]
+        return low
     }
 
     /// 読み直しを求める。読み込み中なら、終わった後にもう一度読む
