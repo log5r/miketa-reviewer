@@ -87,8 +87,9 @@ struct ChangeFeedEngineTests {
         await clock.waitForSleepers()
         clock.advance(by: .milliseconds(100))
 
-        #expect(await output.next() == .workTree(WorkspaceChangeSet([item("src/a.swift")])))
+        // 同時に期限が来たら .repository を先に流す（作業ツリーの変化が流れた時点で、それより前の .repository は流れている）
         #expect(await output.next() == .repository)
+        #expect(await output.next() == .workTree(WorkspaceChangeSet([item("src/a.swift")])))
         await engine.finish()
         #expect(await output.next() == nil)
     }
