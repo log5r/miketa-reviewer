@@ -163,6 +163,12 @@ public final class RepositoryModel {
         return try await Self.workspacePaths(of: paths, mapping: mapping)
     }
 
+    /// 内容（blob）を読む（T43。差分のタブ）。信頼済みで開けているときだけ。そうでなければ `RepositoryError.notAvailable`
+    public func readBlob(_ source: BlobSource, path: RepoPath, form: BlobForm) async throws -> Data? {
+        guard isTrustedNow, let client else { throw RepositoryError.notAvailable }
+        return try await client.readBlob(source, path: path, form: form)
+    }
+
     /// リポジトリのパスをワークスペースのパスに変える。外のパスは捨てる。メインアクターの外で動く
     @concurrent
     nonisolated private static func workspacePaths(of paths: [RepoPath], mapping: RepositoryPathMapping) async throws -> [WorkspacePath] {

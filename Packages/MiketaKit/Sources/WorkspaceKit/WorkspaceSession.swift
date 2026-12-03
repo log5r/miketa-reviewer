@@ -1,4 +1,5 @@
 import Foundation
+import GitKit
 import Observation
 import os
 
@@ -48,6 +49,8 @@ public final class WorkspaceSession {
     @ObservationIgnored private let trustBinding: WorkspaceTrustBinding?
     /// `decideTrust(_:)` を呼んだか。呼んだ後に読み終えた記録で状態を上書きしない
     @ObservationIgnored private var hasDecidedTrust = false
+    /// 差分のタブの計算（T43）。タブごとに高々 1 つ
+    @ObservationIgnored private var diffTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.session")
 
@@ -74,6 +77,7 @@ public final class WorkspaceSession {
         fileIndex = FileNameIndex(listing: host)
         repository = RepositoryModel(workspaceRoot: rootURL, opener: host, files: host)
         fileOpenHandler = documents
+        documents.diffLoader = self
         // 開いている文書は、ファイルツリーの次に変化を受け取る（外部変更の反映。T13、設計 2.5）
         changeReceivers = [documents]
     }
@@ -218,6 +222,10 @@ public final class WorkspaceSession {
     }
 
     private func repositoryStateDidChange(_ state: RepositoryState) {
+        // 差分のタブは、作業ツリーかインデックスが変わって状態を読み直すたびに計算し直す（T43）
+        if case .loading = state {} else {
+            documents.invalidateDiffs()
+        }
         switch state {
         case .loaded:
             fileIndex.listFromGit { [weak repository] in
@@ -265,4 +273,106 @@ public enum WatchStatus: Sendable, Hashable {
 @MainActor
 public protocol WorkspaceChangeReceiving: AnyObject {
     func workspaceDidChange(_ change: WorkspaceChange)
+}
+
+// MARK: - 差分のタブ（T43。設計 2.5 の「差分のタブ」）
+
+extension WorkspaceSession: DiffLoading {
+    /// 差分のタブの両側を読み、差分を計算する。前の計算は止め、古い結果は捨てる。
+    /// 計算し直しの間は前の内容を見せたままにする
+    public func loadDiff(of document: OpenDocument) {
+        guard let diff = document.diff else { return }
+        let key = ObjectIdentifier(document)
+        diffTasks.removeValue(forKey: key)?.cancel()
+        diff.generation &+= 1
+        let generation = diff.generation
+        guard case .loaded(let snapshot) = repository.state else {
+            diff.content = .failed(RepositoryError.notAvailable)
+            return
+        }
+        if diff.loadedContent == nil {
+            diff.content = .loading
+        }
+        let repoPath = snapshot.mapping.repoPath(for: document.path)
+        let entry = snapshot.status.entries.first { $0.path == repoPath }
+        let comparison = diff.comparison
+        let allowsLargeFile = diff.allowsLargeFile
+        let path = document.path
+        let repository = repository
+        let host = host
+        diffTasks[key] = Task { [weak self, weak document] in
+            let result: Result<DiffTabContent, any Error>
+            do {
+                let input = try await Self.readDiffInput(
+                    path: path, repoPath: repoPath, entry: entry, comparison: comparison,
+                    allowsLargeFile: allowsLargeFile, repository: repository, files: host
+                )
+                result = .success(try await DiffTabComputer.compute(input))
+            } catch is CancellationError {
+                return
+            } catch {
+                result = .failure(error)
+            }
+            guard let self, let document, let diff = document.diff, diff.generation == generation,
+                !document.isClosed, !Task.isCancelled
+            else { return }
+            self.diffTasks[key] = nil
+            switch result {
+            case .success(let content):
+                diff.content = .loaded(content)
+            case .failure(let error):
+                Self.logger.error("差分を計算できなかった: \(String(describing: error), privacy: .private)")
+                diff.content = .failed(error)
+            }
+        }
+    }
+
+    public func cancelDiff(of document: OpenDocument) {
+        diffTasks.removeValue(forKey: ObjectIdentifier(document))?.cancel()
+        document.diff?.generation &+= 1
+    }
+
+    /// 差分の計算が落ち着くまで待つ（テスト用）
+    public func waitForPendingDiffs() async {
+        while let (key, task) = diffTasks.first {
+            await task.value
+            if diffTasks[key] == task {
+                diffTasks[key] = nil
+            }
+        }
+    }
+
+    /// 両側の内容を読む。名前変更（`TrackedChange.originalPath`）は旧側を元のパスで読む
+    private static func readDiffInput(
+        path: WorkspacePath,
+        repoPath: RepoPath,
+        entry: StatusEntry?,
+        comparison: DiffComparison,
+        allowsLargeFile: Bool,
+        repository: RepositoryModel,
+        files: any FileContentAccessing
+    ) async throws -> DiffTabComputer.Input {
+        var oldPath = repoPath
+        if case .tracked(let change) = entry, let original = DiffTabComputer.renamedFrom(change, comparison: comparison) {
+            oldPath = original
+        }
+        let old = try await repository.readBlob(comparison.oldSource, path: oldPath, form: comparison.blobForm)
+        let new: Data? = if comparison.includesWorkingTree {
+            try await readWorkingTree(path, from: files)
+        } else {
+            try await repository.readBlob(.index, path: repoPath, form: .stored)
+        }
+        try Task.checkCancellation()
+        return DiffTabComputer.Input(old: old, new: new, entry: entry, comparison: comparison, allowsLargeFile: allowsLargeFile)
+    }
+
+    /// 作業ツリーのファイル。ない、通常のファイルでない（ディレクトリ、サブモジュール）なら nil
+    @concurrent
+    private nonisolated static func readWorkingTree(_ path: WorkspacePath, from files: any FileContentAccessing) async throws -> Data? {
+        do {
+            return try await files.readFile(at: path, maxSize: OpenDocuments.defaultMaximumFileSize).data
+        } catch WorkspaceError.itemNotFound, WorkspaceError.notARegularFile {
+            return nil
+        }
+    }
 }

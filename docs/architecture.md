@@ -872,7 +872,72 @@ public struct AutosaveFailure: Sendable, Equatable { public let result: Document
 - T17（ハイライト）: 言語は `OpenDocument.path` から `SyntaxKit` の言語の登録で決める。`path` が変わったら決め直す。塗る先は文書の textStorage で、エディタの画面が表示範囲を先に塗る（8.1 の「シンタックスハイライトの適用」）。
 - T19（検索、行へ移動）: 検索は最初の応答者の `CodeTextView` に標準のセレクタで届く。フォーカスがエディタの外にあるときの検索と行へ移動（2.3）は、ウィンドウのコントローラが選択中のタブのエディタ（`EditorTabsViewController.selectedDocumentViewController`）へ渡す。プレビューでの置換は `didChangeText` を通るので固定になる。
 - T20（クイックオープン）: 下の「ファイル名の索引とクイックオープン」で作った。`session.requestOpen(_:)` で開き、エディタへのフォーカスは `FileOpenRequest.movesFocusToEditor` で求める。
-- 差分のタブ（フェーズ 2、仕様 3.1）: 中央のタブにはエディタと差分ビューアが並ぶ。開き方はツリーと同じで、「変更」ナビゲータでのシングルクリックはプレビュータブ、ダブルクリックで固定する。プレビュータブはエディタと差分で 1 つを共有し、差分のタブはエディタのタブとは別に開く（同じファイルでも別のタブ）。差分のタブも開いていたタブとして保存し、比較対象とパスから復元する（仕様 WS-05、ED-10、DF-13。2026-12-03 に決定）。この一覧に入れるか（項目に種類を足す）、タブの並びを別の型に持ち上げるかは、T43 の前にここに書く（計画 2 の 8.2 の L7）。
+- 差分のタブ（フェーズ 2、仕様 3.1）: 中央のタブにはエディタと差分ビューアが並ぶ。開き方はツリーと同じで、「変更」ナビゲータでのシングルクリックはプレビュータブ、ダブルクリックで固定する。プレビュータブはエディタと差分で 1 つを共有し、差分のタブはエディタのタブとは別に開く（同じファイルでも別のタブ）。差分のタブも開いていたタブとして保存し、比較対象とパスから復元する（仕様 WS-05、ED-10、DF-13。2026-12-03 に決定）。この一覧に入れるか（項目に種類を足す）、タブの並びを別の型に持ち上げるかは、T43 で前者に決めた（計画 2 の 8.2 の L7。下の「差分のタブ」）。
+
+差分のタブ（T43。仕様 DF-13、DF-17、WS-05、ED-10。計画 2 の 8.1 の K4、K5、K8、K10、8.2 の L7）:
+
+```swift
+public enum OpenDocumentKind: Sendable, Hashable {
+    case file                                  // エディタのタブ
+    case diff                                  // 差分のタブ。比較対象は OpenDocument.diff が持つ
+}
+public enum DiffComparison: String, Codable, Sendable, Hashable, CaseIterable {
+    case workingTreeToIndex                    // 旧 = インデックス（作業ツリーの形）、新 = ディスク
+    case indexToHead                           // 旧 = HEAD（生の blob）、新 = インデックス（生の blob）
+    case workingTreeToHead                     // 旧 = HEAD（作業ツリーの形）、新 = ディスク
+    public static func `default`(for group: ChangeGroup) -> DiffComparison   // K5
+}
+extension OpenDocuments {
+    public weak var diffLoader: (any DiffLoading)?                  // WorkspaceSession が設定する
+    public func diffDocument(at path: WorkspacePath) -> OpenDocument?
+    @discardableResult
+    public func openDiff(_ path: WorkspacePath, comparison: DiffComparison, presentation: FileOpenRequest.Presentation) -> OpenDocument
+    public func setComparison(_ comparison: DiffComparison, of document: OpenDocument)   // タブの中での切り替え
+    public func showLargeDiff(_ document: OpenDocument)             // 「差分を表示」（K10）
+    public func invalidateDiffs()                                   // 作業ツリーかインデックスが変わった（下）
+}
+extension OpenDocument {
+    public let kind: OpenDocumentKind
+    public var diff: DiffDocument? { get }                          // kind が .diff のときだけ
+}
+@MainActor @Observable public final class DiffDocument {
+    public private(set) var comparison: DiffComparison
+    public private(set) var content: DiffDocumentContent            // .notLoaded / .loading / .loaded(DiffTabContent) / .failed(any Error)
+    public private(set) var allowsLargeFile: Bool                   // 「差分を表示」を押した（K10）
+}
+@MainActor public protocol DiffLoading: AnyObject {
+    func loadDiff(of document: OpenDocument)                        // 読み直しを始める。古い計算は止める
+    func cancelDiff(of document: OpenDocument)                      // タブを閉じた、比較対象を変えた
+}
+public struct DiffTabContent: Sendable {                           // 計算の結果。DiffTabComputer.compute がメインアクターの外で作る
+    public var body: DiffTabBody
+    public var notes: [DiffNote]                                    // 見出しの下に並べる注記（DF-17）
+}
+public enum DiffTabBody: Sendable {
+    case text(TextDiff)                 // FileDiff と、両側の表示用の行（改行を除いて復号した文字列）
+    case identical                      // 両側が同じ（変更なし）
+    case binary(oldSize: Int?, newSize: Int?)
+    case tooLarge(oldSize: Int?, newSize: Int?)    // 閾値を超えた。「差分を表示」で計算する（K10）
+    case submodule(old: ObjectID?, new: ObjectID?, workingTreeChanged: Bool)
+}
+public enum DiffNote: Sendable, Hashable {
+    case renamed(from: RepoPath, similarity: Int?)
+    case modeChanged(old: FileMode, new: FileMode)
+    case encodingDiffers(old: TextFormat, new: TextFormat)
+    case lineEndingDiffers(old: LineEnding, new: LineEnding)
+    case lfsPointer                     // 両側か片側が LFS のポインタ（実体は比べない）
+    case approximate                    // 時間切れか計算量の上限で打ち切った（DF-17、仕様 4.4）
+}
+```
+
+- 一覧（L7）: 差分のタブは `OpenDocuments.documents` に入れ、`OpenDocument.kind` で区別する。タブの並び、選択、前後のタブへの移動、閉じる、プレビュー（多くても 1 つで、エディタと差分で共有。K4）、状態の保存は、種類にかかわらず同じ規則で働く。タブの並びを別の型に持ち上げる案は、これらの規則と UI（タブバー、ウィンドウのコマンド）を作り直すことになるのでやめた。ファイルとして扱う処理（`document(at:)`、保存、自動保存、外部変更、名前変更・移動の付け替え、未保存の確認）は `.file` の文書だけを見る。差分のタブには未保存の変更がない。
+- 識別: 差分のタブはパスごとに 1 つ（エディタのタブとは別）。比較対象は同じタブの中で切り替えるので識別に含めない。開いている差分のタブを別の比較対象で開く要求は、そのタブを選んで比較対象を変える。
+- 比較対象の既定（K5）: 未ステージは作業ツリー対インデックス、ステージ済みはインデックス対 HEAD、未追跡は作業ツリー対インデックス（インデックスに項目がないので旧側は空になり、仕様の「空対作業ツリー」になる）、競合は作業ツリー対 HEAD。タブの中の切り替えでは 3 つのどれでも選べる。
+- 読み込み: 差分のタブを選んだとき（`.notLoaded` のとき）、`OpenDocuments` は内容を読まずに `diffLoader` に渡す。受け手は `WorkspaceSession` で、リポジトリの状態（`.loaded`）から状態の項目（`StatusEntry`）を引き、両側の内容を `@concurrent` の関数で読む。インデックスと HEAD は `readBlob`（作業ツリーと比べるときは `.workingTree` の形、インデックス対 HEAD は `.stored`）、作業ツリーはホストの `readFile`。名前変更（`TrackedChange.originalPath`）は、HEAD 側を元のパスで読む。リポジトリが読み込み済みでなければ `.failed(RepositoryError.notAvailable)` にし、UI は理由を出す。計算は世代の番号で古い結果を捨て、閉じたタブと比較対象を変えたタブの計算は止める（`OpenDocuments` の読み込みと同じ）。
+- 計算し直し: `RepositoryModel.state` が変わるたび（作業ツリーかインデックスの変化で状態を読み直した後）に `invalidateDiffs()` を呼ぶ。選択中の差分のタブはすぐに計算し直し、ほかの差分のタブは `.notLoaded` に戻して選ばれたときに計算する。計算し直す間は前の内容を見せたままにする（`.loading` にしない）ので、画面はちらつかない。差分ビューは、新しい内容が届いたら見ていた行の近くを保って組み立て直す（展開の状態は差分に結び付くので捨てる）。
+- 内容の振り分け（DF-17）: 両側の大きさの合計が閾値（ED-15 の暫定値。約 4MB 超）を超え、`allowsLargeFile` でなければ、読み込んだだけで差分を計算せず `.tooLarge` にする（行の数の閾値 10 万行は、行に分けた後に同じく判定する）。どちらかが `TextFileDecoder` でバイナリか復号できなければ `.binary`。どちらも読めなければ（サブモジュール、ディレクトリ）、状態の項目のモードがサブモジュールなら `.submodule`、そうでなければ両側を空とする。テキストは両側をそれぞれ復号し、行を `DiffText`（改行の単位はエンコーディングから選ぶ）と表示用の文字列に分ける。両側が同じバイト列なら `.identical`。注記は、名前変更（元のパスと類似度）、モードの変化（`headMode`／`indexMode`／`worktreeMode` のうち比べる 2 つ）、エンコーディングか BOM の違い、改行コードの違い（`LineEnding` の判定）、LFS のポインタ（`GitParser.lfsPointer`）、打ち切り（`LineDiff.approximation`）を、この順に並べる。末尾の改行の有無は差分ビューが行で示す（T42 の「改行なし」）。
+- 未保存の変更（K8）: 作業ツリー側を含む比較で、同じパスのエディタのタブに未保存の変更があれば、差分のタブにバナーで「このファイルには未保存の変更があります。差分はディスクの内容と比べています。」と出す。バナーの「比較する」（DF-19 の未保存のバッファ対ディスク）は、外部変更のバナーの「比較する」と同じ画面を使うので T51 で足す。
+- 保存（WS-05）: `OpenDocumentTabState` に `diff`（比較対象の rawValue。エディタのタブでは書かない）を足し、選択中のタブは `selectedPath` と `selectedIsDiff` で表す。同じパスでもエディタと差分のタブは別に残す。差分のタブはファイルが存在しなくても復元する（削除した変更も差分になる）。比較対象の値が読めなければ、そのタブは捨てる。
 
 ファイル名の索引とクイックオープン（T20。仕様 NAV-01、NFR-01）:
 
