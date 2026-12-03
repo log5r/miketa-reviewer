@@ -3,7 +3,7 @@ import XCTest
 
 /// ファイルツリー（FT-01、FT-04、FT-05、WS-05。設計書 2.5、7.2）。
 ///
-/// 行はアプリが相対パスを識別子にしている（`NSTableRowView` の accessibilityIdentifier）。行の種類に頼らず、
+/// 行はアプリが相対パスを識別子にしている（行の名前の文字の accessibilityIdentifier）。要素の種類に頼らず、
 /// アウトラインの子孫から識別子で探す。メニューを名前で探すので、英語で起動する。
 final class FileTreeUITests: XCTestCase {
     /// アプリの `FileNavigatorViewController.outlineAccessibilityIdentifier`
