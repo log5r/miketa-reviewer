@@ -50,6 +50,22 @@ public struct DiffText: Sendable, Hashable {
         bytes[byteRange(ofLine: line)]
     }
 
+    /// 最後の行が改行で終わるか。空のテキストは真（印を付ける行がない）
+    public var endsWithLineBreak: Bool {
+        guard let end = lineEnds.last else { return true }
+        switch unit {
+        case .byte:
+            return bytes[end - 1] == Self.lineFeed || bytes[end - 1] == Self.carriageReturn
+        case .utf16LittleEndian, .utf16BigEndian:
+            // 奇数個のバイトで終わるなら、最後の行は改行で終わらない
+            guard end.isMultiple(of: 2), end >= 2 else { return false }
+            let value = unit == .utf16LittleEndian
+                ? UInt16(bytes[end - 2]) | UInt16(bytes[end - 1]) << 8
+                : UInt16(bytes[end - 2]) << 8 | UInt16(bytes[end - 1])
+            return value == UInt16(Self.lineFeed) || value == UInt16(Self.carriageReturn)
+        }
+    }
+
     private static let lineFeed: UInt8 = 0x0A
     private static let carriageReturn: UInt8 = 0x0D
 

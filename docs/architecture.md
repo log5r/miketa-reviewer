@@ -1944,9 +1944,9 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 行モデルは `DiffCore` で組み立て、アプリは描画と操作だけを持つ。
 
 ```swift
-public struct DiffRowBuilder: Sendable {   // DiffLayout は .sideBySide / .inline
-    public func rows(for diff: FileDiff, layout: DiffLayout, context: Int,
-                     expansions: ExpansionState, comments: [CommentAnchor]) -> [DiffRow]
+public enum DiffRowBuilder {   // DiffLayout は .sideBySide / .inline。API の全体は下の「行モデル（T29）」
+    public static func rows(for diff: FileDiff, layout: DiffLayout, context: Int,
+                            expansions: DiffExpansions) -> DiffRows
 }
 ```
 
@@ -1969,6 +1969,7 @@ public struct DiffText: Sendable {
     public let bytes: [UInt8]
     public var lineCount: Int { get }
     public func byteRange(ofLine line: Int) -> Range<Int>
+    public var endsWithLineBreak: Bool { get }      // 最後の行が改行で終わるか。空なら真（T29）
 }
 
 public struct LineChange: Sendable, Hashable {     // 行番号は 0 始まり。片側が空なら追加か削除
@@ -2053,6 +2054,69 @@ public enum InlineTokenizer {   // 分割だけを測る性能テストのため
 - 抑止: 行ごとに、空白以外の文字のうち変わっていない文字の割合を類似度とし、`similarityThreshold` 未満なら nil にする。類似度は片側ずつ、吸収の前の結果で求める（吸収で類似度が下がって強調が消えることはない）。空白以外の文字がない行は、変わった箇所がなければ空の配列、あれば nil にする。追加だけ・削除だけの行は類似度が 0 なので nil になる。
 - 長さの上限: `maximumLineLength` を超える行は、1 つのトークンとして扱い（何とも一致しない）、nil にする。値は 1,000（UTF-16 の単位）にした。上限の長さで互いに無関係な 2 行を文字単位で比べると約 4 ミリ秒で、2,000 では約 15 ミリ秒と 60 Hz の 1 フレームに近づくためである（T28 の計測。単語単位はどちらもその半分以下）。GitLab の 500 文字より長いが、ミニファイしていない普通のコードの長い行（長い文字列リテラル、URL など）でも強調が出る。
 - キャンセルは `DiffBudget`（キャンセルだけを確かめる）で、分割と比較の両方で確かめる。
+
+行モデル（T29。仕様 DF-01、DF-04、DF-05、DF-06、NFR-02）:
+
+```swift
+public enum DiffLayout: Sendable, Hashable, CaseIterable { case sideBySide, inline }
+
+public struct FileDiff: Sendable, Hashable {
+    public var old: DiffText
+    public var new: DiffText
+    public var lines: LineDiff
+}
+
+public struct DiffGap: Sendable, Hashable {        // 折りたたんだ、変更のない行
+    public var region: Int                         // 変更のない領域の番号（変更 i の前が i、最後の変更の後が変更の数）
+    public var old: Range<Int>                     // 隠れている行
+    public var new: Range<Int>
+}
+
+public struct DiffHunk: Sendable, Hashable {
+    public var old: Range<Int>                     // ハンクが表示する行（文脈を含む）
+    public var new: Range<Int>
+    public var changes: Range<Int>                 // 含む変更（LineDiff.changes の番号）
+    public var precedingRegion: Int?               // 直前の折りたたみの領域。ファイルの先頭から始まるなら nil
+    public var header: String { get }              // 「@@ -1,7 +1,8 @@」（git と同じ書き方）
+}
+
+public enum DiffRow: Sendable, Hashable, Identifiable {
+    case fileHeader
+    case collapsed(DiffGap)
+    case hunkHeader(DiffHunk)
+    case context(old: Int, new: Int)               // 両方の表示
+    case removed(old: Int)                         // インライン
+    case added(new: Int)                           // インライン
+    case pair(old: Int?, new: Int?)                // 並列の変更の行。nil は詰め行
+    public var id: ID { get }
+}
+
+public struct DiffRows: Sendable, Hashable {
+    public var rows: [DiffRow]
+    public var hunks: [DiffHunk]
+    public var changeRows: [Range<Int>]            // 変更ごとの行の範囲（LineDiff.changes と同じ順）
+    public var oldLineWithoutBreak: Int?           // 末尾の改行がない行。印を付ける
+    public var newLineWithoutBreak: Int?
+}
+
+public enum DiffExpansionDirection: Sendable, Hashable { case up, down, all }
+
+public struct DiffExpansions: Sendable, Hashable {
+    public static let defaultStep = 20             // 暫定（11 章）
+    public init()
+    public mutating func expand(_ gap: DiffGap, _ direction: DiffExpansionDirection, step: Int = defaultStep)
+}
+```
+
+- 行番号はどれも 0 始まりで、表示するときに 1 を足す。行の種類は、ファイル見出し、折りたたみ、ハンク見出し、文脈、追加、削除、詰め行（並列の変更の行の nil の側）である。コメントの行（RV-02）はフェーズ 3 で足す（計画 2 の K3）。行内差分の範囲は行モデルに入れず、表示中の行について T28 の API で後から求める。
+- 変更のない領域: 変更 i の前の領域を i、最後の変更の後の領域を変更の数とする。変更の間の領域は 1 行以上ある（`LineDiff` の約束）。領域の中では旧側と新側の行が 1 対 1 に対応する。
+- 文脈と折りたたみ: 各領域で、前に変更があれば先頭から `context` 行、後ろに変更があれば末尾から `context` 行を見せ、展開で見せた行（下記）を足して、残りを 1 つの折りたたみの行にする。見せる行が領域を覆えば、折りたたみの行はなく、前後のハンクは 1 つになる（git が文脈の重なるハンクをまとめるのと同じ）。変更のない（同じ内容の）ファイルは、全体が 1 つの折りたたみの行になる。
+- 並び: 先頭にファイル見出しを置き、ハンクごとに見出し、文脈と変更の行を並べ、ハンクの間と前後に折りたたみの行を置く。変更の行は、インラインでは削除の行を並べた後に追加の行を並べる。並列では、旧側と新側の k 番目の行を 1 つの行にし、短い側の残りを詰め行にする（DF-05）。
+- 展開（DF-04）: `DiffExpansions` は、領域ごとに、上の端と下の端から見せた行の数を持つ。「下へ」（`.down`）は折りたたみの先頭から `step` 行（上のハンクの続き）、「上へ」（`.up`）は末尾から `step` 行（下のハンクの前）、「すべて」は残りすべてを見せる。見せる行は文脈の行に足すので、文脈行数を変えても見せた行は端から続いたままになる。展開の状態は差分の結果に結び付くので、差分を計算し直したら捨てる。1 回に見せる行数 20 は GitHub と同じにした暫定の値（仕様にない。11 章）。
+- 行の識別子（展開で表の差を求めるため）: 文脈と変更の行は両側の行番号、折りたたみの行は領域の番号、ハンク見出しは `precedingRegion` を識別子にする。展開しても識別子は保たれ、内容の行は挿入だけになる。消えるのは、隠れた行がなくなった折りたたみの行と、それによって前のハンクとつながったハンクの見出しの行だけである。折りたたみの行とハンク見出しの内容（隠れた行の数、見出しの範囲）は、同じ識別子のまま変わる。
+- 変更の位置（DF-06）: `changeRows` を、次・前の変更への移動とスクローラの印に使う。
+- 末尾の改行: `DiffText.endsWithLineBreak` が偽の側の最後の行の番号を `oldLineWithoutBreak` と `newLineWithoutBreak` に入れる。行の内容が同じで末尾の改行だけが違えば、その行は変更になる（バイト列で比べるため）ので、印がないと違いが見えない。
+- 組み立ては同期の関数で、メインアクターで呼ぶ（展開のクリックと表示の切り替えの直後に組み立て直すため）。速さは 10.3。
 
 ### 8.3 ハイライタの共有
 
@@ -2243,6 +2307,7 @@ struct SyntaxTheme {
 - ファイル名の索引（`FileIndexPerformanceTests`、T20）は、一時ディレクトリに作った 10 万ファイル（と、入らないことを確かめる `node_modules` の 1 万ファイル）で、`LocalWorkspaceHost` の `walk` からの作成と、6 種類の入力での検索 1 回を測り、索引のメモリ（malloc の使用量の差）を書く。作成の上限は 3 秒（T08 で測った 10 万ファイルの走査の約 1 秒の 3 倍）、検索の上限は 16 ミリ秒（60 Hz の 1 フレーム。打鍵ごとに探すため）。作った一時ディレクトリは終わりに消す。
 - ファイルツリーの初期化（`FileTreePerformanceTests`、T25。NFR-01）は、アプリがフォルダを開くときと同じく `LocalWorkspaceHost` の `WorkspaceSession` を `start()` し（監視を始め、ルートを読み、索引を裏で作り始める）、監視が始まってツリーの読み込みが落ち着くまでを測る。形は 2 つで、入れ子（索引の計測と同じ 10 万ファイル。展開を 3 段復元する）と、ルートの直下に 10 万ファイルを置く最悪の形。入れ子の形は、仕様に計測値がないので、上限を NFR-01 の 1 秒にする（ツリーの読み込みは裏で進むが、1 秒を超えればその間ツリーが空に見える）。ルートの直下に 10 万ファイルを置く形は、ルートの一覧の読み込みが T08 で測った 10 万ファイルの一覧の読み込み（約 1 秒）に当たるので、索引の作成と同じく上限をその 3 倍の 3 秒にする（T25 の計測は 0.7〜1.0 秒で、並行するほかの計測で揺れた）。上限とは比べない目安として、初期化の間にメインアクターが塞がれた最長の時間（1 ミリ秒ごとに起きる Task の間隔）も書く。10 万ファイルの一時ディレクトリを作る処理と 5 回の中央値は、索引の計測と共有する（`LargeWorkspace`）。
 - 行内差分（`InlineDiffPerformanceTests`、T28）は、1 万行のコード風の行の分割（上限は仕様 10.4 の 18.6 ミリ秒の 3 倍）、1 万行の変更ブロックの比較、上限の長さの 1 行の比較（8.2）を測る。比較は仕様に計測値がないので、T28 でそのテストを単独で動かした値（5 回の中央値）の約 3 倍を上限にする。ブロックは、30% の行で単語を変えたもの（計測値は単語単位 46 ミリ秒、文字単位 163 ミリ秒。上限 150 と 500）と、互いに無関係な行のもの（360 と 793。上限 1,100 と 2,400）の 2 つ。上限の長さの 1 行は文字単位で 3.9 ミリ秒（上限 12）。無関係なブロックが遅いのは Myers が計算量の上限まで探すためで、行内差分は表示中のブロックだけを裏で計算し、キャンセルできるので、この値を受け入れる。
+- 行モデルの組み立て（`DiffRowPerformanceTests`、T29）は、1 万行と 10 万行の 30% 変更の差分から、文脈 3 行とすべて展開の 2 つの状態で、並列とインラインの行を組み立てる時間を測る。仕様に計測値がないので、上限は NFR-02 から決める。展開のクリックと表示の切り替えのたびにメインアクターで組み立て直すので、1 万行は 60 Hz の 1 フレームの半分の 8 ミリ秒、10 万行はその 10 倍の 80 ミリ秒にする。T29 の計測値は、10 万行・すべて展開で 0.4 ミリ秒だった。
 - `PerformanceTests` の各スイートは Swift Testing の既定で並行して走るので、計測値はほかのスイートと CPU と I/O を取り合った値になる（上限に余裕を持たせる理由の 1 つ）。
 
 ### 10.4 実行コマンド
@@ -2268,6 +2333,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 |---|---|---|
 | DF-10 の方式 | 差分ビュー内で編集する方法 | 未決。案は、ハンクの範囲にエディタを一時的に重ねる方式と、エディタのタブで開く方式 |
 | バンドル ID とチーム ID | 現在は仮の値 | 公開配布の前に正式な値へ変える。ログのサブシステム、TCC の許可、Sparkle が依存する |
+| 差分の段階的な展開の行数（8.2） | 仕様 DF-04 は「上へ／下へ／すべて」の展開を定めるが、1 回に見せる行数を定めない | 暫定で 20 行（GitHub と同じ）。`DiffExpansions.defaultStep` の 1 か所に置く |
 | 行内差分の単語の分割（8.2） | 仕様 10.4 の単語の規則は ASCII の英数字と `_`、空白、漢字・かな、記号だけを定め、ASCII でない英字と数字（é、キリル文字、ハングルなど）の扱いがない | 暫定で、ASCII の英数字と同じく連続を 1 つの単語にする（開発者に確認） |
 | 差分の打ち切りの値（8.2） | 全体の時間切れと Myers の計算量の上限の値。仕様 10.4 は手順だけを定める | 暫定で時間切れ 5 秒（VS Code と同じ）、計算量の上限 1024（性能テストで決めた。開発者に確認）。`LineDiffOptions` で変えられる |
 | 並列表示の長い行 | 横スクロールを左右で同期するか、独立させるか、折り返すか | 折り返さず、左右で同期する（2026-12-03 に決定。8.2）。実現の方法は T42 で試作して決める |
