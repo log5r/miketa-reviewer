@@ -16,6 +16,8 @@ struct FileCommandEnvironment {
     var openWithDefaultApp: @MainActor (URL) -> Void = { url in
         NSWorkspace.shared.open(url)
     }
+    /// ファイル操作（T14）の確認と失敗の知らせ。テストでは画面に出さない偽物に差し替える
+    var fileOperationPrompter: any FileOperationPrompting = FileOperationAlert()
 
     /// 一般のペーストボードと、NSWorkspace による Finder に表示（AppleScript は使わない。仕様 10.8）
     static func live(pasteboard: NSPasteboard = .general) -> FileCommandEnvironment {
@@ -27,6 +29,26 @@ struct FileCommandEnvironment {
 
 /// ファイルのコマンドの名前。メインメニュー（`MainMenuBuilder`）とツリーのコンテキストメニューで同じものを使う
 enum FileCommandTitles {
+    static var newFile: String {
+        String(localized: "New File", comment: "File menu and file tree context menu item that creates an empty file")
+    }
+
+    static var newFolder: String {
+        String(localized: "New Folder", comment: "File menu and file tree context menu item that creates a folder")
+    }
+
+    static var rename: String {
+        String(localized: "Rename", comment: "File menu and file tree context menu item that starts editing the name of the selected item")
+    }
+
+    static var duplicate: String {
+        String(localized: "Duplicate", comment: "File menu and file tree context menu item that copies the selected items in the same folder")
+    }
+
+    static var moveToTrash: String {
+        String(localized: "Move to Trash", comment: "File menu and file tree context menu item, and the button of the alert that confirms it")
+    }
+
     static var openInTab: String {
         String(localized: "Open in Tab", comment: "File menu and file tree context menu item that opens the selected files in pinned tabs")
     }

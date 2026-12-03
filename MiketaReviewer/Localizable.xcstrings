@@ -1683,6 +1683,303 @@
           }
         }
       }
+    },
+    "New File" : {
+      "comment" : "File menu and file tree context menu item that creates an empty file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新規ファイル"
+          }
+        }
+      }
+    },
+    "New Folder" : {
+      "comment" : "File menu and file tree context menu item that creates a folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新規フォルダ"
+          }
+        }
+      }
+    },
+    "Rename" : {
+      "comment" : "File menu and file tree context menu item that starts editing the name of the selected item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前を変更"
+          }
+        }
+      }
+    },
+    "Duplicate" : {
+      "comment" : "File menu and file tree context menu item that copies the selected items in the same folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製"
+          }
+        }
+      }
+    },
+    "Move to Trash" : {
+      "comment" : "File menu and file tree context menu item, and the button of the alert that confirms it",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱に入れる"
+          }
+        }
+      }
+    },
+    "untitled file" : {
+      "comment" : "Default name of a new file created from the file tree. Matches Finder's “untitled folder”",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名称未設定ファイル"
+          }
+        }
+      }
+    },
+    "untitled folder" : {
+      "comment" : "Default name of a new folder created from the file tree. Same as Finder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名称未設定フォルダ"
+          }
+        }
+      }
+    },
+    "copy" : {
+      "comment" : "Word added to the name of a duplicated file, as in “a copy.txt”. Same as Finder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "のコピー"
+          }
+        }
+      }
+    },
+    "Name" : {
+      "comment" : "Accessibility label of the text field for renaming an item in the file tree",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前"
+          }
+        }
+      }
+    },
+    "Do you want to move “%@” to the Trash?" : {
+      "comment" : "Title of the alert shown before moving an item with unsaved changes to the Trash. The argument is the item name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”をゴミ箱に入れますか?"
+          }
+        }
+      }
+    },
+    "Do you want to move %lld items to the Trash?" : {
+      "comment" : "Title of the alert shown before moving items with unsaved changes to the Trash. The argument is the number of items",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld個の項目をゴミ箱に入れますか?"
+          }
+        }
+      }
+    },
+    "“%@” has unsaved changes. The changes aren’t saved to the file in the Trash." : {
+      "comment" : "Detail of the alert shown before moving an item with unsaved changes to the Trash. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”には未保存の変更があります。変更はゴミ箱の中のファイルには保存されません。"
+          }
+        }
+      }
+    },
+    "%lld files have unsaved changes. The changes aren’t saved to the files in the Trash." : {
+      "comment" : "Detail of the alert shown before moving items with unsaved changes to the Trash. The argument is the number of files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未保存の変更があるファイルが%lld個あります。変更はゴミ箱の中のファイルには保存されません。"
+          }
+        }
+      }
+    },
+    "The file couldn’t be created in “%@”." : {
+      "comment" : "Alert title when a new file couldn't be created. The argument is the folder name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”にファイルを作成できませんでした。"
+          }
+        }
+      }
+    },
+    "The folder couldn’t be created in “%@”." : {
+      "comment" : "Alert title when a new folder couldn't be created. The argument is the name of the folder that would contain it",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”にフォルダを作成できませんでした。"
+          }
+        }
+      }
+    },
+    "“%@” couldn’t be renamed." : {
+      "comment" : "Alert title when an item couldn't be renamed. The argument is the item name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”の名前を変更できませんでした。"
+          }
+        }
+      }
+    },
+    "“%@” couldn’t be duplicated." : {
+      "comment" : "Alert title when an item couldn't be duplicated. The argument is the item name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を複製できませんでした。"
+          }
+        }
+      }
+    },
+    "“%@” couldn’t be moved to the Trash." : {
+      "comment" : "Alert title when an item couldn't be moved to the Trash. The argument is the item name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”をゴミ箱に入れられませんでした。"
+          }
+        }
+      }
+    },
+    "The name can’t be empty." : {
+      "comment" : "Alert detail when an item couldn't be renamed because the name is empty",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前を空にすることはできません。"
+          }
+        }
+      }
+    },
+    "The name can’t contain “/”." : {
+      "comment" : "Alert detail when an item couldn't be renamed because the name contains a slash",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前に“/”は使用できません。"
+          }
+        }
+      }
+    },
+    "The names “.” and “..” can’t be used." : {
+      "comment" : "Alert detail when an item couldn't be renamed to . or ..",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“.”と“..”は名前に使用できません。"
+          }
+        }
+      }
+    },
+    "The name is too long." : {
+      "comment" : "Alert detail when an item couldn't be renamed because the name is over 255 bytes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前が長すぎます。"
+          }
+        }
+      }
+    },
+    "The name “%@” is already taken. Choose a different name." : {
+      "comment" : "Alert detail when an item couldn't be created or renamed because the name is used by another item. The argument is the name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前“%@”はすでに使用されています。別の名前を選択してください。"
+          }
+        }
+      }
+    },
+    "The item no longer exists." : {
+      "comment" : "Alert detail when a file operation failed because the item is gone",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "項目が見つかりません。"
+          }
+        }
+      }
+    },
+    "You don’t have the required permission." : {
+      "comment" : "Alert detail when a file operation failed because of permissions",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "必要なアクセス権がありません。"
+          }
+        }
+      }
+    },
+    "The volume doesn’t support the Trash." : {
+      "comment" : "Alert detail when an item couldn't be moved to the Trash because the volume has no Trash",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このボリュームではゴミ箱を使用できません。"
+          }
+        }
+      }
+    },
+    "A file system error occurred while changing the item." : {
+      "comment" : "Alert detail when a file operation failed for another reason",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "項目の変更中にファイルシステムのエラーが起きました。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -64,10 +64,14 @@ final class RecordingOpenHandler: FileOpenRequestHandling {
 @MainActor
 final class FileNavigatorFixture {
     let folder: URL
+    /// ゴミ箱に入れた項目の移し先（ユーザーのゴミ箱に触れない。設計書 10.2）
+    let trashDirectory: URL
     let session: WorkspaceSession
     let controller: FileNavigatorViewController
     let window: NSWindow
     let openHandler = RecordingOpenHandler()
+    /// ファイル操作の確認と失敗の知らせ（画面に出さない）
+    let prompter = FakeFileOperationPrompter()
     /// パスのコピーで書く、名前つきの専用のペーストボード
     let pasteboard = NSPasteboard.withUniqueName()
     /// Finder に表示で渡された URL
@@ -80,19 +84,20 @@ final class FileNavigatorFixture {
 
     /// `folder` に `files`（末尾が `/` ならフォルダ）を作り、ツリーのルートを読んで表示する
     init(files: [String], in parent: URL) async throws {
-        folder = parent.appending(path: "Workspace-\(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
+        let unique = UUID().uuidString.prefix(8)
+        folder = parent.appending(path: "Workspace-\(unique)", directoryHint: .isDirectory)
+        trashDirectory = parent.appending(path: "Trash-\(unique)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for file in files {
             try Self.create(file, in: folder)
         }
         // セッションは始めない（監視しない）。変化はテストが `FileTree.apply(_:)` で渡す
-        session = WorkspaceSession(rootURL: folder, host: try LocalWorkspaceHost(folder: folder))
+        session = WorkspaceSession(rootURL: folder, host: try LocalWorkspaceHost(folder: folder, trashDirectory: trashDirectory))
         session.fileOpenHandler = openHandler
         let recorder = revealRecorder
-        controller = FileNavigatorViewController(
-            session: session,
-            commands: FileCommandEnvironment(pasteboard: pasteboard) { recorder.calls.append($0) }
-        )
+        var commands = FileCommandEnvironment(pasteboard: pasteboard) { recorder.calls.append($0) }
+        commands.fileOperationPrompter = prompter
+        controller = FileNavigatorViewController(session: session, commands: commands)
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 300, height: 400),
             styleMask: [.titled, .resizable], backing: .buffered, defer: true
@@ -159,6 +164,33 @@ final class FileNavigatorFixture {
         window.close()
         pasteboard.releaseGlobally()
         session.close()
+        try? FileManager.default.removeItem(at: trashDirectory)
+    }
+}
+
+/// 答えを決めておくファイル操作の確認（本物のアラートを出さない）。尋ねられた内容と知らせを記録する
+@MainActor
+final class FakeFileOperationPrompter: FileOperationPrompting {
+    struct TrashConfirmation: Equatable {
+        var itemNames: [String]
+        var unsavedDocumentNames: [String]
+    }
+
+    /// ゴミ箱に入れる確認の答え
+    var confirmsMoveToTrash = true
+    /// ゴミ箱に入れる確認を尋ねられたときに呼ぶ（確認の間の状態を確かめる）
+    var onConfirmMoveToTrash: (@MainActor () async -> Void)?
+    private(set) var trashConfirmations: [TrashConfirmation] = []
+    private(set) var failures: [ErrorPresenter.Content] = []
+
+    func confirmMoveToTrash(itemNames: [String], unsavedDocumentNames: [String], on window: NSWindow) async -> Bool {
+        trashConfirmations.append(TrashConfirmation(itemNames: itemNames, unsavedDocumentNames: unsavedDocumentNames))
+        await onConfirmMoveToTrash?()
+        return confirmsMoveToTrash
+    }
+
+    func reportFailure(_ content: ErrorPresenter.Content, on window: NSWindow) async {
+        failures.append(content)
     }
 }
 
@@ -185,5 +217,18 @@ enum KeyEvents {
 
     static func space(window: NSWindow? = nil) -> NSEvent {
         key(.keyDown, characters: " ", keyCode: 49, window: window)
+    }
+
+    static func returnKey(modifiers: NSEvent.ModifierFlags = [], window: NSWindow? = nil) -> NSEvent {
+        key(.keyDown, characters: "\r", keyCode: 36, modifiers: modifiers, window: window)
+    }
+
+    static func enter(window: NSWindow? = nil) -> NSEvent {
+        key(.keyDown, characters: "\u{3}", keyCode: 76, modifiers: .numericPad, window: window)
+    }
+
+    /// ⌫（Delete）
+    static func delete(modifiers: NSEvent.ModifierFlags = [], window: NSWindow? = nil) -> NSEvent {
+        key(.keyDown, characters: "\u{7F}", keyCode: 51, modifiers: modifiers, window: window)
     }
 }

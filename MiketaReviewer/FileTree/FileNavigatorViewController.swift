@@ -10,6 +10,7 @@ import WorkspaceKit
 /// - ファイルを開く要求は `WorkspaceSession.requestOpen(_:)` に出す（シングルクリックはプレビュー、ダブルクリックと ⌘↓ は
 ///   固定、キーボードで選択を移したときは選択が止まってからプレビュー）。受け手は開いている文書の一覧（T11）
 /// - コマンド（Finder に表示、Quick Look、パスのコピー）は、メインメニューとコンテキストメニューから同じセレクタで届く
+/// - ファイル操作（作成、名前変更、複製、ゴミ箱。T14）は `FileNavigatorViewController+FileOperations.swift`
 final class FileNavigatorViewController: NSViewController {
     /// UI テストでツリーを探すための識別子（NFR-09）。行の名前の要素の識別子は項目の相対パス
     static let outlineAccessibilityIdentifier = "file-tree"
@@ -37,6 +38,33 @@ final class FileNavigatorViewController: NSViewController {
 
     /// 制御している Quick Look のパネル
     private var controlledPreviewPanel: QLPreviewPanel?
+
+    // MARK: ファイル操作の状態（T14）
+
+    /// 名前を編集している行
+    struct NameEditing {
+        let node: FileTreeNode
+        let cell: FileTreeCellView
+    }
+
+    /// 名前を編集している行。なければ nil
+    var nameEditing: NameEditing?
+    /// 名前の編集の間に、編集している行の作り直し（`reload`）を後に回したか
+    var reloadsAfterNameEditing = false
+    /// 操作の結果の行が監視から届いたら選ぶ項目（設計書 2.5）
+    struct PendingReveal {
+        var paths: [WorkspacePath]
+        /// 届いたら名前の編集を始めるか（新規作成）
+        var editsName: Bool
+    }
+
+    var pendingReveal: PendingReveal?
+    /// 利用者が選択を変えた回数。操作の間に選択が変わったら、結果の行を選ばない
+    var userSelectionGeneration = 0
+    /// 結果の行を選んでいる最中か（この選択の変化は利用者のものとして数えない）
+    var isRevealingPendingRows = false
+    /// 実行中のファイル操作。終わると nil に戻る（テストは終わりを待つ）
+    var fileOperationTask: Task<Void, Never>?
 
     init(session: WorkspaceSession, commands: FileCommandEnvironment) {
         self.session = session
@@ -84,6 +112,7 @@ final class FileNavigatorViewController: NSViewController {
         outline.action = #selector(outlineViewClicked(_:))
         outline.doubleAction = #selector(outlineViewDoubleClicked(_:))
         outline.menu = makeContextMenu()
+        outline.backgroundMenu = makeBackgroundMenu()
         outline.setAccessibilityLabel(String(localized: "Files", comment: "Name of the navigator that shows the file tree"))
         outline.setAccessibilityIdentifier(Self.outlineAccessibilityIdentifier)
 
@@ -135,10 +164,18 @@ final class FileNavigatorViewController: NSViewController {
         let snapshot = session.fileTree.snapshot()
         guard snapshot.revision != appliedSnapshot.revision else { return }
         let difference = snapshot.difference(from: appliedSnapshot)
-        let operations = FileTreeRowUpdate.operations(for: difference, in: snapshot, root: session.fileTree.root)
+        var operations = FileTreeRowUpdate.operations(for: difference, in: snapshot, root: session.fileTree.root)
         // データソースは、行の操作の前に後の写しから答えるようにする
         appliedSnapshot = snapshot
         guard isViewLoaded, !operations.isEmpty else { return }
+        // 名前を編集している行は作り直さず、編集の後に回す（設計書 2.5）
+        if let editing = nameEditing {
+            operations.removeAll { operation in
+                guard case .reload(let node) = operation, node === editing.node else { return false }
+                reloadsAfterNameEditing = true
+                return true
+            }
+        }
 
         let anchor = ScrollAnchor(capturing: outlineView)
         let selected = selectedNodes
@@ -158,6 +195,11 @@ final class FileNavigatorViewController: NSViewController {
             outlineView.selectRowIndexes(rows, byExtendingSelection: true)
         }
         anchor?.restore(in: outlineView)
+        // 名前を編集している行が消えたら編集をやめ、操作の結果の行が届いていれば選ぶ（T14）
+        if let editing = nameEditing, outlineView.row(forItem: editing.node) < 0 || !editing.cell.isEditingName {
+            finishEditingName(commit: false)
+        }
+        revealPendingRows()
     }
 
     // MARK: - 選択
@@ -174,6 +216,10 @@ final class FileNavigatorViewController: NSViewController {
     /// コマンドの対象（表示順）。コンテキストメニューからは、クリックした行が選択に含まれていれば選択全体、
     /// 含まれていなければクリックした行だけ（Finder と同じ）。それ以外からは選択
     func targetNodes(for sender: Any?) -> [FileTreeNode] {
+        // 行のない場所のコンテキストメニューには対象がない（ルートに作る）
+        if let item = sender as? NSMenuItem, let menu = item.menu, menu === outlineView.backgroundMenu {
+            return []
+        }
         let rows: IndexSet
         if let item = sender as? NSMenuItem, item.menu === outlineView.menu, outlineView.clickedRow >= 0 {
             let clicked = outlineView.clickedRow
@@ -283,7 +329,7 @@ final class FileNavigatorViewController: NSViewController {
         session.requestOpen(FileOpenRequest(path: node.path, presentation: .preview))
     }
 
-    private func cancelKeyboardSettling() {
+    func cancelKeyboardSettling() {
         settling.cancel()
         settlingTask?.cancel()
         settlingTask = nil
@@ -356,16 +402,35 @@ final class FileNavigatorViewController: NSViewController {
 
     /// メインメニューと同じセレクタを、このビューコントローラに送る
     private func makeContextMenu() -> NSMenu {
-        let menu = NSMenu()
-        let items: [(String, Selector)?] = [
+        makeMenu([
             (FileCommandTitles.openInTab, #selector(openInTab(_:))),
             nil,
             (FileCommandTitles.showInFinder, #selector(showInFinder(_:))),
             (FileCommandTitles.quickLook, #selector(toggleQuickLook(_:))),
             nil,
+            (FileCommandTitles.newFile, #selector(createFile(_:))),
+            (FileCommandTitles.newFolder, #selector(createFolder(_:))),
+            nil,
+            (FileCommandTitles.rename, #selector(renameFileItem(_:))),
+            (FileCommandTitles.duplicate, #selector(duplicateFileItems(_:))),
+            (FileCommandTitles.moveToTrash, #selector(moveFileItemsToTrash(_:))),
+            nil,
             (FileCommandTitles.copyPath, #selector(copyPath(_:))),
             (FileCommandTitles.copyRelativePath, #selector(copyRelativePath(_:))),
-        ]
+        ])
+    }
+
+    /// 行のない場所のコンテキストメニュー。ルートに作る（T14）
+    private func makeBackgroundMenu() -> NSMenu {
+        makeMenu([
+            (FileCommandTitles.newFile, #selector(createFile(_:))),
+            (FileCommandTitles.newFolder, #selector(createFolder(_:))),
+        ])
+    }
+
+    /// 項目（nil は区切り）のメニュー。項目はこのビューコントローラに送る
+    private func makeMenu(_ items: [(String, Selector)?]) -> NSMenu {
+        let menu = NSMenu()
         for entry in items {
             guard let (title, action) = entry else {
                 menu.addItem(.separator())
@@ -388,6 +453,12 @@ extension FileNavigatorViewController: NSMenuItemValidation {
             !targetNodes(for: menuItem).isEmpty
         case #selector(openInTab(_:)):
             targetNodes(for: menuItem).contains(where: Self.opensAsFile)
+        case #selector(createFile(_:)), #selector(createFolder(_:)):
+            canStartFileOperation
+        case #selector(renameFileItem(_:)):
+            canStartFileOperation && targetNodes(for: menuItem).count == 1
+        case #selector(duplicateFileItems(_:)), #selector(moveFileItemsToTrash(_:)):
+            canStartFileOperation && !targetNodes(for: menuItem).isEmpty
         default:
             true
         }
@@ -418,6 +489,10 @@ extension FileNavigatorViewController: NSOutlineViewDataSource, NSOutlineViewDel
         guard let node = item as? FileTreeNode else { return nil }
         let cell = outlineView.makeView(withIdentifier: FileTreeCellView.reuseIdentifier, owner: self) as? FileTreeCellView
             ?? FileTreeCellView(frame: .zero)
+        // 名前を編集しているセルが別の行に使い回されるなら、編集をやめる（T14）
+        if let editing = nameEditing, editing.cell === cell, editing.node !== node {
+            finishEditingName(commit: false)
+        }
         // アイコンは見えている行についてだけ、種類ごとのキャッシュから取る
         cell.configure(name: node.name, icon: iconProvider.icon(for: node.entry), identifier: node.path.description)
         return cell
@@ -449,6 +524,11 @@ extension FileNavigatorViewController: NSOutlineViewDataSource, NSOutlineViewDel
         if let panel = controlledPreviewPanel, panel.isVisible {
             panel.reloadData()
         }
+        // 利用者が選択を変えたら、操作の結果の行は選ばない（T14）
+        if !isApplyingModelChanges, !isRevealingPendingRows {
+            userSelectionGeneration += 1
+            pendingReveal = nil
+        }
         // プログラムによる変化（差の反映）とクリックでは、ここで開く要求を出さない
         guard !isApplyingModelChanges, let event = outlineView.keyEventInProgress else { return }
         keyboardSelectionDidChange(keyCode: event.keyCode)
@@ -462,6 +542,8 @@ extension FileNavigatorViewController: FileTreeOutlineViewKeyHandling {
         switch command {
         case .toggleQuickLook: toggleQuickLook(nil)
         case .openInTab: openInTab(nil)
+        case .rename: renameFileItem(nil)
+        case .moveToTrash: moveFileItemsToTrash(nil)
         }
     }
 }

@@ -57,6 +57,15 @@ struct AppLaunchConfigurationTests {
         #expect(DebugLaunchOptions(arguments: ["app", "-MiketaPasteboardName", ""]).pasteboardName == nil)
     }
 
+    /// ゴミ箱の代わりのディレクトリ（T14）。絶対パスだけを受け付け、指定がなければユーザーのゴミ箱（nil）
+    @Test func trashDirectory() {
+        let options = DebugLaunchOptions(arguments: ["app", "-MiketaTrashDirectory", "/tmp/Test/Trash"])
+        #expect(options.trashDirectory == URL(filePath: "/tmp/Test/Trash", directoryHint: .isDirectory))
+        #expect(AppLaunchConfiguration(isUnitTestHost: false, debugOptions: options).trashDirectory == options.trashDirectory)
+        #expect(DebugLaunchOptions(arguments: ["app", "-MiketaTrashDirectory", "Trash"]).trashDirectory == nil)
+        #expect(AppLaunchConfiguration(isUnitTestHost: false, debugOptions: DebugLaunchOptions()).trashDirectory == nil)
+    }
+
     /// パスのコピー（FT-05）は、起動引数の名前のペーストボードに書く。テストのホストでは使い捨てのペーストボード
     @MainActor
     @Test func fileCommandsUseTheNamedPasteboard() {

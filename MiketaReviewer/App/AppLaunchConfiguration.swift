@@ -110,6 +110,14 @@ struct AppLaunchConfiguration {
         return .live()
     }
 
+    /// ゴミ箱に入れる操作（T14）で、ユーザーのゴミ箱の代わりに移すディレクトリ（設計書 3.5、10.2）。
+    ///
+    /// - `-MiketaTrashDirectory` の指定あり: そのディレクトリ
+    /// - それ以外: nil（ユーザーのゴミ箱）。テストのホストのアプリはフォルダを開かないので、ここでは切り替えない
+    var trashDirectory: URL? {
+        debugOptions.trashDirectory
+    }
+
     /// 通常の起動での状態の保存先のルート。バンドル ID は仮の値なので、フォルダ名はアプリ名で固定する
     static var applicationSupportStateDirectory: URL {
         URL.applicationSupportDirectory.appending(path: "MiketaReviewer", directoryHint: .isDirectory)

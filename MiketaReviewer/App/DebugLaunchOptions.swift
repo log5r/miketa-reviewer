@@ -18,6 +18,7 @@ import os
 /// | `-MiketaTrustWorkspaces` | `YES` / `NO`（既定 `NO`） | `YES` なら開くフォルダをすべて信頼済みとして扱う。確認を出さず、信頼の記録を読み書きしない |
 /// | `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダをユーザーの最近使った項目でなく、そのファイルに読み書きする |
 /// | `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピーなどで、一般のペーストボードの代わりにその名前のペーストボードに書く |
+/// | `-MiketaTrashDirectory` | 絶対パス（ディレクトリ） | ゴミ箱に入れる操作で、ユーザーのゴミ箱の代わりにそのディレクトリへ移す |
 struct DebugLaunchOptions: Equatable {
     /// `-MiketaOpenFolder`: 起動時に開くフォルダ（指定した順）
     var foldersToOpen: [URL] = []
@@ -34,6 +35,8 @@ struct DebugLaunchOptions: Equatable {
     var recentFoldersFile: URL?
     /// `-MiketaPasteboardName`: パスのコピー（FT-05）などで書くペーストボードの名前（設計書 10.2）
     var pasteboardName: String?
+    /// `-MiketaTrashDirectory`: ゴミ箱に入れる操作（T14）で、ユーザーのゴミ箱の代わりに移すディレクトリ（設計書 3.5、10.2）
+    var trashDirectory: URL?
 
     /// すべて既定値（何も指定しない）の起動引数。
     init() {}
@@ -100,6 +103,11 @@ struct DebugLaunchOptions: Equatable {
         "-MiketaPasteboardName": { options, value in
             guard !value.isEmpty else { return false }
             options.pasteboardName = value
+            return true
+        },
+        "-MiketaTrashDirectory": { options, value in
+            guard let url = absoluteFileURL(value, isDirectory: true) else { return false }
+            options.trashDirectory = url
             return true
         },
     ]

@@ -118,6 +118,41 @@ struct MainMenuBuilderTests {
         #expect(index + 1 == fileMenu.index(of: reveal))
     }
 
+    /// ファイル操作（T14）。新規ファイル・新規フォルダは「開く…」の前、名前の変更・複製・ゴミ箱はクイックルックの後。
+    /// Return と ⌘⌫ はテキスト編集のキーなので、名前を変更とゴミ箱に入れるにはキー等価を付けない（設計書 2.1）
+    @Test func fileMenuHasFileOperationCommands() throws {
+        let fileMenu = try submenu(at: 1)
+        let newFile = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.createFile(_:))))
+        let newFolder = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.createFolder(_:))))
+        let open = try #require(item(in: fileMenu, action: #selector(AppDelegate.openFolder(_:))))
+        #expect(newFile.title == FileCommandTitles.newFile)
+        #expect(newFile.keyEquivalent == "n")
+        #expect(newFile.keyEquivalentModifierMask == .command)
+        #expect(newFolder.title == FileCommandTitles.newFolder)
+        #expect(newFolder.keyEquivalent == "n")
+        #expect(newFolder.keyEquivalentModifierMask == [.command, .shift])
+        #expect(fileMenu.index(of: newFile) == 0)
+        #expect(fileMenu.index(of: newFolder) == 1)
+        #expect(fileMenu.index(of: newFolder) < fileMenu.index(of: open))
+
+        let quickLook = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.toggleQuickLook(_:))))
+        let rename = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.renameFileItem(_:))))
+        let duplicate = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.duplicateFileItems(_:))))
+        let trash = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.moveFileItemsToTrash(_:))))
+        let closeWindow = try #require(item(in: fileMenu, action: #selector(NSWindow.performClose(_:))))
+        #expect(rename.title == FileCommandTitles.rename)
+        #expect(rename.keyEquivalent.isEmpty)
+        #expect(duplicate.title == FileCommandTitles.duplicate)
+        #expect(duplicate.keyEquivalent == "d")
+        #expect(duplicate.keyEquivalentModifierMask == .command)
+        #expect(trash.title == FileCommandTitles.moveToTrash)
+        #expect(trash.keyEquivalent.isEmpty)
+        #expect(fileMenu.item(at: fileMenu.index(of: quickLook) + 1)?.isSeparatorItem == true)
+        let order = [quickLook, rename, duplicate, trash, closeWindow].map { fileMenu.index(of: $0) }
+        #expect(order == order.sorted())
+        #expect(fileMenu.index(of: rename) + 2 == fileMenu.index(of: trash))
+    }
+
     /// タブを移るコマンド（T11）。ウインドウメニューに、AppKit のウインドウタブの項目とは別に置く
     @Test func windowMenuHasEditorTabCommands() throws {
         let windowMenu = mainMenu.windowsMenu

@@ -30,6 +30,8 @@ final class WorkspaceWindowManager {
     private let presentWindow: @MainActor (WorkspaceWindowController) -> Void
     /// ファイルのコマンド（パスのコピー、Finder に表示）が使うシステムとのやりとり。各ウィンドウに渡す
     private let fileCommands: FileCommandEnvironment
+    /// ゴミ箱に入れる操作で、ユーザーのゴミ箱の代わりに移すディレクトリ（UI テスト。設計書 10.2）。nil ならゴミ箱
+    private let trashDirectory: URL?
     /// 保存と閉じるときの確認（T12）。各ウィンドウに渡し、終了の前の確認にも使う。テストでは画面に出さない偽物に差し替える
     let unsavedChangesPrompter: any UnsavedChangesPrompting
     private let logger = Logger(subsystem: AppLog.subsystem, category: "App.workspace")
@@ -43,6 +45,7 @@ final class WorkspaceWindowManager {
         trustPolicy: WorkspaceTrustPolicy,
         settings: AppSettings,
         fileCommands: FileCommandEnvironment = .live(),
+        trashDirectory: URL? = nil,
         unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
         presentWindow: @escaping @MainActor (WorkspaceWindowController) -> Void = WorkspaceWindowManager.showWindow
     ) {
@@ -50,6 +53,7 @@ final class WorkspaceWindowManager {
         self.trustPolicy = trustPolicy
         self.settings = settings
         self.fileCommands = fileCommands
+        self.trashDirectory = trashDirectory
         self.unsavedChangesPrompter = unsavedChangesPrompter
         self.presentWindow = presentWindow
     }
@@ -88,7 +92,7 @@ final class WorkspaceWindowManager {
         }
         let host: LocalWorkspaceHost
         do {
-            host = try LocalWorkspaceHost(folder: folder.url)
+            host = try LocalWorkspaceHost(folder: folder.url, trashDirectory: trashDirectory)
         } catch {
             // 解決した直後に消えたか、アクセスできなくなった
             throw .unreachable(url)

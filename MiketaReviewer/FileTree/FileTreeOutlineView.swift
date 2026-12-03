@@ -1,11 +1,17 @@
 import AppKit
 
-/// ファイルツリーのキーボードのコマンド（仕様 FT-06、設計書 2.5）。Return（名前変更）は T14 で足す。
+/// ファイルツリーのキーボードのコマンド（仕様 FT-06、設計書 2.5）。
+///
+/// Return と ⌘⌫ はテキスト編集のキーなので、メインメニューのキー等価にせず、ツリーのキー入力として受ける（設計書 2.1）
 enum FileTreeKeyCommand: Equatable {
     /// Space: Quick Look の開閉
     case toggleQuickLook
     /// ⌘↓: 固定のタブで開く（Finder の「開く」と同じキー）
     case openInTab
+    /// Return: 名前の編集を始める（Finder と同じキー。T14）
+    case rename
+    /// ⌘⌫: ゴミ箱に入れる（Finder と同じキー。T14）
+    case moveToTrash
 
     /// キーの押下に当たるコマンド。なければ nil（アウトラインの標準の処理に任せる）
     init?(keyDown event: NSEvent) {
@@ -14,6 +20,10 @@ enum FileTreeKeyCommand: Equatable {
             self = .toggleQuickLook
         } else if event.specialKey == .downArrow, modifiers == .command {
             self = .openInTab
+        } else if event.specialKey == .carriageReturn || event.specialKey == .enter, modifiers.isEmpty {
+            self = .rename
+        } else if event.specialKey == .delete, modifiers == .command {
+            self = .moveToTrash
         } else {
             return nil
         }
@@ -29,11 +39,13 @@ protocol FileTreeOutlineViewKeyHandling: AnyObject {
 
 /// ファイルツリーのアウトライン（設計書 2.5）。標準の `NSOutlineView` に、次だけを足す。
 ///
-/// - Space と ⌘↓ を、標準の処理（タイプして選択、末尾への移動）より先にツリーのコマンドにする
+/// - Space、⌘↓、Return、⌘⌫ を、標準の処理（タイプして選択、末尾への移動）より先にツリーのコマンドにする
 /// - 標準のキー処理の最中かどうか（`keyEventInProgress`）を示す。選択の変化がキーボードによるものかを見分けるのに使う
-/// - 行のない場所ではコンテキストメニューを出さない
+/// - 行のない場所では、行のメニューの代わりに `backgroundMenu`（新規ファイル、新規フォルダ。T14）を出す
 final class FileTreeOutlineView: NSOutlineView {
     weak var keyHandler: (any FileTreeOutlineViewKeyHandling)?
+    /// 行のない場所のコンテキストメニュー
+    var backgroundMenu: NSMenu?
 
     /// 標準のキー処理の最中なら、そのキーの押下
     private(set) var keyEventInProgress: NSEvent?
@@ -51,7 +63,7 @@ final class FileTreeOutlineView: NSOutlineView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
-        guard row(at: point) >= 0 else { return nil }
+        guard row(at: point) >= 0 else { return backgroundMenu }
         return super.menu(for: event)
     }
 }
@@ -64,8 +76,13 @@ final class FileTreeCellView: NSTableCellView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("FileTreeCell")
 
     private let iconView = NSImageView()
-    private let nameField = NSTextField(labelWithString: "")
+    /// 名前の欄。ふだんはラベルで、名前の編集の間だけ編集できる（T14）
+    let nameField = NSTextField(labelWithString: "")
     private var iconSizeConstraints: [NSLayoutConstraint] = []
+    /// 名前の編集の間だけ、欄を行の右端まで広げる
+    private var editingWidthConstraint: NSLayoutConstraint?
+    /// 名前を編集しているか
+    private(set) var isEditingName = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -95,6 +112,7 @@ final class FileTreeCellView: NSTableCellView {
             nameField.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
             nameField.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        editingWidthConstraint = nameField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2)
     }
 
     @available(*, unavailable)
@@ -120,10 +138,80 @@ final class FileTreeCellView: NSTableCellView {
 
     /// 項目を表示する。`identifier` は UI テストが行を引くための相対パス（NFR-09）
     func configure(name: String, icon: NSImage, identifier: String) {
+        if isEditingName {
+            endEditingName(displaying: name)
+        }
         nameField.stringValue = name
         iconView.image = icon
         // 表の行とセルのビューに付けた識別子はアクセシビリティに出ない。名前の文字の要素（テキストフィールドのセル）は
         // そのまま出るので、そこに付ける（設計書 2.5）
         nameField.cell?.setAccessibilityIdentifier(identifier)
+    }
+
+    // MARK: - 名前の編集（T14。設計書 2.5）
+
+    /// 名前の欄を編集できるようにして最初の応答者にし、`selection`（UTF-16）を選ぶ。最初の応答者にできなければ false
+    func beginEditingName(_ text: String, selecting selection: NSRange, delegate: any NSTextFieldDelegate) -> Bool {
+        guard let window else { return false }
+        isEditingName = true
+        nameField.stringValue = text
+        nameField.isEditable = true
+        nameField.isSelectable = true
+        nameField.drawsBackground = true
+        nameField.backgroundColor = .textBackgroundColor
+        nameField.textColor = .textColor
+        nameField.focusRingType = .exterior
+        nameField.usesSingleLineMode = true
+        nameField.lineBreakMode = .byClipping
+        nameField.cell?.isScrollable = true
+        nameField.cell?.backgroundStyle = .normal
+        nameField.delegate = delegate
+        // 識別子は付けたまま、VoiceOver には編集欄の名前を読ませる
+        nameField.cell?.setAccessibilityLabel(FileOperationStrings.nameFieldLabel)
+        editingWidthConstraint?.isActive = true
+        guard window.makeFirstResponder(nameField) else {
+            endEditingName(displaying: text)
+            return false
+        }
+        nameField.currentEditor()?.selectedRange = selection
+        return true
+    }
+
+    /// 編集中の文字列（欄が編集中なら編集欄の中身）
+    var editedName: String {
+        nameField.currentEditor()?.string ?? nameField.stringValue
+    }
+
+    /// 名前の欄が今、編集欄を持っているか（最初の応答者か）
+    var hasFieldEditor: Bool {
+        nameField.currentEditor() != nil
+    }
+
+    /// 名前の編集をやめて、ラベルに戻す。`name` を表示する
+    func endEditingName(displaying name: String) {
+        isEditingName = false
+        nameField.abortEditing()
+        nameField.delegate = nil
+        nameField.isEditable = false
+        nameField.isSelectable = false
+        nameField.drawsBackground = false
+        nameField.textColor = .labelColor
+        nameField.focusRingType = .default
+        nameField.lineBreakMode = .byTruncatingMiddle
+        nameField.cell?.isScrollable = false
+        nameField.cell?.truncatesLastVisibleLine = true
+        nameField.cell?.backgroundStyle = backgroundStyle
+        nameField.cell?.setAccessibilityLabel(nil)
+        editingWidthConstraint?.isActive = false
+        nameField.stringValue = name
+    }
+
+    /// 選択した行の強調（白い文字）を、編集の間は名前の欄に当てない（白い背景に白い文字にしない）
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            if isEditingName {
+                nameField.cell?.backgroundStyle = .normal
+            }
+        }
     }
 }

@@ -110,6 +110,16 @@ struct MainMenuBuilder {
 
     private func makeFileMenu(openRecentMenu: NSMenu) -> NSMenu {
         let menu = NSMenu(title: String(localized: "File", comment: "Menu title"))
+        // 受け手はファイルツリー（T14）。Finder と Xcode と同じく「開く…」の前に置く。⇧⌘N は Finder の「新規フォルダ」
+        menu.addItem(
+            title: FileCommandTitles.newFile,
+            action: #selector(FileNavigatorViewController.createFile(_:)), key: "n"
+        )
+        menu.addItem(
+            title: FileCommandTitles.newFolder,
+            action: #selector(FileNavigatorViewController.createFolder(_:)), key: "n", modifiers: [.command, .shift]
+        )
+        menu.addItem(.separator())
         menu.addItem(
             title: String(localized: "Open…", comment: "File menu item that opens a folder"),
             action: #selector(AppDelegate.openFolder(_:)), key: "o"
@@ -144,6 +154,22 @@ struct MainMenuBuilder {
         menu.addItem(
             title: FileCommandTitles.quickLook,
             action: #selector(FileNavigatorViewController.toggleQuickLook(_:)), key: "y"
+        )
+        menu.addItem(.separator())
+        // 受け手はファイルツリー（T14）。Return（名前を変更）と ⌘⌫（ゴミ箱に入れる）はテキスト編集のキーなので、
+        // キー等価にせず、ツリーが最初の応答者のときのキー入力として受ける（Finder と同じキー。設計書 2.1、2.5）。
+        // ⌘D は Finder の「複製」
+        menu.addItem(
+            title: FileCommandTitles.rename,
+            action: #selector(FileNavigatorViewController.renameFileItem(_:))
+        )
+        menu.addItem(
+            title: FileCommandTitles.duplicate,
+            action: #selector(FileNavigatorViewController.duplicateFileItems(_:)), key: "d"
+        )
+        menu.addItem(
+            title: FileCommandTitles.moveToTrash,
+            action: #selector(FileNavigatorViewController.moveFileItemsToTrash(_:))
         )
         menu.addItem(.separator())
         // 閉じると保存（T12。仕様 ED-01、設計書 2.3）。Xcode と同じ順に並べる。

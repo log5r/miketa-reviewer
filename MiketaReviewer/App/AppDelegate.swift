@@ -46,7 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             stateStorage: stateStorage,
             trustPolicy: configuration.trustPolicy(store: services.trustStore),
             settings: services.settings,
-            fileCommands: configuration.makeFileCommandEnvironment()
+            fileCommands: configuration.makeFileCommandEnvironment(),
+            trashDirectory: configuration.trashDirectory
         )
         recentFoldersMenuController = RecentFoldersMenuController(store: services.recentFolders)
         appearanceController = AppearanceController(settings: services.settings)

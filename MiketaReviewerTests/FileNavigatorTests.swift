@@ -350,7 +350,11 @@ final class FileNavigatorTests {
 
         #expect(actions == [
             #selector(FileNavigatorViewController.openInTab(_:)),
-            Self.fileCommands[0], Self.fileCommands[3], Self.fileCommands[1], Self.fileCommands[2],
+            Self.fileCommands[0], Self.fileCommands[3],
+            #selector(FileNavigatorViewController.createFile(_:)), #selector(FileNavigatorViewController.createFolder(_:)),
+            #selector(FileNavigatorViewController.renameFileItem(_:)), #selector(FileNavigatorViewController.duplicateFileItems(_:)),
+            #selector(FileNavigatorViewController.moveFileItemsToTrash(_:)),
+            Self.fileCommands[1], Self.fileCommands[2],
         ])
         #expect(menu.items.first?.title == FileCommandTitles.openInTab)
         #expect(menu.items.filter { $0.action != nil }.allSatisfy { $0.target === fixture.controller })
@@ -404,9 +408,20 @@ struct FileTreeKeyCommandTests {
         #expect(FileTreeKeyCommand(keyDown: KeyEvents.downArrow(modifiers: [.command, .shift])) == nil)
     }
 
-    /// Return は名前変更（T14）なので、ここでは扱わない
-    @Test func returnIsLeftToTheOutline() {
-        #expect(FileTreeKeyCommand(keyDown: KeyEvents.key(.keyDown, characters: "\r", keyCode: 36)) == nil)
+    /// Return と Enter は名前の編集（T14。Finder と同じ）。修飾キー付きは扱わない
+    @Test func returnRenames() {
+        #expect(FileTreeKeyCommand(keyDown: KeyEvents.returnKey()) == .rename)
+        #expect(FileTreeKeyCommand(keyDown: KeyEvents.enter()) == .rename)
+        #expect(FileTreeKeyCommand(keyDown: KeyEvents.returnKey(modifiers: .command)) == nil)
+        #expect(FileTreeKeyCommand(keyDown: KeyEvents.returnKey(modifiers: .shift)) == nil)
+    }
+
+    /// ⌘⌫ はゴミ箱に入れる（T14。Finder と同じ）。⌫ だけ、⌥⌫ は扱わない
+    @Test func commandDeleteMovesToTrash() {
+        #expect(FileTreeKeyCommand(keyDown: KeyEvents.delete(modifiers: .command)) == .moveToTrash)
+        #expect(FileTreeKeyCommand(keyDown: KeyEvents.delete()) == nil)
+        #expect(FileTreeKeyCommand(keyDown: KeyEvents.delete(modifiers: .option)) == nil)
+        #expect(FileTreeKeyCommand(keyDown: KeyEvents.delete(modifiers: [.command, .shift])) == nil)
     }
 }
 

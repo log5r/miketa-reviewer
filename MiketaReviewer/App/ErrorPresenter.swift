@@ -2,12 +2,21 @@ import AppKit
 import WorkspaceKit
 import os
 
+/// ファイル操作の種類（T14）。失敗の文言の題を決める
+nonisolated enum FileOperationKind: Equatable {
+    case createFile
+    case createFolder
+    case rename
+    case duplicate
+    case moveToTrash
+}
+
 /// エラーをユーザーに見せる文言にして、アラートで知らせる（設計書 9 章）。
 ///
 /// パッケージはユーザーに見せる文字列を持たないので、エラーを文言にするのはここだけにする。
 /// フォルダを開けなかったときのエラー（アラート）と、ファイルを開けなかったときの文言（タブの中に出す。T11）、
 /// ファイルを保存できなかったときの文言（T12。`UnsavedChangesPrompting.reportSaveFailure` がシートで出す）、
-/// 自動保存できなかったときの文言（T13。タブのバナーに出す）を扱う。
+/// 自動保存できなかったときの文言（T13。タブのバナーに出す）、ファイル操作の失敗の文言（T14。シートで出す）を扱う。
 /// 対応するエラーは後続のタスクで足す。
 struct ErrorPresenter {
     /// アラートに出す文言。
@@ -158,6 +167,65 @@ struct ErrorPresenter {
         default:
             String(localized: "A file system error occurred while writing the file.", comment: "Alert detail when a file couldn't be saved for another reason")
         }
+    }
+
+    /// ファイル操作（T14）が失敗したときの文言。そのウィンドウのシートで出す（設計書 2.5）。
+    ///
+    /// - Parameter name: 作成では作ろうとしたフォルダの名前、それ以外では操作した項目の名前
+    static func content(forFileOperation operation: FileOperationKind, name: String, error: any Error) -> Content {
+        let message: String = switch operation {
+        case .createFile:
+            String(localized: "The file couldn’t be created in “\(name)”.", comment: "Alert title when a new file couldn't be created. The argument is the folder name")
+        case .createFolder:
+            String(localized: "The folder couldn’t be created in “\(name)”.", comment: "Alert title when a new folder couldn't be created. The argument is the name of the folder that would contain it")
+        case .rename:
+            String(localized: "“\(name)” couldn’t be renamed.", comment: "Alert title when an item couldn't be renamed. The argument is the item name")
+        case .duplicate:
+            String(localized: "“\(name)” couldn’t be duplicated.", comment: "Alert title when an item couldn't be duplicated. The argument is the item name")
+        case .moveToTrash:
+            String(localized: "“\(name)” couldn’t be moved to the Trash.", comment: "Alert title when an item couldn't be moved to the Trash. The argument is the item name")
+        }
+        guard let error = error as? WorkspaceError else {
+            return Content(message: message, informativeText: error.localizedDescription)
+        }
+        return Content(message: message, informativeText: fileOperationFailureReason(for: error))
+    }
+
+    private static func fileOperationFailureReason(for error: WorkspaceError) -> String {
+        switch error {
+        case .invalidName(.empty):
+            String(localized: "The name can’t be empty.", comment: "Alert detail when an item couldn't be renamed because the name is empty")
+        case .invalidName(.invalidCharacter):
+            String(localized: "The name can’t contain “/”.", comment: "Alert detail when an item couldn't be renamed because the name contains a slash")
+        case .invalidName(.reserved):
+            String(localized: "The names “.” and “..” can’t be used.", comment: "Alert detail when an item couldn't be renamed to . or ..")
+        case .invalidName(.tooLong):
+            String(localized: "The name is too long.", comment: "Alert detail when an item couldn't be renamed because the name is over 255 bytes")
+        case .invalidName(.alreadyExists(let existing)):
+            nameTakenReason(existing)
+        case .itemExists(let path):
+            nameTakenReason(path.name)
+        case .itemNotFound:
+            String(localized: "The item no longer exists.", comment: "Alert detail when a file operation failed because the item is gone")
+        case .permissionDenied:
+            String(localized: "You don’t have the required permission.", comment: "Alert detail when a file operation failed because of permissions")
+        case .trashUnavailable:
+            String(localized: "The volume doesn’t support the Trash.", comment: "Alert detail when an item couldn't be moved to the Trash because the volume has no Trash")
+        case .fileSystemFailed(_, errno: ENOSPC):
+            String(localized: "There isn’t enough space on the disk.", comment: "Alert detail when a file couldn't be saved because the disk is full")
+        case .fileSystemFailed(_, errno: EROFS):
+            String(localized: "The volume is read-only.", comment: "Alert detail when a file couldn't be saved because the volume is read-only")
+        default:
+            String(localized: "A file system error occurred while changing the item.", comment: "Alert detail when a file operation failed for another reason")
+        }
+    }
+
+    /// 名前の衝突（Finder と同じ文）
+    private static func nameTakenReason(_ name: String) -> String {
+        String(
+            localized: "The name “\(name)” is already taken. Choose a different name.",
+            comment: "Alert detail when an item couldn't be created or renamed because the name is used by another item. The argument is the name"
+        )
     }
 
     private static func couldNotOpenMessage(name: String) -> String {
