@@ -162,9 +162,12 @@ struct LocalWorkspaceHostWatchTests {
             }
             return changes
         }
+        /// 作業ツリーの出力に .git のパスがないか。出力ごとに調べる（まとめると、後のルートの見直しが前の漏れを吸収する）
         func hasNoGitPaths(in range: Range<Int>) -> Bool {
-            let changes = workTreeChanges(in: range)
-            return changes.items.union(changes.subtrees).allSatisfy { $0.components.first != ".git" }
+            collector.elements[range].allSatisfy { change in
+                guard case .workTree(let set) = change else { return true }
+                return set.items.union(set.subtrees).allSatisfy { $0.components.first != ".git" }
+            }
         }
         /// ルートの見直し（通知の欠落、監視を始める前の準備の通知）が混ざったか。混ざった区間は名前ごとの分類を確かめられない
         func hasRootRescan(in range: Range<Int>) -> Bool {
@@ -186,6 +189,10 @@ struct LocalWorkspaceHostWatchTests {
                 let marker = path("marker\(markerCount).txt")
                 let from = collector.elements.count
                 let inputFrom = recorder.batches.count
+                // 目印を含む通知の後は、目印の出力を確かめるまで次の通知を変化の流れに渡さない（目印より後の入力による出力が、
+                // 目印の出力より前に混ざらないように）
+                recorder.holdAfter(marker)
+                defer { recorder.release() }
                 dir.write(marker.description)
                 var boundary: Int?
                 var absorbed = false

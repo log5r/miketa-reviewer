@@ -108,17 +108,43 @@ extension Collector where Element == [FileSystemEvent] {
     var hasRootRescan: Bool { elements.contains { $0.contains { $0.path == .root && $0.scope == .subtree } } }
 }
 
-/// 監視の通知を、渡す前に記録する（変化の流れに入る前の入力で、分類を確かめられない区間を見分ける）
+/// 監視の通知を、渡す前に記録する（変化の流れに入る前の入力で、分類を確かめられない区間を見分ける）。
+/// `holdAfter(_:)` で目印を決めると、目印を含む通知を渡した後、`release()` まで次の通知を渡さない
+/// （目印より後の入力が、目印の出力より前に処理されないようにする）
 final class RecordingWatcher: FileChangeWatching {
+    private struct Hold {
+        var marker: WorkspacePath?
+        var released = false
+        var waiter: CheckedContinuation<Void, Never>?
+    }
+
     private let base: any FileChangeWatching
     private let received = Mutex<[[FileSystemEvent]]>([])
+    private let hold = Mutex(Hold())
 
     init(_ base: any FileChangeWatching) {
         self.base = base
     }
 
-    /// 届いた通知（届いた順）
+    /// 渡した通知（渡した順）
     var batches: [[FileSystemEvent]] { received.withLock { $0 } }
+
+    /// `marker` を含む通知を渡したら、`release()` まで次を渡さない
+    func holdAfter(_ marker: WorkspacePath) {
+        hold.withLock { $0 = Hold(marker: marker) }
+    }
+
+    /// 止めている通知を渡し始める
+    func release() {
+        let waiter = hold.withLock { hold in
+            hold.released = true
+            hold.marker = nil
+            let waiter = hold.waiter
+            hold.waiter = nil
+            return waiter
+        }
+        waiter?.resume()
+    }
 
     func watchChanges(excluding directories: [WorkspacePath]) async throws -> AsyncStream<[FileSystemEvent]> {
         let events = try await base.watchChanges(excluding: directories)
@@ -127,11 +153,27 @@ final class RecordingWatcher: FileChangeWatching {
             for await batch in events {
                 received.withLock { $0.append(batch) }
                 continuation.yield(batch)
+                await waitIfHolding(after: batch)
             }
             continuation.finish()
         }
-        continuation.onTermination = { _ in task.cancel() }
+        continuation.onTermination = { [self] _ in
+            task.cancel()
+            release()
+        }
         return stream
+    }
+
+    private func waitIfHolding(after batch: [FileSystemEvent]) async {
+        guard let marker = hold.withLock({ $0.marker }), batch.contains(where: { $0.path == marker }) else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resumeNow = hold.withLock { hold in
+                if hold.released || hold.marker != marker { return true }
+                hold.waiter = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
     }
 }
 
