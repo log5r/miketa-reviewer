@@ -64,15 +64,15 @@ struct TerminationFlowTests {
     }
 
     /// 保存が上限の時間を過ぎても終わらなければ、待たずに進む（終了できなくならない）。
+    /// 保存は `release()` まで終わらないので、段階が戻ること自体が「待たずに進んだ」ことを示す。
+    /// かかった実時間は確かめない（並行するテストでメインアクターが混むと、50 ミリ秒の上限でも数秒かかる）。
     @Test func savingStepProceedsAfterTimeout() async {
         let hang = HangingOperation()
         let step = TerminationFlow.savingStep(timeout: .milliseconds(50)) {
             await hang.wait()
         }
-        let start = ContinuousClock.now
 
         #expect(await step.run() == .proceed)
-        #expect(ContinuousClock.now - start < .seconds(5))
         hang.release()
     }
 
