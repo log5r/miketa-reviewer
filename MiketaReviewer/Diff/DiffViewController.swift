@@ -21,8 +21,8 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     let scrollView = NSScrollView()
     /// 本文のずれを示す横のスクローラ
     let horizontalScroller = NSScroller()
-    /// もっとも長い行の桁数（タブを展開したもの）
-    private let widestColumnCount: Int
+    /// もっとも長い行の幅（ポイント）
+    private let widestTextWidth: CGFloat
     private var displayOptionsObserver: (any NSObjectProtocol)?
 
     var layout: DiffLayout {
@@ -40,7 +40,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             displayOptions: .current,
             lineCount: max(content.oldLines.count, content.newLines.count)
         )
-        widestColumnCount = content.widestColumnCount(tabWidth: style.tabWidth)
+        widestTextWidth = Self.widestTextWidth(of: content, style: style)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -143,9 +143,26 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
 
     // MARK: - 横スクロール（K13）
 
+    /// もっとも長い行の幅（ポイント）。横スクロールの範囲に使う。
+    /// ASCII だけの行は等幅のフォントなので、桁数（タブを展開したもの）と空白の幅で求める。ほかの文字（全角の文字など）を
+    /// 含む行は空白の幅と同じとは限らないので、描くときと同じフォントと段落の属性で測る
+    static func widestTextWidth(of content: DiffViewContent, style: EditorTextStyle) -> CGFloat {
+        let attributes: [NSAttributedString.Key: Any] = [.font: style.font, .paragraphStyle: style.paragraphStyle]
+        var widest: CGFloat = 0
+        for lines in [content.oldLines, content.newLines] {
+            for line in lines {
+                let width = line.utf8.allSatisfy { $0 < 0x80 }
+                    ? CGFloat(DiffViewContent.columnCount(of: line, tabWidth: style.tabWidth)) * style.spaceWidth
+                    : ceil(NSAttributedString(string: line, attributes: attributes).size().width)
+                widest = max(widest, width)
+            }
+        }
+        return widest
+    }
+
     /// 本文のずれの上限
     var maximumHorizontalOffset: CGFloat {
-        let contentWidth = CGFloat(widestColumnCount) * renderContext.style.spaceWidth + 8
+        let contentWidth = widestTextWidth + 8
         return max(contentWidth - renderContext.textWidth(inRowWidth: tableView.bounds.width), 0)
     }
 
@@ -258,17 +275,23 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         return nil
     }
 
+    /// 見ていた行を探して同じ位置に戻す。新側の行番号を表全体から先に探し、なければ旧側で探す
+    /// （インラインでは削除の行が追加の行より前に並ぶので、行ごとに両側を見ると旧側に当たってしまう）
     private func restore(_ anchor: VisibleAnchor) {
-        let target = rows.rows.firstIndex { row in
-            let lines = Self.lines(of: row)
-            if let new = anchor.new, lines.new == new { return true }
-            if let old = anchor.old, lines.old == old { return true }
-            return false
-        }
-        guard let target else { return }
+        guard let target = Self.anchorRow(anchor, in: rows.rows) else { return }
         let y = max(tableView.rect(ofRow: target).minY - anchor.offset, 0)
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
         scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    static func anchorRow(_ anchor: VisibleAnchor, in rows: [DiffRow]) -> Int? {
+        if let new = anchor.new, let index = rows.firstIndex(where: { lines(of: $0).new == new }) {
+            return index
+        }
+        if let old = anchor.old {
+            return rows.firstIndex { lines(of: $0).old == old }
+        }
+        return nil
     }
 
     /// 行が表す旧側と新側の行番号

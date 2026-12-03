@@ -207,6 +207,29 @@ struct DiffViewTests {
         #expect(abs(after.offset - anchor.offset) < 1)
     }
 
+    /// 大きな置き換えの途中を見ていてインラインに切り替えると、旧側の削除の行ではなく新側の追加の行に戻る
+    @Test func switchingToInlinePrefersTheNewSideOfAReplacement() async throws {
+        let old = Self.numbered(200, prefix: "old")
+        let new = Self.numbered(200, prefix: "new")
+        let content = try await DiffViewContent.make(title: "a.txt", old: Self.text(old), new: Self.text(new))
+        let fixture = Fixture(content)
+        defer { fixture.close() }
+        let target = try #require(fixture.controller.rows.rows.firstIndex(of: .pair(old: 120, new: 120)))
+        fixture.table.scroll(NSPoint(x: 0, y: fixture.table.rect(ofRow: target).minY))
+        let anchor = try #require(fixture.controller.visibleAnchor())
+        #expect(anchor.new == 120)
+
+        fixture.controller.layout = .inline
+        fixture.layoutWindow()
+
+        let after = try #require(fixture.controller.visibleAnchor())
+        #expect(after.new == 120)
+        #expect(after.old == nil)
+        // 新側の番号がなければ、旧側の番号で探す
+        #expect(DiffViewController.anchorRow(.init(old: 5, new: nil, offset: 0), in: fixture.controller.rows.rows)
+            == fixture.controller.rows.rows.firstIndex(of: .removed(old: 5)))
+    }
+
     /// 展開した状態は切り替えても残る
     @Test func switchingLayoutKeepsExpansions() async throws {
         let content = try await Self.singleChange()
@@ -267,6 +290,25 @@ struct DiffViewTests {
         #expect(fixture.controller.renderContext.horizontalOffset == maximum)
         fixture.controller.scrollHorizontally(by: -.greatestFiniteMagnitude)
         #expect(fixture.controller.renderContext.horizontalOffset == 0)
+    }
+
+    /// 全角の文字を含む行は、空白の幅で数えず、描くときの幅で測る（同じ文字数の ASCII の行より広い）
+    @Test func fullWidthLinesAreMeasuredByRenderedWidth() async throws {
+        let ascii = try await DiffViewContent.make(title: "a.txt", old: "a\n", new: String(repeating: "x", count: 200) + "\n")
+        let japanese = try await DiffViewContent.make(title: "a.txt", old: "a\n", new: String(repeating: "あ", count: 200) + "\n")
+        let asciiWidth = DiffViewController.widestTextWidth(of: ascii, style: Self.style)
+        let japaneseWidth = DiffViewController.widestTextWidth(of: japanese, style: Self.style)
+        #expect(asciiWidth == 200 * Self.style.spaceWidth)
+        let measured = NSAttributedString(string: String(repeating: "あ", count: 200), attributes: [.font: Self.style.font]).size().width
+        #expect(japaneseWidth >= measured)
+        #expect(japaneseWidth > asciiWidth)
+
+        let fixture = Fixture(japanese)
+        defer { fixture.close() }
+        fixture.controller.setHorizontalOffset(.greatestFiniteMagnitude)
+        let textWidth = fixture.controller.renderContext.textWidth(inRowWidth: fixture.table.bounds.width)
+        // 最後までずらすと、行の終わりが見える範囲に入る
+        #expect(fixture.controller.renderContext.horizontalOffset + textWidth >= measured)
     }
 
     @Test func shortLinesHideTheHorizontalScroller() async throws {
