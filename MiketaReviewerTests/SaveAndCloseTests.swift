@@ -129,6 +129,25 @@ final class SaveAndCloseTests {
         }
     }
 
+    /// 確認の後にタブを閉じると、そのタブの後ろの作業（シンタックスハイライト。T17）も止まる
+    @Test func closingAfterReviewStopsBackgroundWork() async throws {
+        defer { await fixture.tearDown() }
+        let controller = try await fixture.openWorkspace("Project", texts: ["a.swift": "let a = 1\n"])
+        let document = await fixture.open("a.swift", in: controller)
+        controller.editorTabs.applyModelChanges()
+        let documentController = try #require(controller.editorTabs.documentViewController(for: document))
+        _ = documentController.view
+        documentController.applyModelChanges()
+        let highlight = try #require(documentController.highlightController)
+        try fixture.edit(document)
+        prompter.saveChangesAnswers = [.dontSave]
+
+        #expect(await controller.closeEditorTabAfterReview(document))
+
+        try await waitUntil { highlight.isStopped }
+        #expect(controller.editorTabs.documentViewController(for: document) == nil)
+    }
+
     /// 「保存」で保存に失敗したら閉じず、失敗を知らせる
     @Test func closingATabKeepsItWhenSavingFails() async throws {
         defer { await fixture.tearDown() }

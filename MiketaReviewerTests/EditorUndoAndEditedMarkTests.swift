@@ -100,6 +100,40 @@ final class EditorUndoAndEditedMarkTests {
         #expect(!a.hasUnsavedChanges)
     }
 
+    /// シンタックスハイライトの適用（属性だけの変化。T17）は、未保存の状態、変更の回数、本文の版、アンドゥの履歴を変えない。
+    /// 編集の後に塗り直しても、アンドゥで開いた時点に戻れば未保存が消える
+    @Test func highlightingDoesNotTouchUnsavedStateOrUndo() async throws {
+        defer { tearDown() }
+        let fixture = try makeFixture(["a.swift": "import Foundation\nlet greeting = \"hello\"\n"])
+        let a = await fixture.open("a.swift", .pinned)
+        let controller = try fixture.controller(for: a)
+        let highlight = try #require(controller.highlightController)
+        let document = try #require(a.textDocument)
+        let textView = try #require(controller.editor?.textView)
+        let revision = document.contentRevision
+        await highlight.waitUntilIdle()
+
+        #expect(!a.hasUnsavedChanges)
+        #expect(document.changeCount == 0)
+        #expect(document.contentRevision == revision)
+        #expect(!document.undoManager.canUndo)
+
+        let undoManager = document.undoManager
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        textView.insertText("// ", replacementRange: NSRange(location: 0, length: 0))
+        undoManager.endUndoGrouping()
+        await highlight.waitUntilIdle()
+        #expect(a.hasUnsavedChanges)
+        #expect(document.changeCount == 1)
+
+        undoManager.undo()
+        await highlight.waitUntilIdle()
+        #expect(textView.string.hasPrefix("import"))
+        #expect(!a.hasUnsavedChanges)
+        #expect(document.changeCount == 0)
+    }
+
     // MARK: - タブの印と閉じるボタン（設計書 2.3）
 
     /// 未保存のタブには点が出て、VoiceOver には「編集済み」が添えられる。閉じるボタンはポインタが乗るまで隠れる
