@@ -78,13 +78,14 @@ struct EditorSettingsView: View {
             LabeledContent(SettingsStrings.tabWidthLabel) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 4) {
-                        TextField(SettingsStrings.tabWidth, value: $settings.tabWidth, formatter: Self.tabWidthFormatter)
+                        // 名前は accessibilityLabel だけで付ける（題も付けると VoiceOver が「タブ幅、タブ幅」と 2 度読む）
+                        TextField(value: $settings.tabWidth, formatter: Self.tabWidthFormatter) { EmptyView() }
                             .labelsHidden()
                             .multilineTextAlignment(.trailing)
                             .frame(width: 44)
                             .accessibilityLabel(SettingsStrings.tabWidth)
                             .accessibilityIdentifier(SettingsIdentifier.tabWidth)
-                        Stepper(SettingsStrings.tabWidth, value: $settings.tabWidth, in: AppSettings.tabWidthRange)
+                        Stepper(value: $settings.tabWidth, in: AppSettings.tabWidthRange) { EmptyView() }
                             .labelsHidden()
                             .accessibilityLabel(SettingsStrings.tabWidth)
                             .accessibilityIdentifier(SettingsIdentifier.tabWidthStepper)
