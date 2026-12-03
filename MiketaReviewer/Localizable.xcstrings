@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ — Not on Disk" : {
+      "comment" : "Tooltip of an editor tab whose file was deleted, moved, or renamed outside the app. The argument is the relative path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ — ディスク上にありません"
+          }
+        }
+      }
+    },
     "%@, %@" : {
       "comment" : "Accessibility label of a file in the Open Quickly panel. The arguments are the file name and the path of its folder",
       "localizations" : {
@@ -8,6 +19,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@、%2$@"
+          }
+        }
+      }
+    },
+    "%@, Edited, Not on Disk" : {
+      "comment" : "Accessibility label of an editor tab with unsaved changes whose file is no longer on disk. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@、編集済み、ディスク上にありません"
+          }
+        }
+      }
+    },
+    "%@, Not on Disk" : {
+      "comment" : "Accessibility label of an editor tab whose file is no longer on disk. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@、ディスク上にありません"
           }
         }
       }
@@ -133,6 +166,17 @@
         }
       }
     },
+    "Keep My Changes" : {
+      "comment" : "Banner button that keeps the editor's unsaved changes. The next save overwrites the file on disk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分の変更を保持"
+          }
+        }
+      }
+    },
     "Line number" : {
       "comment" : "Placeholder and accessibility label of the field in the Jump to Line sheet",
       "localizations" : {
@@ -140,6 +184,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "行番号"
+          }
+        }
+      }
+    },
+    "Load Disk Version" : {
+      "comment" : "Banner button that replaces the editor's contents with the file on disk. It can be undone",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスクの内容を読み込む"
           }
         }
       }
@@ -188,6 +243,17 @@
         }
       }
     },
+    "Save to Re-create" : {
+      "comment" : "Banner button that saves the editor's contents to the original path of a file that no longer exists",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存して作り直す"
+          }
+        }
+      }
+    },
     "Search files by name" : {
       "comment" : "Placeholder of the search field in the Open Quickly panel",
       "localizations" : {
@@ -195,6 +261,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ファイル名で検索"
+          }
+        }
+      }
+    },
+    "The folder that contained the file no longer exists." : {
+      "comment" : "Alert detail when a file that is no longer on disk couldn't be re-created because its folder is gone",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルがあったフォルダがありません。"
+          }
+        }
+      }
+    },
+    "This file is no longer on disk. It may have been moved, renamed, or deleted." : {
+      "comment" : "Banner above the editor when the open file no longer exists on disk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルはディスク上にありません。移動、名前の変更、または削除された可能性があります。"
+          }
+        }
+      }
+    },
+    "This file was changed on disk. The editor has unsaved changes." : {
+      "comment" : "Banner above the editor when the open file changed on disk while it has unsaved changes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルはディスク上で変更されています。エディタには保存していない変更があります。"
           }
         }
       }
@@ -1328,6 +1427,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%1$@”には、%2$@で保存できない文字が含まれています。"
+          }
+        }
+      }
+    },
+    "“%@” couldn’t be saved automatically." : {
+      "comment" : "Banner above the editor when the file couldn't be saved automatically. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を自動保存できませんでした。"
           }
         }
       }

@@ -111,6 +111,9 @@ final class WorkspaceWindowManager {
         controller.onClose = { [weak self] closed in
             self?.windowDidClose(closed)
         }
+        controller.suspendsAutosave = { [weak self] in
+            self?.isTerminating ?? false
+        }
         position(controller.window)
         windowControllers.append(controller)
         // 監視を始めてからルートを読む
@@ -148,9 +151,25 @@ final class WorkspaceWindowManager {
     /// 1 回の終了の流れの間に「保存しない」「変更内容を破棄」を選んだ文書の版（流れのやり直しで尋ね直さない）
     private var terminationDiscards: WorkspaceWindowController.DiscardedRevisions = [:]
 
+    /// 終了の流れの最中か（`beginTerminationReview()` から `endTerminationReview()` まで）。最中は自動保存しない（T13）
+    private(set) var isTerminating = false
+
     /// 終了の流れを始める（`applicationShouldTerminate`）。前の流れで「保存しない」を選んだ記録を消す
     func beginTerminationReview() {
         terminationDiscards = [:]
+        isTerminating = true
+    }
+
+    /// 終了しなかった（キャンセル、保存の失敗）。自動保存を戻す
+    func endTerminationReview() {
+        isTerminating = false
+    }
+
+    /// アプリが非アクティブになった（`applicationDidResignActive`）。すべてのウィンドウの未保存の文書を自動保存する（T13、ED-08）
+    func autosaveAllWindows() {
+        for controller in windowControllers {
+            controller.requestAutosave()
+        }
     }
 
     /// 終了を許す直前の確かめ（`TerminationFlow.isReadyToTerminate`）。確かめていない未保存の文書か、進行中の保存がある。

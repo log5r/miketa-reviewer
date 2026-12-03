@@ -17,8 +17,13 @@ final class EditorTabsViewController: NSViewController {
     let tabViewController = NSTabViewController()
     /// タブがあるかが変わった（中央の領域の中身を切り替える）
     var onHasTabsChange: (@MainActor (Bool) -> Void)?
-    /// タブの閉じるボタンかカスタムアクションで閉じようとした。ウィンドウのコントローラの閉じる流れ（未保存の確認）に渡す（T12）
+    /// タブの閉じるボタンかカスタムアクション、バナーの「タブを閉じる」で閉じようとした。ウィンドウのコントローラの閉じる流れ
+    /// （未保存の確認）に渡す（T12、T13）
     var onCloseRequest: (@MainActor (OpenDocument) -> Void)?
+    /// 自動保存の失敗のバナーの「保存」。ウィンドウのコントローラの保存（表せない文字の確認、失敗のシート）に渡す（T13）
+    var onSaveRequest: (@MainActor (OpenDocument) -> Void)?
+    /// ディスク上にないバナーの「保存して作り直す」。ウィンドウのコントローラに渡す（T13）
+    var onRecreateRequest: (@MainActor (OpenDocument) -> Void)?
 
     /// 文書ごとのエディタの画面（タブの並び順）
     private(set) var documentViewControllers: [DocumentViewController] = []
@@ -87,7 +92,7 @@ final class EditorTabsViewController: NSViewController {
 
     // MARK: - モデルの購読（設計書 2.4）
 
-    /// モデルの並び、選択、各文書のパス、プレビューかどうか、未保存かを購読する。ビューを読む前から始める
+    /// モデルの並び、選択、各文書のパス、プレビューかどうか、未保存か、ディスク上にあるかを購読する。ビューを読む前から始める
     /// （タブがないときは中央の領域に載っていないので）
     func startObserving() {
         guard observationTask == nil else { return }
@@ -99,6 +104,7 @@ final class EditorTabsViewController: NSViewController {
                     _ = document.path
                     _ = document.isPreview
                     _ = document.hasUnsavedChanges
+                    _ = document.diskStatus
                 }
                 _ = documents.selected
                 _ = documents.editorFocusRequest?.serial
@@ -166,7 +172,8 @@ final class EditorTabsViewController: NSViewController {
                     name: document.name,
                     relativePath: document.path.description,
                     isPreview: document.isPreview,
-                    isEdited: document.hasUnsavedChanges
+                    isEdited: document.hasUnsavedChanges,
+                    isMissingOnDisk: document.diskStatus == .missing
                 )
             },
             selectedID: documents.selected.map(ObjectIdentifier.init)
@@ -183,7 +190,7 @@ final class EditorTabsViewController: NSViewController {
     }
 
     private func makeDocumentViewController(for document: OpenDocument) -> DocumentViewController {
-        DocumentViewController(
+        let controller = DocumentViewController(
             document: document,
             documents: documents,
             settings: settings,
@@ -191,6 +198,11 @@ final class EditorTabsViewController: NSViewController {
             commands: commands,
             iconProvider: iconProvider
         )
+        // バナーの操作のうち、ウィンドウの流れ（確認、シート）を通すもの（設計書 2.2）
+        controller.onCloseRequest = { [weak self] document in self?.onCloseRequest?(document) }
+        controller.onSaveRequest = { [weak self] document in self?.onSaveRequest?(document) }
+        controller.onRecreateRequest = { [weak self] document in self?.onRecreateRequest?(document) }
+        return controller
     }
 
     private func document(for id: ObjectIdentifier) -> OpenDocument? {

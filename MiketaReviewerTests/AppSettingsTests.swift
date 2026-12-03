@@ -55,6 +55,27 @@ struct AppSettingsTests {
         #expect(settings.wrapsLines == AppSettings.defaultWrapsLines)
     }
 
+    /// 非アクティブ時の自動保存は既定でオン（仕様 7.11）。保存して読み直せ、方針に写る（T13: ED-08）
+    @Test func autosaveSettingDefaultsToOnAndRoundTrips() {
+        let defaults = EditorTestSupport.makeUserDefaults()
+        let settings = AppSettings(userDefaults: defaults)
+        #expect(settings.autosavesWhenInactive)
+        #expect(settings.autosavePolicy == .default)
+
+        settings.autosavesWhenInactive = false
+
+        #expect(settings.autosavePolicy == AutosavePolicy(savesWhenInactive: false))
+        #expect(defaults.object(forKey: AppSettings.Key.autosavesWhenInactive) as? Bool == false)
+        #expect(AppSettings(userDefaults: defaults).autosavesWhenInactive == false)
+    }
+
+    @Test func invalidStoredAutosaveValueFallsBackToTheDefault() {
+        let settings = EditorTestSupport.makeSettings { defaults in
+            defaults.set("not a bool", forKey: AppSettings.Key.autosavesWhenInactive)
+        }
+        #expect(settings.autosavesWhenInactive == AppSettings.defaultAutosavesWhenInactive)
+    }
+
     @Test func fontSizeIsClampedWhenSet() {
         let settings = EditorTestSupport.makeSettings()
         settings.editorFont = EditorFont(name: nil, size: 1)

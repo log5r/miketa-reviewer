@@ -1,4 +1,5 @@
 import AppKit
+import os
 import QuickLookUI
 import SyntaxKit
 import WorkspaceKit
@@ -10,7 +11,8 @@ import WorkspaceKit
 /// - エディタ（`CodeEditorView`）はタブごとに持ち、文書を読み終えたときに 1 回だけ `attach` する
 /// - `CodeTextView` の delegate になり、編集をモデルに知らせ（プレビューを固定にする。ED-10）、
 ///   カーソルとスクロールの位置を記録する（WS-05）。`undoManager(for:)` で文書ごとの UndoManager を返す（T12）
-/// - エディタの上にバナー（`bannerStack`）を積む。T11 は改行コードの混在（ED-05）、T13 は衝突と「ディスク上にない」
+/// - エディタの上にバナー（`bannerStack`）を積む。T11 は改行コードの混在（ED-05）、T13 は衝突、「ディスク上にない」、自動保存の失敗。
+///   T13 のバナーは文書の `diskStatus` と `autosaveFailure` を購読して出し入れする（設計書 8.1）
 /// - 文書を `attach` したときに、シンタックスハイライト（`SyntaxHighlightController`。T17）を作って持つ。言語は文書の
 ///   名前から決め、名前が変わったら決め直す。タブを閉じたら `stopBackgroundWork()` で止める
 final class DocumentViewController: NSViewController {
@@ -61,6 +63,25 @@ final class DocumentViewController: NSViewController {
     /// 中身（エディタか案内）を出したら、それを最初の応答者にする（クイックオープンから開いたとき。T20）
     private(set) var wantsContentFocus = false
 
+    /// バナーの「タブを閉じる」。ウィンドウの閉じる流れ（未保存の確認）を通す（T13。設計書 2.2）
+    var onCloseRequest: (@MainActor (OpenDocument) -> Void)?
+    /// 自動保存の失敗のバナーの「保存」。ウィンドウの保存（表せない文字の確認、失敗のシート）を通す
+    var onSaveRequest: (@MainActor (OpenDocument) -> Void)?
+    /// ディスク上にないバナーの「保存して作り直す」
+    var onRecreateRequest: (@MainActor (OpenDocument) -> Void)?
+    /// ディスクとの関係の購読（T13）
+    private var diskObservationTask: Task<Void, Never>?
+    /// 出している自動保存の失敗のバナーの番号
+    private var shownAutosaveFailureSerial: UInt64?
+    /// 閉じるボタンで消した自動保存の失敗の番号。同じ失敗は出し直さない
+    private var dismissedAutosaveFailureSerial: UInt64?
+    /// 最後に見た指紋（読み直しと保存で、改行コードの混在のバナーを見直す）
+    private var lastDiskFingerprint: DiskFingerprint?
+    /// 「自分の変更を保持」「ディスクの内容を読み込む」の Task（テストが待つ）
+    private(set) var bannerActionTask: Task<Void, Never>?
+
+    private static let logger = Logger(subsystem: AppLog.subsystem, category: "EditorTabs.document")
+
     init(
         document: OpenDocument,
         documents: OpenDocuments,
@@ -85,6 +106,7 @@ final class DocumentViewController: NSViewController {
 
     isolated deinit {
         observationTask?.cancel()
+        diskObservationTask?.cancel()
         highlightController?.stop()
         NotificationCenter.default.removeObserver(self)
     }
@@ -137,7 +159,7 @@ final class DocumentViewController: NSViewController {
         applyContentFocusIfNeeded()
     }
 
-    /// 文書の中身と名前の変化を購読する。購読はこのビューコントローラの寿命に結び付ける
+    /// 文書の中身と名前の変化、ディスクとの関係（T13）を購読する。購読はこのビューコントローラの寿命に結び付ける
     private func observeDocument() {
         let document = document
         observationTask = Task { [weak self] in
@@ -147,6 +169,12 @@ final class DocumentViewController: NSViewController {
             }) {
                 guard let self else { return }
                 self.applyModelChanges()
+            }
+        }
+        diskObservationTask = Task { [weak self] in
+            for await _ in Observations({ DiskBannerInputs(document) }) {
+                guard let self else { return }
+                self.applyDiskState()
             }
         }
     }
@@ -168,6 +196,7 @@ final class DocumentViewController: NSViewController {
             }
         }
         self.presentation = presentation
+        applyDiskState()
         editor?.textView.setAccessibilityLabel(document.name)
         // 名前変更（T14）で言語が変わったら付け替える
         highlightController?.setLanguage(LanguageRegistry.language(forFileName: document.name))
@@ -245,6 +274,7 @@ final class DocumentViewController: NSViewController {
             language: LanguageRegistry.language(forFileName: document.name)
         )
         needsViewStateRestore = true
+        lastDiskFingerprint = textDocument.diskFingerprint
         updateLineEndingBanner(for: textDocument)
         view.needsLayout = true
     }
@@ -333,10 +363,13 @@ final class DocumentViewController: NSViewController {
         }
     }
 
-    /// バナーを出す。同じ種類のバナーがあれば置き換える（種類ごとに 1 つまで）
+    /// バナーを出す。同じ種類のバナーがあれば置き換える（種類ごとに 1 つまで）。種類の順（`EditorBannerKind` の宣言の順）に積む
     private func showBanner(_ banner: EditorBannerView) {
         removeBanner(of: banner.kind)
-        bannerStack.addArrangedSubview(banner)
+        let order = EditorBannerKind.allCases
+        let rank = order.firstIndex(of: banner.kind) ?? order.endIndex
+        let index = banners.firstIndex { (order.firstIndex(of: $0.kind) ?? order.endIndex) > rank } ?? banners.count
+        bannerStack.insertArrangedSubview(banner, at: index)
         banner.widthAnchor.constraint(equalTo: bannerStack.widthAnchor).isActive = true
     }
 
@@ -352,12 +385,184 @@ final class DocumentViewController: NSViewController {
             bannerStack.removeArrangedSubview(banner)
             banner.removeFromSuperview()
         }
+        shownAutosaveFailureSerial = nil
+    }
+
+    // MARK: - 外部変更と自動保存のバナー（T13。仕様 ED-04、ED-08。設計書 8.1）
+
+    /// 文書のディスクとの関係を、バナーに写す（購読から。テストからも呼ぶ）。エディタを出しているときだけ出す
+    func applyDiskState() {
+        guard isViewLoaded, presentation == .editor, let textDocument = attachedDocument, document.textDocument === textDocument else {
+            return
+        }
+        if textDocument.diskFingerprint != lastDiskFingerprint {
+            // 読み直しと保存で本文の改行コードが変わりうる
+            lastDiskFingerprint = textDocument.diskFingerprint
+            updateLineEndingBanner(for: textDocument)
+        }
+        switch document.diskStatus {
+        case .present:
+            removeBanner(of: .diskConflict)
+            removeBanner(of: .missingOnDisk)
+        case .conflict:
+            removeBanner(of: .missingOnDisk)
+            if !hasBanner(of: .diskConflict) {
+                showBanner(makeConflictBanner(), announcing: true)
+            }
+        case .missing:
+            removeBanner(of: .diskConflict)
+            if !hasBanner(of: .missingOnDisk) {
+                showBanner(makeMissingBanner(), announcing: true)
+            }
+        }
+        updateAutosaveFailureBanner(for: textDocument)
+    }
+
+    private func hasBanner(of kind: EditorBannerKind) -> Bool {
+        banners.contains { $0.kind == kind }
+    }
+
+    /// バナーを出し、選択中のタブなら VoiceOver に読み上げを求める（画面を見ないと気づけないため）
+    private func showBanner(_ banner: EditorBannerView, announcing: Bool) {
+        showBanner(banner)
+        guard announcing, documents.selected === document else { return }
+        NSAccessibility.post(
+            element: view.window ?? banner,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: banner.messageField.stringValue,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ]
+        )
+    }
+
+    private func makeConflictBanner() -> EditorBannerView {
+        EditorBannerView(
+            kind: .diskConflict,
+            style: .warning,
+            message: String(
+                localized: "This file was changed on disk. The editor has unsaved changes.",
+                comment: "Banner above the editor when the open file changed on disk while it has unsaved changes"
+            ),
+            actions: [
+                EditorBannerView.Action(
+                    title: String(
+                        localized: "Keep My Changes",
+                        comment: "Banner button that keeps the editor's unsaved changes. The next save overwrites the file on disk"
+                    ),
+                    handler: { [weak self] in self?.keepLocalChanges() }
+                ),
+                EditorBannerView.Action(
+                    title: String(
+                        localized: "Load Disk Version",
+                        comment: "Banner button that replaces the editor's contents with the file on disk. It can be undone"
+                    ),
+                    handler: { [weak self] in self?.reloadFromDisk() }
+                ),
+            ],
+            onClose: nil
+        )
+    }
+
+    private func makeMissingBanner() -> EditorBannerView {
+        EditorBannerView(
+            kind: .missingOnDisk,
+            style: .warning,
+            message: String(
+                localized: "This file is no longer on disk. It may have been moved, renamed, or deleted.",
+                comment: "Banner above the editor when the open file no longer exists on disk"
+            ),
+            actions: [
+                EditorBannerView.Action(
+                    title: String(
+                        localized: "Save to Re-create",
+                        comment: "Banner button that saves the editor's contents to the original path of a file that no longer exists"
+                    ),
+                    handler: { [weak self] in
+                        guard let self else { return }
+                        self.onRecreateRequest?(self.document)
+                    }
+                ),
+                EditorBannerView.Action(
+                    title: String(localized: "Close Tab", comment: "File menu item (Command-W) that closes the selected editor tab"),
+                    handler: { [weak self] in
+                        guard let self else { return }
+                        self.onCloseRequest?(self.document)
+                    }
+                ),
+            ],
+            onClose: nil
+        )
+    }
+
+    /// 自動保存の失敗のバナー。未保存の変更がなくなったら出さない。閉じた失敗は出し直さない
+    private func updateAutosaveFailureBanner(for textDocument: TextDocument) {
+        guard let failure = document.autosaveFailure, textDocument.hasUnsavedChanges,
+              failure.serial != dismissedAutosaveFailureSerial
+        else {
+            removeBanner(of: .autosaveFailed)
+            shownAutosaveFailureSerial = nil
+            return
+        }
+        guard failure.serial != shownAutosaveFailureSerial else { return }
+        shownAutosaveFailureSerial = failure.serial
+        showBanner(EditorBannerView(
+            kind: .autosaveFailed,
+            style: .warning,
+            message: ErrorPresenter.autosaveFailureMessage(name: document.name, result: failure.result),
+            actions: [
+                EditorBannerView.Action(
+                    // 保存の確認とメニューの「保存」と同じ語
+                    title: String(localized: "Save", comment: "Button in the unsaved changes alert, and the File menu item"),
+                    handler: { [weak self] in
+                        guard let self else { return }
+                        self.onSaveRequest?(self.document)
+                    }
+                ),
+            ],
+            onClose: { [weak self] banner in
+                guard let self else { return }
+                self.dismissedAutosaveFailureSerial = failure.serial
+                self.shownAutosaveFailureSerial = nil
+                self.removeBanner(of: banner.kind)
+                self.returnFocusToEditorIfNeeded()
+            }
+        ), announcing: true)
+    }
+
+    /// 「自分の変更を保持」
+    func keepLocalChanges() {
+        let documents = documents
+        let document = document
+        bannerActionTask = Task {
+            await documents.keepLocalChanges(document)
+        }
+    }
+
+    /// 「ディスクの内容を読み込む」。読めなかったら音で知らせる（暫定。ファイルがなければ、ディスク上にないバナーに替わる）
+    func reloadFromDisk() {
+        let documents = documents
+        let document = document
+        bannerActionTask = Task {
+            let result = await documents.reloadFromDisk(document)
+            switch result {
+            case .reloaded, .missing, .cancelled:
+                break
+            case .notText, .failed:
+                Self.logger.error("Could not load the disk version: \(String(describing: result), privacy: .private)")
+                NSSound.beep()
+            }
+        }
     }
 
     private func dismissBanner(_ banner: EditorBannerView) {
         dismissedBanners.insert(banner.kind)
         removeBanner(of: banner.kind)
-        // フォーカスが閉じるボタンにあったら、エディタに戻す
+        returnFocusToEditorIfNeeded()
+    }
+
+    /// フォーカスが閉じたバナーのボタンにあったら、エディタに戻す
+    private func returnFocusToEditorIfNeeded() {
         if let editor, view.window?.firstResponder == nil || view.window?.firstResponder === view.window {
             view.window?.makeFirstResponder(editor.textView)
         }
@@ -456,5 +661,21 @@ extension DocumentViewController: QLPreviewPanelDataSource, QLPreviewPanelDelega
         guard let noticeView, let window = noticeView.window else { return .zero }
         let icon = noticeView.iconView
         return window.convertToScreen(icon.convert(icon.bounds, to: nil))
+    }
+}
+
+/// バナーに写す文書の状態（購読の値。T13）
+private struct DiskBannerInputs: Equatable {
+    var diskStatus: DiskStatus
+    var autosaveFailureSerial: UInt64?
+    var hasUnsavedChanges: Bool
+    var diskFingerprint: DiskFingerprint?
+
+    @MainActor
+    init(_ document: OpenDocument) {
+        diskStatus = document.diskStatus
+        autosaveFailureSerial = document.autosaveFailure?.serial
+        hasUnsavedChanges = document.textDocument?.hasUnsavedChanges ?? false
+        diskFingerprint = document.textDocument?.diskFingerprint
     }
 }

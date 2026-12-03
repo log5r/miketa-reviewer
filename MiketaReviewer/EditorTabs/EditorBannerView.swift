@@ -2,20 +2,31 @@ import AppKit
 
 /// エディタの上に出すバナーの種類（設計書 8.1）。種類ごとに 1 つまで出す。
 ///
-/// T11 は改行コードの混在で使う。T13 が衝突と「ディスク上にない」を足す。
-enum EditorBannerKind: Hashable {
+/// T11 は改行コードの混在で使う。T13 が衝突、「ディスク上にない」、自動保存の失敗を足す。
+/// 宣言の順が積む順（上から）になる。
+enum EditorBannerKind: Hashable, CaseIterable {
+    /// ディスク上で変更された（未保存の変更との衝突。仕様 ED-04）
+    case diskConflict
+    /// ディスク上にない（削除、外部での移動・名前変更。仕様 ED-04）
+    case missingOnDisk
+    /// 自動保存できなかった（仕様 ED-08。T13）
+    case autosaveFailed
     /// 改行コードが混在している（仕様 ED-05）
     case mixedLineEndings
 
     /// UI テストでバナーを探すための識別子（NFR-09）
     var accessibilityIdentifier: String {
         switch self {
+        case .diskConflict: "disk-conflict-banner"
+        case .missingOnDisk: "missing-file-banner"
+        case .autosaveFailed: "autosave-failure-banner"
         case .mixedLineEndings: "line-ending-banner"
         }
     }
 }
 
 /// エディタの上のバナー（設計書 8.1）。記号、本文、操作のボタン（0 個以上）、閉じるボタンからなる。
+/// 閉じたときの処理（`onClose`）がなければ閉じるボタンを置かない（状態が続く間は出し続けるバナー。T13）。
 ///
 /// 背景は見出しの素材（`NSVisualEffectView` の `.headerView`）と下端の区切り線で、色はセマンティックカラーだけを使う。
 /// 「透明度を下げる」「コントラストを上げる」はシステムの素材と色に任せる。
@@ -50,14 +61,25 @@ final class EditorBannerView: NSView {
     let kind: EditorBannerKind
     /// 本文
     let messageField: NSTextField
-    /// 閉じるボタン
+    /// 閉じるボタン。閉じられないバナーでは表示に載せない
     let closeButton: NSButton
     /// 操作のボタン（並べた順）
     private(set) var actionButtons: [NSButton] = []
     private var actions: [Action] = []
-    private let onClose: @MainActor (EditorBannerView) -> Void
+    private let onClose: (@MainActor (EditorBannerView) -> Void)?
 
-    init(kind: EditorBannerKind, style: Style, message: String, actions: [Action] = [], onClose: @escaping @MainActor (EditorBannerView) -> Void) {
+    /// 閉じるボタンがあるか
+    var isClosable: Bool {
+        onClose != nil
+    }
+
+    init(
+        kind: EditorBannerKind,
+        style: Style,
+        message: String,
+        actions: [Action] = [],
+        onClose: (@MainActor (EditorBannerView) -> Void)?
+    ) {
         self.kind = kind
         self.actions = actions
         self.onClose = onClose
@@ -111,7 +133,7 @@ final class EditorBannerView: NSView {
         closeButton.toolTip = String(localized: "Close", comment: "Button that closes a banner above the editor")
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        let stack = NSStackView(views: [symbol, messageField] + actionButtons + [closeButton])
+        let stack = NSStackView(views: [symbol, messageField] + actionButtons + (onClose != nil ? [closeButton] : []))
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
@@ -151,6 +173,6 @@ final class EditorBannerView: NSView {
     }
 
     @objc func close(_ sender: Any?) {
-        onClose(self)
+        onClose?(self)
     }
 }

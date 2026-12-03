@@ -18,6 +18,9 @@ import os
 ///
 /// 信頼の状態（WS-07）も `prepare()` で読み、制限モードの表示を当てる。記録がなければ、ウィンドウが画面に出てから
 /// 確認をシートで出す（`requestTrustDecisionIfNeeded()`。設計書 2.2）。
+///
+/// ウィンドウがメインでなくなったとき（`windowDidResignMain`）とアプリが非アクティブになったとき
+/// （`WorkspaceWindowManager.autosaveAllWindows()`）に、未保存の文書を自動で保存する（`requestAutosave()`。T13、ED-08）。
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     /// UI テストでワークスペースのウィンドウを探すための識別子（NFR-09）
     static let windowAccessibilityIdentifier = "workspace-window"
@@ -43,6 +46,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     let editorTabs: EditorTabsViewController
     /// 保存と閉じるときの確認（T12。設計書 2.2）
     let unsavedChangesPrompter: any UnsavedChangesPrompting
+    /// 設定（自動保存の方針を読む。T13）
+    let settings: AppSettings
 
     /// 新しいウィンドウの中身の大きさ
     static let defaultContentSize = NSSize(width: 1100, height: 720)
@@ -64,6 +69,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         self.stateKeeper = stateKeeper
         self.trustPolicy = trustPolicy
         self.unsavedChangesPrompter = unsavedChangesPrompter
+        self.settings = settings
         let editorArea = EditorAreaViewController()
         let editorTabs = EditorTabsViewController(
             documents: session.documents,
@@ -111,6 +117,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         Self.applyTitle(of: session.rootURL, to: window)
         editorTabs.onCloseRequest = { [weak self] document in
             self?.closeEditorTab(document)
+        }
+        // 外部変更と自動保存のバナーの操作（T13。設計書 2.2）
+        editorTabs.onSaveRequest = { [weak self] document in
+            guard let self else { return }
+            self.bannerSaveTask = Task { await self.save(document) }
+        }
+        editorTabs.onRecreateRequest = { [weak self] document in
+            guard let self else { return }
+            self.bannerSaveTask = Task { await self.recreate(document) }
         }
     }
 
@@ -321,9 +336,60 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// 「保存して作り直す」（T13。ディスク上にない文書のバナー）。元のパスに書き、失敗したら知らせる。作り直せたら true
+    @discardableResult
+    func recreate(_ document: OpenDocument) async -> Bool {
+        let result = await session.documents.recreate(document, unrepresentableCharacters: unrepresentableCharacterHandling)
+        guard result == .saved else {
+            await reportSaveFailure(result, of: document)
+            return false
+        }
+        return true
+    }
+
+    /// バナーの「保存」「保存して作り直す」で始めた保存（テストで終わりを待つ）
+    private(set) var bannerSaveTask: Task<Void, Never>?
+
     private func reportSaveFailure(_ result: DocumentSaveResult, of document: OpenDocument) async {
         guard let content = ErrorPresenter.content(forSaving: document.name, result: result), let window else { return }
         await unsavedChangesPrompter.reportSaveFailure(content, on: window)
+    }
+
+    // MARK: - 自動保存（T13。仕様 ED-08。設計書 2.2）
+
+    /// 自動保存を止めるか（終了の流れの最中）。`WorkspaceWindowManager` が設定する
+    var suspendsAutosave: (@MainActor () -> Bool)?
+    /// 動いている自動保存（テストで終わりを待つ）
+    private(set) var autosaveTask: Task<Void, Never>?
+    /// 自動保存の最中に、もう一度求められた
+    private var needsAutosaveAgain = false
+    /// ウィンドウを閉じた（`windowWillClose` の後）。閉じたウィンドウの文書は自動保存しない
+    private var hasClosedWindow = false
+
+    /// 今、自動保存してよいか。設定で切ったとき、閉じる確認の流れ（タブ、ウィンドウ、終了）の最中、ウィンドウを閉じた後、
+    /// 終了の流れの最中はしない（利用者がまだ選んでいない、「保存しない」を選んだ文書を書かない）
+    var canAutosave: Bool {
+        settings.autosavesWhenInactive && !hasClosedWindow && !isClosingWithReview && !(suspendsAutosave?() ?? false)
+    }
+
+    /// 未保存の文書を、確かめずに保存する（表せない文字があれば書かない。衝突とディスク上にない文書は除く）。
+    /// 結果はモデルが文書の状態に入れ、タブのバナーで知らせる（シートは出さない）。自動保存の最中に求められたら、
+    /// 終わった後にもう 1 回だけ行う
+    func requestAutosave() {
+        guard canAutosave else { return }
+        guard autosaveTask == nil else {
+            needsAutosaveAgain = true
+            return
+        }
+        autosaveTask = Task { [weak self] in
+            while let self {
+                self.needsAutosaveAgain = false
+                guard self.canAutosave else { break }
+                _ = await self.session.documents.autosave(on: .inactive, policy: self.settings.autosavePolicy)
+                guard self.needsAutosaveAgain else { break }
+            }
+            self?.autosaveTask = nil
+        }
     }
 
     // MARK: - 閉じるときの確認（T12。仕様 ED-01、ED-09、NFR-05。設計書 2.2）
@@ -594,6 +660,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        // 閉じるとメインでなくなるが、確認で「保存しない」を選んだ文書を自動保存で書かない（T13）
+        hasClosedWindow = true
         recordCurrentState()
         expandedPathsObservation?.cancel()
         expandedPathsObservation = nil
@@ -617,6 +685,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidBecomeMain(_ notification: Notification) {
         presentPendingTrustPromptIfPossible()
+    }
+
+    /// 同じアプリの別のウィンドウや、別のアプリへ移った（T13、ED-08）
+    func windowDidResignMain(_ notification: Notification) {
+        requestAutosave()
     }
 }
 

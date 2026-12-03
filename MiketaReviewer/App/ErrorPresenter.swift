@@ -6,7 +6,8 @@ import os
 ///
 /// パッケージはユーザーに見せる文字列を持たないので、エラーを文言にするのはここだけにする。
 /// フォルダを開けなかったときのエラー（アラート）と、ファイルを開けなかったときの文言（タブの中に出す。T11）、
-/// ファイルを保存できなかったときの文言（T12。`UnsavedChangesPrompting.reportSaveFailure` がシートで出す）を扱う。
+/// ファイルを保存できなかったときの文言（T12。`UnsavedChangesPrompting.reportSaveFailure` がシートで出す）、
+/// 自動保存できなかったときの文言（T13。タブのバナーに出す）を扱う。
 /// 対応するエラーは後続のタスクで足す。
 struct ErrorPresenter {
     /// アラートに出す文言。
@@ -92,28 +93,7 @@ struct ErrorPresenter {
     /// 保存できなかったとき（T12）の文言。そのウィンドウのシートで出す（設計書 2.2）。保存できたかキャンセルなら nil。
     /// 文書は未保存のまま残るので、そのことを 2 段落目で伝える
     static func content(forSaving name: String, result: DocumentSaveResult) -> Content? {
-        let reason: String
-        switch result {
-        case .saved, .cancelled:
-            return nil
-        case .conflict:
-            reason = String(
-                localized: "The file was changed on disk after it was last opened or saved, so it wasn’t overwritten.",
-                comment: "Alert detail when a file couldn't be saved because it changed on disk"
-            )
-        case .missing:
-            reason = String(
-                localized: "The file no longer exists. It may have been moved, renamed, or deleted.",
-                comment: "Alert detail when a file couldn't be saved because it no longer exists"
-            )
-        case .unrepresentableCharacters:
-            reason = String(
-                localized: "The text contains characters that can’t be saved.",
-                comment: "Alert detail when a file couldn't be saved because some characters can't be encoded"
-            )
-        case .failed(let error):
-            reason = saveFailureReason(for: error)
-        }
+        guard let reason = saveFailureReason(for: result) else { return nil }
         let kept = String(
             localized: "Your changes are still in the editor.",
             comment: "Second paragraph of the alert shown when a file couldn't be saved"
@@ -124,10 +104,51 @@ struct ErrorPresenter {
         )
     }
 
+    /// 自動保存できなかったとき（T13）の文言。そのタブのバナーに出す（シートにしない。設計書 2.2）
+    static func autosaveFailureMessage(name: String, result: DocumentSaveResult) -> String {
+        let message = String(
+            localized: "“\(name)” couldn’t be saved automatically.",
+            comment: "Banner above the editor when the file couldn't be saved automatically. The argument is the file name"
+        )
+        guard let reason = saveFailureReason(for: result) else { return message }
+        return message + " " + reason
+    }
+
+    /// 保存できなかった理由の文。保存できたかキャンセルなら nil
+    private static func saveFailureReason(for result: DocumentSaveResult) -> String? {
+        switch result {
+        case .saved, .cancelled:
+            return nil
+        case .conflict:
+            return String(
+                localized: "The file was changed on disk after it was last opened or saved, so it wasn’t overwritten.",
+                comment: "Alert detail when a file couldn't be saved because it changed on disk"
+            )
+        case .missing:
+            return String(
+                localized: "The file no longer exists. It may have been moved, renamed, or deleted.",
+                comment: "Alert detail when a file couldn't be saved because it no longer exists"
+            )
+        case .unrepresentableCharacters:
+            return String(
+                localized: "The text contains characters that can’t be saved.",
+                comment: "Alert detail when a file couldn't be saved because some characters can't be encoded"
+            )
+        case .failed(let error):
+            return saveFailureReason(for: error)
+        }
+    }
+
     private static func saveFailureReason(for error: WorkspaceError) -> String {
         switch error {
         case .permissionDenied:
             String(localized: "You don’t have permission to write to the file.", comment: "Alert detail when a file couldn't be saved because of permissions")
+        case .itemNotFound:
+            // 「保存して作り直す」で、元のフォルダがなかった（T13。通常の保存では .missing になる）
+            String(
+                localized: "The folder that contained the file no longer exists.",
+                comment: "Alert detail when a file that is no longer on disk couldn't be re-created because its folder is gone"
+            )
         case .notARegularFile:
             String(localized: "The item isn’t a regular file.", comment: "Shown in a tab when the item to open is not a regular file")
         case .fileSystemFailed(_, errno: ENOSPC):

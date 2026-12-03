@@ -12,6 +12,8 @@ struct EditorTabBarItem: Equatable {
     var isPreview: Bool
     /// 未保存の変更があるか（閉じるボタンの位置に点を出す。T12）
     var isEdited = false
+    /// ディスク上にないか（名前に取り消し線を引く。T13、仕様 ED-04）
+    var isMissingOnDisk = false
 }
 
 /// 中央のタブバー（設計書 2.3）。Xcode に倣った軽いビュー。
@@ -312,9 +314,24 @@ final class EditorTabItemView: NSView {
     }
 
     private func applyItem() {
-        titleField.stringValue = item.name
-        titleField.font = Self.titleFont(isPreview: item.isPreview)
-        toolTip = item.relativePath
+        let font = Self.titleFont(isPreview: item.isPreview)
+        titleField.font = font
+        if item.isMissingOnDisk {
+            // 色だけに頼らず、取り消し線で区別する（T13）
+            titleField.attributedStringValue = NSAttributedString(string: item.name, attributes: [
+                .font: font,
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+            ])
+            toolTip = String(
+                localized: "\(item.relativePath) — Not on Disk",
+                comment: "Tooltip of an editor tab whose file was deleted, moved, or renamed outside the app. The argument is the relative path"
+            )
+        } else {
+            titleField.stringValue = item.name
+            toolTip = item.relativePath
+        }
+        applyAppearance()
         applyCloseControls()
     }
 
@@ -358,7 +375,7 @@ final class EditorTabItemView: NSView {
     }
 
     private func applyAppearance() {
-        titleField.textColor = isSelected ? .labelColor : .secondaryLabelColor
+        titleField.textColor = isSelected && !item.isMissingOnDisk ? .labelColor : .secondaryLabelColor
         iconView.alphaValue = isSelected ? 1 : 0.8
         needsDisplay = true
     }
@@ -398,11 +415,21 @@ final class EditorTabItemView: NSView {
             : String(localized: "Tab", comment: "Accessibility role description of a tab above the editor")
     }
 
-    /// 未保存なら「名前、編集済み」（ウィンドウのタイトルの「編集済み」と同じ語）
+    /// 未保存なら「名前、編集済み」（ウィンドウのタイトルの「編集済み」と同じ語）。ディスク上になければ「ディスク上にありません」を添える
     override func accessibilityLabel() -> String? {
-        item.isEdited
-            ? String(localized: "\(item.name), Edited", comment: "Accessibility label of an editor tab with unsaved changes. The argument is the file name")
-            : item.name
+        switch (item.isEdited, item.isMissingOnDisk) {
+        case (true, false):
+            String(localized: "\(item.name), Edited", comment: "Accessibility label of an editor tab with unsaved changes. The argument is the file name")
+        case (false, true):
+            String(localized: "\(item.name), Not on Disk", comment: "Accessibility label of an editor tab whose file is no longer on disk. The argument is the file name")
+        case (true, true):
+            String(
+                localized: "\(item.name), Edited, Not on Disk",
+                comment: "Accessibility label of an editor tab with unsaved changes whose file is no longer on disk. The argument is the file name"
+            )
+        case (false, false):
+            item.name
+        }
     }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {

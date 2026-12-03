@@ -105,6 +105,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         true
     }
 
+    /// 別のアプリへ移った。すべてのワークスペースの未保存の文書を自動保存する（T13、ED-08。設計書 2.2）
+    func applicationDidResignActive(_ notification: Notification) {
+        windowManager.autosaveAllWindows()
+    }
+
     /// 終了の前に、`TerminationFlow` の段階（状態の保存など）を済ませる（設計書 2.2）。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // 流れの最中にもう一度求められたら、二重に始めない。答えは動いている流れが返す
@@ -114,6 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let shouldTerminate = await terminationFlow.run()
             // 最後の確かめ（run の中）からここまで await を挟まない（実行ループに戻らず、編集が入る隙間を作らない）
             terminationTask = nil
+            if !shouldTerminate {
+                windowManager.endTerminationReview()
+            }
             sender.reply(toApplicationShouldTerminate: shouldTerminate)
         }
         return .terminateLater
