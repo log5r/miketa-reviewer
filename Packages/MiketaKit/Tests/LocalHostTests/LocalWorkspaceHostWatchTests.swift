@@ -74,11 +74,17 @@ struct LocalWorkspaceHostWatchTests {
             collector.paths.isSuperset(of: [path("external.txt"), path("existing.txt"), path("sub/deep.txt")])
         })
 
-        try runShell("rm external.txt", in: dir.path)
-        try await Task.sleep(for: .milliseconds(50))
+        // 削除も届く（同じパスなので、削除の後に届いた通知に含まれることで確かめる）。数えるのは削除の前にする。
+        // 削除の後に数えると、通知がその前に届いたとき（速い機械）に取りこぼす。作成の通知が後から届いて
+        // 取り違えないよう、少し待ってから数える
+        try await Task.sleep(for: .milliseconds(500))
         let countBefore = collector.elements.count
-        // 削除も届く（同じパスなので、新しい通知が来ることで確かめる）
-        #expect(try await eventually { collector.elements.count > countBefore })
+        try runShell("rm external.txt", in: dir.path)
+        #expect(try await eventually {
+            collector.elements.dropFirst(countBefore).contains { batch in
+                batch.contains { $0.path == path("external.txt") || ($0.path == .root && $0.scope == .subtree) }
+            }
+        })
     }
 
     @Test func doesNotDeliverChangesFromBeforeWatchStarted() async throws {
@@ -120,14 +126,27 @@ struct LocalWorkspaceHostWatchTests {
         let collector = Collector(try await feed.start())
         defer { collector.stop() }
 
-        func workTreePaths() -> Set<WorkspacePath> {
-            var paths: Set<WorkspacePath> = []
-            for change in collector.elements {
-                if case .workTree(let set) = change { paths.formUnion(set.items); paths.formUnion(set.subtrees) }
+        /// `start` 番目以降に届いた作業ツリーの変化
+        func workTreeChanges(since start: Int) -> WorkspaceChangeSet {
+            var changes = WorkspaceChangeSet()
+            for change in collector.elements.dropFirst(start) {
+                if case .workTree(let set) = change { changes.formUnion(set) }
             }
-            return paths
+            return changes
         }
-        var repositoryCount: Int { collector.elements.filter { $0 == .repository }.count }
+        func hasNoGitPaths(since start: Int) -> Bool {
+            let changes = workTreeChanges(since: start)
+            return changes.items.union(changes.subtrees).allSatisfy { $0.components.first != ".git" }
+        }
+        func repositoryCount(since start: Int) -> Int { collector.elements.dropFirst(start).filter { $0 == .repository }.count }
+
+        // 監視を始める前の準備（一時ディレクトリと .git を作った）の通知が、始めた後に届くことがある。ルートの配下の
+        // 見直しになり、.git にも及ぶので .repository も流れ、後の目印を吸収する。無視する名前の確かめと区別できないので、
+        // 目印が届き、まとめの上限（0.5 秒）を超えて待ってから数え始める
+        dir.write("marker0.txt")
+        #expect(try await eventually { workTreeChanges(since: 0).scope(affecting: path("marker0.txt")) != nil })
+        try await Task.sleep(for: .milliseconds(700))
+        let start = collector.elements.count
 
         // 無視する名前だけを変え、その後に作業ツリーの目印を書く
         try runShell("""
@@ -136,14 +155,14 @@ struct LocalWorkspaceHostWatchTests {
             mkdir -p .git/miketa && echo i > .git/miketa/index
             """, in: dir.path)
         dir.write("marker1.txt")
-        #expect(try await eventually { workTreePaths().contains(path("marker1.txt")) })
+        #expect(try await eventually { workTreeChanges(since: start).items.contains(path("marker1.txt")) })
         try await Task.sleep(for: .milliseconds(700))   // まとめの上限（0.5 秒）を超えて待つ
-        #expect(repositoryCount == 0)
-        #expect(workTreePaths().allSatisfy { $0.components.first != ".git" })
+        #expect(repositoryCount(since: start) == 0)
+        #expect(hasNoGitPaths(since: start))
 
         // .git 内の意味のある変化は .repository で届き、作業ツリーには混ざらない
         try runShell("echo 'ref: refs/heads/other' > .git/HEAD && echo x > .git/refs/new", in: dir.path)
-        #expect(try await eventually { repositoryCount > 0 })
-        #expect(workTreePaths().allSatisfy { $0.components.first != ".git" })
+        #expect(try await eventually { repositoryCount(since: start) > 0 })
+        #expect(hasNoGitPaths(since: start))
     }
 }
