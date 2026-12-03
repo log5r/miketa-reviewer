@@ -18,10 +18,14 @@ public struct FileOpenRequest: Sendable, Hashable {
     public var path: WorkspacePath
     /// 開き方
     public var presentation: Presentation
+    /// 開いた後に、そのタブのエディタへフォーカスを移すか（クイックオープン。T20）。
+    /// ツリーから開くときはフォーカスをツリーに残す（既定）
+    public var movesFocusToEditor: Bool
 
-    public init(path: WorkspacePath, presentation: Presentation) {
+    public init(path: WorkspacePath, presentation: Presentation, movesFocusToEditor: Bool = false) {
         self.path = path
         self.presentation = presentation
+        self.movesFocusToEditor = movesFocusToEditor
     }
 }
 

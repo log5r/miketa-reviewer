@@ -25,6 +25,9 @@ public final class OpenDocuments: FileOpenRequestHandling {
     public private(set) var documents: [OpenDocument] = []
     /// 選択中のタブ。`documents` が空なら nil
     public private(set) var selected: OpenDocument?
+    /// 最後に求められた、エディタへフォーカスを移すこと（`FileOpenRequest.movesFocusToEditor`。T20）。
+    /// UI が購読し、`serial` が新しくなったら、そのタブのエディタを最初の応答者にする
+    public private(set) var editorFocusRequest: EditorFocusRequest?
 
     @ObservationIgnored private let content: any FileContentAccessing
     @ObservationIgnored private let maximumFileSize: Int64
@@ -91,7 +94,10 @@ public final class OpenDocuments: FileOpenRequestHandling {
     }
 
     public func handleOpenRequest(_ request: FileOpenRequest) {
-        open(request.path, presentation: request.presentation)
+        let document = open(request.path, presentation: request.presentation)
+        if request.movesFocusToEditor {
+            editorFocusRequest = EditorFocusRequest(document: document, serial: (editorFocusRequest?.serial ?? 0) &+ 1)
+        }
     }
 
     // MARK: - 選ぶ
@@ -363,4 +369,13 @@ public enum OpenDocumentContent {
     case undecodable
     /// 読めなかった（存在しない、権限、上限を超えた、通常のファイルでない）
     case failed(WorkspaceError)
+}
+
+/// 開いた文書のエディタへフォーカスを移すことの求め（T20、設計 2.5）
+@MainActor
+public struct EditorFocusRequest {
+    /// フォーカスを移す文書
+    public let document: OpenDocument
+    /// 求めるたびに増える番号。UI は前に処理した番号と比べる
+    public let serial: UInt64
 }

@@ -5,7 +5,7 @@ import os
 /// 1 つのワークスペース（開いたフォルダ）の状態を束ねるモデル（設計 2.2、2.5）。
 ///
 /// ウィンドウごとに 1 つ作り、ウィンドウ内の部品は初期化時にこれを受け取る。ホスト、監視の購読、ファイルツリー、
-/// 開いている文書の一覧（T11）を持つ。外部変更の反映（T13）と索引（T20）は、同じ変化の流れを受け取る部品として後から足す。
+/// 開いている文書の一覧（T11）、ファイル名の索引（T20）を持つ。外部変更の反映（T13）は、同じ変化の流れを受け取る部品として後から足す。
 ///
 /// 信頼の状態（`trust`。仕様 WS-07、設計 2.5）も持つ。git の実行（フェーズ 2）とエージェントのセッションの開始
 /// （フェーズ 3）は、`isTrusted` が真のときだけ行う。
@@ -22,6 +22,8 @@ public final class WorkspaceSession {
     public let fileTree: FileTree
     /// 開いている文書の一覧（T11）。ファイルを開く要求の既定の受け手
     public let documents: OpenDocuments
+    /// ファイル名の索引（T20、クイックオープン）。`start()` で作り始め、`close()` で止める
+    public let fileIndex: FileNameIndex
     /// 監視の状態
     public private(set) var watchStatus: WatchStatus = .idle
     /// 信頼の状態（仕様 WS-07）。`.trusted` 以外は制限モードとして扱う
@@ -64,6 +66,7 @@ public final class WorkspaceSession {
         startFeed = { try await feed.start() }
         fileTree = FileTree(listing: host)
         documents = OpenDocuments(content: host, makeTextDocument: makeTextDocument)
+        fileIndex = FileNameIndex(listing: host)
         fileOpenHandler = documents
     }
 
@@ -80,6 +83,7 @@ public final class WorkspaceSession {
         lifecycleTask?.cancel()
         fileTree.cancelLoading()
         documents.cancelLoading()
+        fileIndex.stop()
     }
 
     /// 監視を始めてからルートを読む（設計 3.5）。2 回目からは何もしない
@@ -117,6 +121,7 @@ public final class WorkspaceSession {
         lifecycleTask?.cancel()
         fileTree.cancelLoading()
         documents.cancelLoading()
+        fileIndex.stop()
     }
 
     /// `close()` の後、監視の Task が終わるまで待つ（テスト用）
@@ -130,7 +135,7 @@ public final class WorkspaceSession {
         fileOpenHandler?.handleOpenRequest(request)
     }
 
-    /// 変化を受け取る部品を足す。ファイルツリーの後に、足した順に渡す（開いている文書、索引の順に足す。設計 3.5）
+    /// 変化を受け取る部品を足す。ファイルツリーの後に、足した順に渡す。索引（`fileIndex`）はセッションが最後に渡す（設計 2.5、3.5）
     public func addChangeReceiver(_ receiver: any WorkspaceChangeReceiving) {
         changeReceivers.append(receiver)
     }
@@ -160,10 +165,13 @@ public final class WorkspaceSession {
 
     // MARK: - 監視
 
-    /// 監視を始めた（`changes` が nil なら始められなかった）。ルートを読み始め、受け取る流れを返す
+    /// 監視を始めた（`changes` が nil なら始められなかった）。ルートを読み始め、索引を作り始めて、受け取る流れを返す。
+    ///
+    /// 索引は、監視を始めた後（作成中の変化を取りこぼさない）、ルートの一覧を頼んだ後に作り始める（設計 2.5）
     private func didStartWatching(_ changes: AsyncStream<WorkspaceChange>?) -> AsyncStream<WorkspaceChange>? {
         watchStatus = changes == nil ? .unavailable : .watching
         fileTree.loadRoot()
+        fileIndex.build()
         return changes
     }
 
@@ -178,6 +186,7 @@ public final class WorkspaceSession {
         for receiver in changeReceivers {
             receiver.workspaceDidChange(change)
         }
+        fileIndex.workspaceDidChange(change)
     }
 }
 
