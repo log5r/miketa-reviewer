@@ -20,6 +20,7 @@
 | T34 | 同上（T34 で足したのは `WorkspaceTrustTests` の取り消しの 5 本と、`AppLaunchConfigurationTests` の `-MiketaIsolateGitConfig` の 2 本） | 同上 | アプリのビルドと `build-for-testing` は通った。T34 はアプリのコードを変えた（ホストに git の設定を渡す、DEBUG の起動引数、ファイルメニューの「フォルダの信頼を取り消す…」と確認のシート）ので、ユニットテストの実行が要る |
 | T35 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T35 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ） |
 | T36 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T36 で変えたアプリのコードは、ホストにスナップショットの除外のファイルの場所を渡す 1 か所だけで、足したアプリのテストはない |
+| T37 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T37 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit`、`LocalHost` の中だけ） |
 
 ## UI テスト
 

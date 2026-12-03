@@ -32,6 +32,27 @@ public struct LocalGitConfiguration: Sendable {
 
 /// `GitRepositoryOpening` の実装（設計 3.5）
 extension LocalWorkspaceHost {
+    /// ルートで `git init` を実行する（仕様 GIT-10。T37）
+    @concurrent
+    public func initializeGitRepository(_ access: TrustedGitAccess) async throws {
+        guard let configuration = gitConfiguration else {
+            throw GitError.gitNotFound(nil)
+        }
+        let environment = try await configuration.shellEnvironment.resolved().environment
+        let located = try await GitRepositoryExecutor.locateGit(
+            override: configuration.gitOverride,
+            environment: environment,
+            locator: configuration.locator
+        )
+        try await GitRepository.initialize(
+            folder: rootURL,
+            git: located.url,
+            environment: environment,
+            runner: configuration.runner,
+            configuration: configuration.executor
+        )
+    }
+
     /// シェル環境を待ち、git を探して版を確かめ、ルートを含むリポジトリを開く。結果はキャッシュしない
     @concurrent
     public func openGitRepository(_ access: TrustedGitAccess) async throws -> GitRepositoryAvailability {

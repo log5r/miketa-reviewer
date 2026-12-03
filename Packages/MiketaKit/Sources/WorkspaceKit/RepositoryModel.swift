@@ -242,6 +242,42 @@ public final class RepositoryModel {
         return snapshot
     }
 
+    // MARK: - コミットと進行中の操作（T37。仕様 GIT-04、GIT-09、GIT-10）
+
+    /// インデックスの内容をコミットする。マージ中ならマージコミットになる（マージの続行）
+    @discardableResult
+    public func commit(_ request: CommitRequest) async throws -> ObjectID {
+        let client = try writableClient()
+        defer { reload() }
+        return try await client.commit(request)
+    }
+
+    /// HEAD のコミットのメッセージ（amend 用）。読むだけなので、後で状態を読み直さない
+    public func headCommitMessage() async throws -> String? {
+        try await writableClient().headCommitMessage()
+    }
+
+    /// マージのメッセージ（コミットの入力欄に入れる。計画 2 の K12）
+    public func mergeMessage() async throws -> String? {
+        try await writableClient().mergeMessage()
+    }
+
+    /// 進行中の操作を続行・中止・スキップする
+    @discardableResult
+    public func control(_ operation: InProgressOperation, _ action: OperationAction) async throws -> OperationOutcome {
+        let client = try writableClient()
+        defer { reload() }
+        return try await client.control(operation, action)
+    }
+
+    /// ルートで `git init` を実行し、開き直す。信頼済みでリポジトリでないときだけ行う
+    public func initializeRepository() async throws {
+        guard isTrustedNow, case .notRepository = state else { throw RepositoryError.notAvailable }
+        try await opener.initializeGitRepository(TrustedGitAccess())
+        guard isTrustedNow else { return }
+        open()
+    }
+
     /// 書き込みを `GitClient` に渡し、終わったら（失敗しても）状態を読み直す。
     ///
     /// 書き込みは呼び出し側の Task で動くので、信頼の取り消しや次の変化ではキャンセルしない（設計 2.2）

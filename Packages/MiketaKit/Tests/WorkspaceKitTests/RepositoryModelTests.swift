@@ -543,6 +543,60 @@ struct RepositoryModelTests {
         await close(session)
     }
 
+    // MARK: - コミット、進行中の操作、init（T37。仕様 GIT-04、GIT-09、GIT-10）
+
+    /// コミットと続行はクライアントに渡し、終わったら読み直す。メッセージの取得は読むだけ
+    @Test func commitAndControlReload() async throws {
+        let session = try await loadedSession()
+        let request = CommitRequest(message: "subject\n\nbody\n", amend: true, signOff: true)
+
+        #expect(try await session.repository.commit(request) == FakeGit.commit)
+        #expect(try await session.repository.control(.rebase, .skip) == .finished)
+        #expect(try await session.repository.headCommitMessage() == "head message\n")
+        #expect(try await session.repository.mergeMessage() == nil)
+        await waitUntil { !session.repository.isRefreshing && client.statusCount >= 2 }
+
+        #expect(client.writes == [.commit(request), .control(.rebase, .skip)])
+        await close(session)
+    }
+
+    /// リポジトリでないフォルダで init すると、開き直して読み込み済みになる
+    @Test func initializeOpensRepository() async throws {
+        let session = await startSession()
+        git.setOutcome(.notRepository)
+        try await session.decideTrust(.trusted)
+        await waitUntil { Self.isState(session.repository.state, "notRepository") }
+
+        try await session.repository.initializeRepository()
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+
+        #expect(git.initializeCount == 1)
+        #expect(git.openCount == 2)
+        await close(session)
+    }
+
+    /// init は、信頼済みでリポジトリでないときだけ。失敗したら投げ、リポジトリでないままにする
+    @Test func initializeOnlyWhenNotRepository() async throws {
+        let session = await startSession()
+        git.setOutcome(.notRepository)
+        await #expect(throws: RepositoryError.notAvailable) { try await session.repository.initializeRepository() }
+
+        try await session.decideTrust(.trusted)
+        await waitUntil { Self.isState(session.repository.state, "notRepository") }
+        git.setInitializeFailure(FakeGitError(name: "init"))
+        await #expect(throws: FakeGitError(name: "init")) { try await session.repository.initializeRepository() }
+        #expect(Self.isState(session.repository.state, "notRepository"))
+        #expect(git.openCount == 1)
+
+        git.setInitializeFailure(nil)
+        try await session.repository.initializeRepository()
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+        // 読み込み済みでは、もう init しない
+        await #expect(throws: RepositoryError.notAvailable) { try await session.repository.initializeRepository() }
+        #expect(git.initializeCount == 2)
+        await close(session)
+    }
+
     // MARK: - 手助け
 
     private static func isState(_ state: RepositoryState, _ name: String) -> Bool {

@@ -623,6 +623,7 @@ public struct RepositorySnapshot: Sendable {
 - エラー: ホストの Git の口は `GitCLI` の `GitError` をそのまま投げる（`WorkspaceKit` は型を知らない。文言にするのはアプリの `ErrorPresenter`。9 章）。`RepositoryPathMapping` を作れない（作業ツリーの根がワークスペースのルートを含まない）ときは `RepositoryError.workspaceOutsideWorkTree` にする。
 - 書き込みの入口（T35）: `stage(_:)`、`unstage(_:)`、`writeIndexEntry(_:path:expected:)`、`lineEditingSupport(for:)`。信頼済みで開けているときだけ `GitClient` に渡し、そうでなければ `RepositoryError.notAvailable` を投げる。終わったら（失敗しても）状態を読み直す。書き込みは実行中の読み直しと違って、信頼の取り消しや次の変化でキャンセルしない（2.2）。
 - 破棄の入口（T36）: `discard(_ items: [DiscardItem]) async throws -> Snapshot`。項目は、追跡中のファイル（`.trackedFile`）、未追跡のファイル（`.untrackedFile`）、選択した行（`.lines(path:diff:selection:order:)`。差分は作業ツリー対インデックスで、新側はディスクのバイト列）の 3 種類である。手順は、(1) 未追跡と選択した行のパスをワークスペースのパスに変え、変えられなければ何もせずに `RepositoryError.outsideWorkspace` を投げる、(2) `pre-discard` のスナップショットを記録し、失敗したら何も破棄せずに投げる、(3) 追跡中のファイルをまとめて `GitClient.discard(_:)` で戻す、(4) 未追跡のファイルをホストの `trashItem` でゴミ箱へ移す、(5) 選択した行は、ホストでファイルを読み、差分の新側と同じバイト列のときだけ `IndexEdit.discard` の結果を `.unchanged(スタンプ)` の前提で書く。違えば `RepositoryError.workingTreeChanged` を投げる。途中で失敗したら、そこで止めて投げる（記録したスナップショットから戻せる）。終わったら（失敗しても）状態を読み直す。記録したスナップショットを返す（除外したファイルを UI に出すため）。破棄は作業ツリーとインデックスの差だけを対象にし、ステージ済みの変更は戻さない（計画 2 の 8.4 の H1）。
+- コミットと進行中の操作の入口（T37）: `commit(_:)`、`control(_:_:)` は書き込みと同じく、終わったら読み直す。`headCommitMessage()`、`mergeMessage()` は読むだけ。`initializeRepository()` は `.notRepository` のときだけホストの `initializeGitRepository` を呼び、開き直す（それ以外は `RepositoryError.notAvailable`）。
 - テストは、偽のホストと偽の `GitClient`（呼ばれた回数を数える）で行う（`WorkspaceKitTests`）。
 
 開いている文書の一覧（T11。仕様 ED-01、ED-06、ED-10、FT-01、WS-05）:
@@ -1540,8 +1541,33 @@ public protocol GitIndexWriting: Sendable {
 }
 // GitCommitting、GitBranching、GitRemoteOperating も同じ形。fetch / pull / push は進捗の AsyncThrowingStream を返す
 public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting & GitBranching & GitRemoteOperating
-// 領域のプロトコルを作るタスクが合成に足す。T36 の時点では GitStatusReading & GitIndexWriting & SnapshotStore（5.4）
+// 領域のプロトコルを作るタスクが合成に足す。T37 の時点では GitStatusReading & GitIndexWriting & SnapshotStore & GitCommitting（5.4）
 ```
+
+T37 で決めたこと（コミット、`init`、進行中の操作）:
+
+```swift
+public protocol GitCommitting: Sendable {
+    func commit(_ request: CommitRequest) async throws -> ObjectID   // 作ったコミット
+    func headCommitMessage() async throws -> String?   // amend の入力欄に入れる。HEAD がなければ nil
+    func mergeMessage() async throws -> String?        // MERGE_MSG（K12）。マージ中でなければ nil
+    func control(_ operation: InProgressOperation, _ action: OperationAction) async throws -> OperationOutcome   // 続行・中止・スキップ（GIT-09）
+}
+public struct CommitRequest: Sendable, Hashable { public var message: String; public var amend: Bool; public var signOff: Bool }
+public enum OperationAction: Sendable, Hashable, CaseIterable { case `continue`, abort, skip }
+public enum OperationOutcome: Sendable, Hashable { case finished, stopped }   // stopped は、次のコミットで競合したなどで操作が続いている
+public enum GitOperationError: Error, Sendable, Hashable { case unsupported(InProgressOperation, OperationAction) }
+// InProgressOperation.supportedActions: マージは中止だけ（続行はコミットで行う。K12）。リベース、チェリーピック、revert は 3 つとも
+public protocol GitRepositoryOpening: Sendable {   // WorkspaceKit。init はリポジトリがないときの操作なので、GitClient ではなくホストに置く
+    func openGitRepository(_ access: TrustedGitAccess) async throws -> GitRepositoryAvailability
+    func initializeGitRepository(_ access: TrustedGitAccess) async throws   // ルートで git init
+}
+```
+
+- コミットは `commit -F -`（メッセージは標準入力）に、`--amend` と `--signoff` を付ける。`--cleanup` は付けない（`-F` の既定は `whitespace` なので、`#` で始まる行も残る）。フックは動かし、署名は git の設定に従う（GIT-26）。失敗したら、フックの出力を含む標準エラーが `GitError.commandFailed` の記録に入る（git はフックの標準出力を標準エラーへ送る）。成功したら `rev-parse HEAD` で作ったコミットを返す。マージ中のコミットはマージコミットになる（K12 の続行）。
+- `headCommitMessage()` は `cat-file commit HEAD` の空行の後をそのまま返す（末尾の改行を含む）。`mergeMessage()` は `<git ディレクトリ>/MERGE_MSG` から `#` で始まる行を除き、末尾の空白を取り除いて返す（入力欄に入れるため。`core.commentChar` を変えたリポジトリでは除けない）。
+- 続行・中止・スキップは `<操作> --continue`、`--abort`、`--skip`（`merge`、`rebase`、`cherry-pick`、`revert`）。`GIT_EDITOR=true`（4.4）なので、続行ではエディタを開かずに git の既定のメッセージを使う。許さない組み合わせは git を呼ばずに `GitOperationError.unsupported` を投げる。続行とスキップは、次のコミットで競合して止まっても 0 以外で終わる（実機、git 2.54）。そこで、0 以外で終わったときは、当てている途中のコミット（`REBASE_HEAD`、`CHERRY_PICK_HEAD`、`REVERT_HEAD`）が実行の前と違えば、次で止まったとみなして `.stopped` を返す。同じなら（解決していない競合が残っているなど）`GitError.commandFailed` を投げる。0 で終わって操作がまだ続いていれば（リベースの `edit` など）`.stopped`、終わっていれば `.finished` を返す。中止の前にスナップショットは記録しない（フェーズ 2 は `pre-discard` だけ。計画 2 の 8.4 の H2）。
+- `init` は `GitRepository.initialize(folder:…)` が `init` を実行する（既定のブランチ名は git の設定に従う）。`RepositoryModel.initializeRepository()` は、信頼済みでリポジトリでない（`.notRepository`）ときだけホストに頼み、終わったら開き直す。
 
 - フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
 - Git リポジトリでないフォルダと、制限モード（WS-07）のワークスペースでは、`WorkspaceHost` が `GitClient` を返さない（WS-06、WS-07）。制限モードでは状態の取得を含めて git を実行しない。リポジトリ内の設定（`.git/config` の fsmonitor やフィルタなど）によって、状態の取得だけでも任意のコマンドが実行されうるためである。信頼済みに切り替えた時点で `GitClient` を得る。判定は `WorkspaceSession.trust`（2.5）で、`.trusted` 以外（未確認の `.undetermined` を含む）は制限モードとして扱う。`WorkspaceHost` に `GitClient` を得る API を足すとき（フェーズ 2）は、判定を引数で受けるか、`WorkspaceSession` が `isTrusted` を確かめてからだけ呼ぶ形にし、どちらでも `.trusted` 以外では `GitClient` を得られないようにする。

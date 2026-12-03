@@ -18,6 +18,9 @@ final class FakeGitOpener: Sendable {
         var isHeld = false
         var heldOpens: [CheckedContinuation<Void, Never>] = []
         var countWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        var initializeCount = 0
+        var initializeFailure: FakeGitError?
+        var initializedLocation = FakeGit.location(workTree: "/private/tmp/Example")
     }
 
     private let state = Mutex(State())
@@ -56,6 +59,23 @@ final class FakeGitOpener: Sendable {
             }
             if ready { continuation.resume() }
         }
+    }
+
+    /// `initialize()` を呼んだ回数（T37）
+    var initializeCount: Int { state.withLock { $0.initializeCount } }
+
+    /// `git init` の代わり。以後は `initializedLocation` のリポジトリとして開く。`initializeFailure` があれば投げる
+    func initialize() throws {
+        try state.withLock {
+            $0.initializeCount += 1
+            if let failure = $0.initializeFailure { throw failure }
+            $0.outcome = .repository($0.initializedLocation)
+        }
+    }
+
+    /// 以後の `initialize()` を失敗させる。nil で戻す
+    func setInitializeFailure(_ failure: FakeGitError?) {
+        state.withLock { $0.initializeFailure = failure }
     }
 
     /// 結果は呼んだ時点の設定で決める。止めていれば、その後で返す（キャンセルは見ない）
@@ -258,6 +278,28 @@ final class FakeGitClient: GitClient {
         try await write(.discard(paths))
     }
 
+    // MARK: - コミット（T37）
+
+    func commit(_ request: CommitRequest) async throws -> ObjectID {
+        try await write(.commit(request))
+        return FakeGit.commit
+    }
+
+    func headCommitMessage() async throws -> String? {
+        state.withLock { $0.otherCalls += 1 }
+        return "head message\n"
+    }
+
+    func mergeMessage() async throws -> String? {
+        state.withLock { $0.otherCalls += 1 }
+        return nil
+    }
+
+    func control(_ operation: InProgressOperation, _ action: OperationAction) async throws -> OperationOutcome {
+        try await write(.control(operation, action))
+        return .finished
+    }
+
     // MARK: - スナップショット（T36）
 
     /// 以後の記録を失敗させる。nil で戻す
@@ -302,6 +344,8 @@ enum FakeGitWrite: Hashable {
     case indexEntry(IndexEdit.Result, path: RepoPath, expected: ObjectID?)
     case discard([RepoPath])
     case record(SnapshotKind)
+    case commit(CommitRequest)
+    case control(InProgressOperation, OperationAction)
 }
 
 struct FakeGitError: Error, Hashable {
@@ -309,6 +353,9 @@ struct FakeGitError: Error, Hashable {
 }
 
 enum FakeGit {
+    /// `FakeGitClient.commit` が返すコミット
+    static let commit = ObjectID(hex: String(repeating: "c", count: 40))!
+
     /// `FakeGitClient.record` が返すスナップショット
     static let snapshot = Snapshot(
         refName: "refs/miketa/main/local/000001-pre-discard",

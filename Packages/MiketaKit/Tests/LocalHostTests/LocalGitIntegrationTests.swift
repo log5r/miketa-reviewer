@@ -188,6 +188,26 @@ struct LocalGitIntegrationTests {
         await close(session)
     }
 
+    /// リポジトリでないフォルダで init すると、読み込み済みになる（T37。仕様 GIT-10、WS-06）
+    @Test(.timeLimit(.minutes(1)))
+    func initializeTurnsPlainFolderIntoRepository() async throws {
+        dir.makeDirectory("plain")
+        dir.write("plain/a.txt", "a\n")
+        let session = makeSession(try makeHost(base + "/plain"))
+        session.start()
+        try await session.decideTrust(.trusted)
+        #expect(try await eventually {
+            if case .notRepository = session.repository.state { true } else { false }
+        })
+
+        try await session.repository.initializeRepository()
+
+        #expect(try await eventually { Self.snapshot(session) != nil })
+        #expect(Self.snapshot(session)?.location.workTree.path(percentEncoded: false) == base + "/plain/")
+        #expect(Self.snapshot(session)?.status.entries.contains { $0 == .untracked(RepoPath("a.txt")) } == true)
+        await close(session)
+    }
+
     /// リポジトリでないフォルダは `.notRepository`
     @Test(.timeLimit(.minutes(1)))
     func plainFolderIsNotRepository() async throws {

@@ -56,6 +56,10 @@ final class FakeWorkspaceHost: WorkspaceHost {
         try await git.open()
     }
 
+    func initializeGitRepository(_ access: TrustedGitAccess) async throws {
+        try git.initialize()
+    }
+
     // MARK: - 内容
 
     func addFile(_ path: String, size: Int64 = 0) {

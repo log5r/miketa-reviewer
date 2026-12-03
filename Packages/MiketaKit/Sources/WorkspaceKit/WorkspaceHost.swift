@@ -59,6 +59,9 @@ public protocol GitRepositoryOpening: Sendable {
     /// - Returns: リポジトリでなければ `.notRepository`
     /// - Throws: git が使えない（ローカルのホストでは `GitError`）、`CancellationError`
     func openGitRepository(_ access: TrustedGitAccess) async throws -> GitRepositoryAvailability
+
+    /// ルートで `git init` を実行する（仕様 GIT-10。T37）。リポジトリがないときの操作なので、`GitClient` ではなくここに置く
+    func initializeGitRepository(_ access: TrustedGitAccess) async throws
 }
 
 /// 信頼済みのワークスペースで git を使うことの証（設計 3.5）。
