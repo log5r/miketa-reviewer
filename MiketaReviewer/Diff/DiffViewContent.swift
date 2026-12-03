@@ -42,11 +42,7 @@ nonisolated struct DiffViewContent: Sendable {
         }
     }
 
-    /// もっとも長い行の桁数（タブを `tabWidth` の倍数まで展開したもの）。横スクロールの範囲に使う
-    func widestColumnCount(tabWidth: Int) -> Int {
-        (oldLines + newLines).reduce(0) { max($0, Self.columnCount(of: $1, tabWidth: tabWidth)) }
-    }
-
+    /// 行の桁数（タブを `tabWidth` の倍数まで展開したもの）。ASCII だけの行の幅に使う
     static func columnCount(of line: String, tabWidth: Int) -> Int {
         let width = max(tabWidth, 1)
         var columns = 0

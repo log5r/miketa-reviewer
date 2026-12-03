@@ -25,7 +25,7 @@
 | T39 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T39 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ）。リモートはどれも一時ディレクトリの bare リポジトリか偽の ssh で、外へ通信しない |
 | T40 | 同上（T40 で足したのは `ChangesNavigatorTests` の 9 本と、`MainMenuBuilderTests`、`MenuResponderChainTests`、`WorkspaceWindowLayoutTests` の更新） | 同上 | アプリのビルドと `build-for-testing` は通った。一覧の振り分けと操作の対象は `WorkspaceKit` の `ChangeListTests`（7 本）に置き、この機械で通った |
 | T41 | 同上（T41 で足したのは `FileTreeGitDecorationTests` の 4 本） | 同上 | アプリのビルドと `build-for-testing` は通った。状態の振り分け、サブタイトルの文字、索引の切り替えは `WorkspaceKit` の `FileGitStatusTests`（7 本）と `GitFileIndexTests`（9 本）に、git の一覧のサブモジュールの除外は `GitCLI` のテストに置き、この機械で通った。性能テスト（`GitFileIndexPerformanceTests`）も通った（562 ミリ秒、上限 3 秒） |
-| T42 | 同上（T42 で足したのは `DiffViewTests` の 22 本（引数つきを 1 本と数える）と、`WorkspaceWindowLayoutTests` のツールバーの並びの更新） | 同上 | アプリのビルドと `build-for-testing` は通った。行モデル（並び、展開、詰め行）は T29 の `DiffCore` のテストで、この機械で通っている。画面外のビューで確かめるテスト（行の数、展開でセルが残る、切り替えで見ていた行が残る、横スクロールの範囲）は CI で初めて走る。手で確かめる項目は T43 で差分のタブに載せた後に行う（計画の T42） |
+| T42 | 同上（T42 で足したのは `DiffViewTests` の 24 本（引数つきを 1 本と数える。レビューの指摘で 2 本足した）と、`WorkspaceWindowLayoutTests` のツールバーの並びの更新） | 同上 | アプリのビルドと `build-for-testing` は通った。行モデル（並び、展開、詰め行）は T29 の `DiffCore` のテストで、この機械で通っている。画面外のビューで確かめるテスト（行の数、展開でセルが残る、切り替えで見ていた行が残る、横スクロールの範囲）は CI で初めて走る。手で確かめる項目は T43 で差分のタブに載せた後に行う（計画の T42） |
 | T43 | 同上（T43 で足したのは `DiffTabTests` の 14 本と、`ChangesNavigatorTests` の差分を開く 1 本） | 同上 | アプリのビルドと `build-for-testing` は通った。比較対象ごとの内容の取得、DF-17 の振り分け、注記、計算し直しと古い計算の破棄、タブの一覧の操作、保存と復元は `WorkspaceKit` の `DiffTabTests`（27 本）に置き、この機械で通った。アプリのテストは偽の受け手（`FakeDiffLoader`）で結果を渡す |
 
 ## UI テスト
