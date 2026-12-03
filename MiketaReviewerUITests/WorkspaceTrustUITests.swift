@@ -99,7 +99,9 @@ final class WorkspaceTrustUITests: XCTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         let indicator = restrictedModeIndicator(in: app)
         XCTAssertTrue(indicator.waitForExistence(timeout: 5))
-        XCTAssertEqual(indicator.title, "Restricted Mode")
+        // ボタンにはアクセシビリティのラベルを付けているので、XCUITest では名前が `title` でなく `label` に出る
+        // （VoiceOver が読む名前。ボタンの文字が見えていることはスクリーンショットで確かめた）
+        XCTAssertEqual(indicator.label, "Restricted Mode")
     }
 
     /// 制限モードの表示から信頼済みに切り替えると（確認のシートで信頼する）、表示が消える。
