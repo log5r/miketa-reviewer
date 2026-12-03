@@ -748,6 +748,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 }
 
 extension WorkspaceWindowController: NSMenuItemValidation {
+    /// 表示 > ナビゲータ の項目に、選んでいるナビゲータの印を付ける。項目はいつも有効
+    private func checkNavigatorItem(_ menuItem: NSMenuItem, _ id: NavigatorID) -> Bool {
+        let navigator = splitViewController.navigatorViewController
+        menuItem.state = !splitViewController.navigatorItem.isCollapsed && navigator.selectedNavigatorID == id ? .on : .off
+        return true
+    }
+
     /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効。フォルダの信頼を取り消す… は信頼済みのときだけ。タブを移るコマンドはタブが 2 つ以上のときだけ。
     /// 行へ移動と検索の項目は選択中のタブがエディタを出しているときだけ（T19。検索の項目はさらにエディタの標準の検証に従う）。
     /// 保存は選択中のタブがテキストのとき、すべてを保存は未保存の文書があるときだけ（T12）。
@@ -770,6 +777,12 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             hasUnsavedDocuments
         case #selector(createFile(_:)), #selector(createFolder(_:)):
             canCreateFileItem(keyWindow: NSApp.keyWindow)
+        case #selector(createGitRepository(_:)):
+            canCreateGitRepository
+        case #selector(showFileNavigator(_:)):
+            checkNavigatorItem(menuItem, .files)
+        case #selector(showChangesNavigator(_:)):
+            checkNavigatorItem(menuItem, .changes)
         default:
             true
         }

@@ -84,6 +84,11 @@ final class MenuResponderChainTests {
         responders += Self.chain(from: textView)
         #expect(window.makeFirstResponder(navigator.outlineView))
         responders += Self.chain(from: navigator.outlineView)
+        // 変更のナビゲータ（T40）。選ぶと中身を作る
+        controller.splitViewController.navigatorViewController.showNavigator(.changes)
+        let changes = try #require(controller.splitViewController.navigatorViewController.changesNavigator)
+        #expect(window.makeFirstResponder(changes.outlineView))
+        responders += Self.chain(from: changes.outlineView)
         // 応答者チェーンの後に、ウィンドウの delegate、アプリ、アプリの delegate をたどる（NSApplication の sendAction）
         if let delegate = window.delegate as? NSObject {
             responders.append(delegate)
@@ -103,6 +108,7 @@ final class MenuResponderChainTests {
         // 受け手として想定している型がたどれている
         #expect(responders.contains { $0 is CodeTextView })
         #expect(responders.contains { $0 is FileNavigatorViewController })
+        #expect(responders.contains { $0 is ChangesNavigatorViewController })
         #expect(responders.contains { $0 === controller })
         #expect(responders.contains { $0 is WorkspaceSplitViewController })
         #expect(responders.contains { $0 is NSWindow })

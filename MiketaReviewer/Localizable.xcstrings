@@ -2090,6 +2090,534 @@
           }
         }
       }
+    },
+    "Changes" : {
+      "comment" : "Name of the navigator that lists changed files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更"
+          }
+        }
+      }
+    },
+    "Conflicts" : {
+      "comment" : "Group in the Changes navigator for files with merge conflicts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合"
+          }
+        }
+      }
+    },
+    "Staged" : {
+      "comment" : "Group in the Changes navigator for changes staged for the next commit",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ステージ済み"
+          }
+        }
+      }
+    },
+    "Unstaged" : {
+      "comment" : "Group in the Changes navigator for changes not staged yet",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未ステージ"
+          }
+        }
+      }
+    },
+    "Untracked" : {
+      "comment" : "Group in the Changes navigator for files Git doesn’t track",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未追跡"
+          }
+        }
+      }
+    },
+    "Modified" : {
+      "comment" : "Change status of a file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更"
+          }
+        }
+      }
+    },
+    "Type Changed" : {
+      "comment" : "Change status of a file whose type changed, for example from a file to a symbolic link",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "種類の変更"
+          }
+        }
+      }
+    },
+    "Added" : {
+      "comment" : "Change status of a file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追加"
+          }
+        }
+      }
+    },
+    "Deleted" : {
+      "comment" : "Change status of a file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除"
+          }
+        }
+      }
+    },
+    "Renamed" : {
+      "comment" : "Change status of a file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前変更"
+          }
+        }
+      }
+    },
+    "Copied" : {
+      "comment" : "Change status of a file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー"
+          }
+        }
+      }
+    },
+    "Conflict: Both Modified" : {
+      "comment" : "Change status of a file with a merge conflict",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合: 両方で変更"
+          }
+        }
+      }
+    },
+    "Conflict: Both Added" : {
+      "comment" : "Change status of a file with a merge conflict",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合: 両方で追加"
+          }
+        }
+      }
+    },
+    "Conflict: Both Deleted" : {
+      "comment" : "Change status of a file with a merge conflict",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合: 両方で削除"
+          }
+        }
+      }
+    },
+    "Conflict: Added by Us" : {
+      "comment" : "Change status of a file with a merge conflict",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合: こちらで追加"
+          }
+        }
+      }
+    },
+    "Conflict: Added by Them" : {
+      "comment" : "Change status of a file with a merge conflict",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合: 相手で追加"
+          }
+        }
+      }
+    },
+    "Conflict: Deleted by Us" : {
+      "comment" : "Change status of a file with a merge conflict",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合: こちらで削除"
+          }
+        }
+      }
+    },
+    "Conflict: Deleted by Them" : {
+      "comment" : "Change status of a file with a merge conflict",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合: 相手で削除"
+          }
+        }
+      }
+    },
+    "Copied from “%@”" : {
+      "comment" : "Change status of a copied file. The argument is the original path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」からコピー"
+          }
+        }
+      }
+    },
+    "Renamed from “%@”" : {
+      "comment" : "Change status of a renamed file. The argument is the original path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」から名前変更"
+          }
+        }
+      }
+    },
+    "No Changes" : {
+      "comment" : "Shown in the Changes navigator when the working tree has no changes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更はありません"
+          }
+        }
+      }
+    },
+    "Couldn’t update the status." : {
+      "comment" : "Shown at the bottom of the Changes navigator when reading the Git status failed after it was read once",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "状態を更新できませんでした。"
+          }
+        }
+      }
+    },
+    "MiketaReviewer doesn’t run Git in this folder until you trust it." : {
+      "comment" : "Explanation shown in the Changes navigator in Restricted Mode",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダを信頼するまで、MiketaReviewer は Git を実行しません。"
+          }
+        }
+      }
+    },
+    "Not a Git Repository" : {
+      "comment" : "Title shown in the Changes navigator when the folder isn’t in a Git repository",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git リポジトリではありません"
+          }
+        }
+      }
+    },
+    "Create a Git repository to keep track of changes to the files in this folder." : {
+      "comment" : "Explanation shown in the Changes navigator when the folder isn’t in a Git repository",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダのファイルの変更を記録するには、Git リポジトリを作成します。"
+          }
+        }
+      }
+    },
+    "Git Not Found" : {
+      "comment" : "Title shown in the Changes navigator when Git isn’t installed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git が見つかりません"
+          }
+        }
+      }
+    },
+    "Install the Command Line Tools for Xcode to use Git. In Terminal, run “xcode-select --install”." : {
+      "comment" : "Explanation shown in the Changes navigator when Git isn’t installed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git を使うには、Xcode の Command Line Tools をインストールしてください。ターミナルで「xcode-select --install」を実行します。"
+          }
+        }
+      }
+    },
+    "Git Can’t Be Run" : {
+      "comment" : "Title shown in the Changes navigator when the chosen Git can’t be run",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git を実行できません"
+          }
+        }
+      }
+    },
+    "“%@” isn’t a Git that MiketaReviewer can run." : {
+      "comment" : "Explanation shown in the Changes navigator when the chosen Git can’t be run. The argument is the path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」は、MiketaReviewer が実行できる Git ではありません。"
+          }
+        }
+      }
+    },
+    "Git Is Too Old" : {
+      "comment" : "Title shown in the Changes navigator when Git is older than the minimum version",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git が古すぎます"
+          }
+        }
+      }
+    },
+    "Can’t Read the Repository" : {
+      "comment" : "Title shown in the Changes navigator when the Git status can’t be read",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リポジトリを読めません"
+          }
+        }
+      }
+    },
+    "Git couldn’t read the status of this folder." : {
+      "comment" : "Explanation shown in the Changes navigator when the Git status can’t be read",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git がこのフォルダの状態を読めませんでした。"
+          }
+        }
+      }
+    },
+    "MiketaReviewer needs Git %@ or later. Found: %@." : {
+      "comment" : "Explanation shown when Git is too old. The arguments are the minimum version and the found version line",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer には Git %1$@ 以降が必要です。見つかった Git: %2$@"
+          }
+        }
+      }
+    },
+    "MiketaReviewer needs Git %@ or later, but couldn’t find out the version of the Git it found." : {
+      "comment" : "Explanation shown when the Git version can’t be read. The argument is the minimum version",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer には Git %@ 以降が必要ですが、見つかった Git の版を確かめられませんでした。"
+          }
+        }
+      }
+    },
+    "Discard changes to “%@”?" : {
+      "comment" : "Title of the alert shown before discarding changes to one file. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の変更を破棄しますか？"
+          }
+        }
+      }
+    },
+    "Discard changes to %lld files?" : {
+      "comment" : "Title of the alert shown before discarding changes to several files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個のファイルの変更を破棄しますか？"
+          }
+        }
+      }
+    },
+    "Unstaged changes go back to the staged content, or to the last commit if nothing is staged. Untracked files are moved to the Trash. MiketaReviewer records a snapshot of the files before discarding." : {
+      "comment" : "Explanation in the alert shown before discarding changes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未ステージの変更を、ステージした内容（なければ最後のコミットの内容）に戻します。未追跡のファイルはゴミ箱に移します。破棄の前に、MiketaReviewer はファイルの状態をスナップショットとして記録します。"
+          }
+        }
+      }
+    },
+    "Open files with unsaved changes: %@. After discarding, they’ll differ from the files on disk." : {
+      "comment" : "Note in the discard alert about open documents with unsaved changes. The argument is a list of file names",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存していない変更がある開いているファイル: %@。破棄すると、ディスク上のファイルと内容が食い違います。"
+          }
+        }
+      }
+    },
+    "Some files weren’t recorded in the snapshot." : {
+      "comment" : "Title of the alert shown after discarding when some files were left out of the snapshot",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のファイルはスナップショットに記録しませんでした。"
+          }
+        }
+      }
+    },
+    "Files larger than 10 MB and nested repositories aren’t recorded, so they can’t be restored from the snapshot: %@." : {
+      "comment" : "Explanation of files left out of the snapshot. The argument is a list of paths",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "10 MB を超えるファイルと、ネストしたリポジトリは記録しないため、スナップショットから戻せません: %@"
+          }
+        }
+      }
+    },
+    "Source Control" : {
+      "comment" : "Menu title of the menu with Git commands",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ソース管理"
+          }
+        }
+      }
+    },
+    "Stage" : {
+      "comment" : "Source Control menu and Changes navigator context menu item that stages the selected files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ステージ"
+          }
+        }
+      }
+    },
+    "Unstage" : {
+      "comment" : "Source Control menu and Changes navigator context menu item that unstages the selected files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アンステージ"
+          }
+        }
+      }
+    },
+    "Discard Changes…" : {
+      "comment" : "Source Control menu and Changes navigator context menu item that discards unstaged changes after confirmation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更内容を破棄…"
+          }
+        }
+      }
+    },
+    "Create Git Repository" : {
+      "comment" : "Source Control menu item and Changes navigator button that runs git init in the folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git リポジトリを作成"
+          }
+        }
+      }
+    },
+    "Navigators" : {
+      "comment" : "View menu item that opens the submenu for choosing the navigator",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ナビゲータ"
+          }
+        }
+      }
+    },
+    "%@, %lld files" : {
+      "comment" : "Accessibility label of a group in the Changes navigator. The arguments are the group name and the number of files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@、%2$lld 個のファイル"
+          }
+        }
+      }
+    },
+    "%@, %@, %@" : {
+      "comment" : "Accessibility label of a file in the Changes navigator. The arguments are the file name, its change status, and its group",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@、%2$@、%3$@"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

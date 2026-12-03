@@ -1,0 +1,410 @@
+import AppKit
+import GitKit
+import WorkspaceKit
+import os
+
+/// 「変更」ナビゲータの中身（T40。設計書 2.3。仕様 GIT-01〜GIT-03、GIT-10、WS-06、WS-07、NFR-06、NFR-09）。
+///
+/// リポジトリの状態（`RepositoryModel.state`）を購読し、読み込み済みなら変更の一覧（`NSOutlineView`）を、
+/// それ以外なら状態ごとの表示（制限モード、リポジトリでない、git が使えない、読み込み中）を出す。
+/// ステージ、アンステージ、変更の破棄はファイル単位で、レスポンダチェーンで受ける（「ソース管理」のメニューとコンテキストメニュー）
+final class ChangesNavigatorViewController: NSViewController {
+    /// UI テストで探すための識別子（NFR-09）
+    static let outlineAccessibilityIdentifier = "changes-list"
+    static let placeholderAccessibilityIdentifier = "changes-placeholder"
+    static let trustButtonAccessibilityIdentifier = "changes-trust"
+    static let createRepositoryButtonAccessibilityIdentifier = "changes-create-repository"
+
+    let session: WorkspaceSession
+    let outlineView = NSOutlineView()
+
+    private let locator: WorkspaceFileLocator
+    private let commands: FileCommandEnvironment
+    private let prompter: any ChangesPrompting
+    private let iconProvider = FileTreeIconProvider()
+    private let logger = Logger(subsystem: AppLog.subsystem, category: "App.changes")
+
+    private let scrollView = NSScrollView()
+    private let placeholderView = ChangesPlaceholderView()
+    private let footerLabel = NSTextField(labelWithString: "")
+    /// 表示している中身
+    private(set) var content: Content = .placeholder(ChangesPresentation.placeholder(for: .unchecked)!)
+    private var groupNodes: [GroupNode] = []
+    private var observation: Task<Void, Never>?
+    /// 実行中の操作（同時に 2 つ始めない）
+    private(set) var operationTask: Task<Void, Never>?
+
+    /// ナビゲータに出す中身
+    nonisolated enum Content: Equatable, Sendable {
+        case placeholder(ChangesPresentation.Placeholder)
+        case list(ChangeList, refreshFailed: Bool)
+    }
+
+    /// リポジトリの状態から中身を作る
+    static func content(of repository: RepositoryModel) -> Content {
+        switch repository.state {
+        case .loaded(let snapshot):
+            .list(ChangeList(status: snapshot.status, mapping: snapshot.mapping), refreshFailed: repository.lastRefreshError != nil)
+        case let state:
+            .placeholder(ChangesPresentation.placeholder(for: state)!)
+        }
+    }
+
+    init(
+        session: WorkspaceSession,
+        commands: FileCommandEnvironment,
+        prompter: any ChangesPrompting = ChangesAlert()
+    ) {
+        self.session = session
+        self.commands = commands
+        self.prompter = prompter
+        locator = WorkspaceFileLocator(session: session)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    isolated deinit {
+        observation?.cancel()
+        operationTask?.cancel()
+    }
+
+    // MARK: - ビュー
+
+    override func loadView() {
+        let outline = outlineView
+        // 標準のサイドバーの見た目（ファイルのナビゲータと同じ）
+        outline.style = .sourceList
+        outline.rowSizeStyle = .default
+        outline.headerView = nil
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("change"))
+        column.resizingMask = .autoresizingMask
+        outline.addTableColumn(column)
+        outline.outlineTableColumn = column
+        outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        outline.allowsMultipleSelection = true
+        outline.allowsEmptySelection = true
+        outline.allowsTypeSelect = true
+        outline.autosaveExpandedItems = false
+        outline.dataSource = self
+        outline.delegate = self
+        outline.menu = makeContextMenu()
+        outline.setAccessibilityLabel(ChangesPresentation.navigatorTitle)
+        outline.setAccessibilityIdentifier(Self.outlineAccessibilityIdentifier)
+
+        scrollView.documentView = outline
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+
+        footerLabel.font = .preferredFont(forTextStyle: .footnote)
+        footerLabel.textColor = .secondaryLabelColor
+        footerLabel.lineBreakMode = .byTruncatingTail
+        footerLabel.isHidden = true
+
+        placeholderView.setAccessibilityIdentifier(Self.placeholderAccessibilityIdentifier)
+        placeholderView.button.target = self
+        placeholderView.button.action = #selector(placeholderButtonPressed(_:))
+
+        let view = NSView()
+        for subview in [scrollView, footerLabel, placeholderView] as [NSView] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(subview)
+        }
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            footerLabel.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: 4),
+            footerLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            footerLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            footerLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6),
+            placeholderView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            placeholderView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            placeholderView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+        ])
+        self.view = view
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        apply(Self.content(of: session.repository))
+        observeRepository()
+    }
+
+    /// ナビゲータを選んだときにフォーカスを置くビュー
+    var preferredFirstResponder: NSView {
+        if case .list = content { outlineView } else { placeholderView.button.isHidden ? outlineView : placeholderView.button }
+    }
+
+    /// リポジトリの状態を購読する。購読はこのビューコントローラの寿命に結び付ける
+    private func observeRepository() {
+        let repository = session.repository
+        observation = Task { [weak self] in
+            for await content in Observations({ Self.content(of: repository) }) {
+                guard let self else { return }
+                self.apply(content)
+            }
+        }
+    }
+
+    /// 中身を入れ替える。一覧は作り直し、選んでいた行（グループとパスが同じもの）を選び直す
+    func apply(_ content: Content) {
+        guard content != self.content || groupNodes.isEmpty else { return }
+        self.content = content
+        switch content {
+        case .placeholder(let placeholder):
+            groupNodes = []
+            outlineView.reloadData()
+            scrollView.isHidden = true
+            footerLabel.isHidden = true
+            placeholderView.isHidden = false
+            placeholderView.configure(placeholder)
+        case .list(let list, let refreshFailed):
+            let selected = Set(selectedItems.map(\.id))
+            groupNodes = list.groups.map(GroupNode.init)
+            outlineView.reloadData()
+            groupNodes.forEach { outlineView.expandItem($0) }
+            let rows = IndexSet(groupNodes.flatMap(\.children).filter { selected.contains($0.item.id) }.map { outlineView.row(forItem: $0) }.filter { $0 >= 0 })
+            outlineView.selectRowIndexes(rows, byExtendingSelection: false)
+            scrollView.isHidden = false
+            footerLabel.isHidden = !refreshFailed
+            footerLabel.stringValue = refreshFailed ? ChangesPresentation.refreshFailed : ""
+            if list.isEmpty {
+                placeholderView.isHidden = false
+                placeholderView.configure(ChangesPresentation.Placeholder(title: ChangesPresentation.noChanges))
+            } else {
+                placeholderView.isHidden = true
+            }
+        }
+    }
+
+    @objc private func placeholderButtonPressed(_ sender: NSButton) {
+        guard case .placeholder(let placeholder) = content else { return }
+        switch placeholder.button {
+        case .trust?:
+            NSApp.sendAction(#selector(WorkspaceWindowController.trustWorkspace(_:)), to: nil, from: sender)
+        case .createRepository?:
+            createRepository()
+        case nil:
+            break
+        }
+    }
+
+    /// リポジトリを作る（WS-06、GIT-10）。信頼済みでリポジトリでないときだけ
+    func createRepository() {
+        guard operationTask == nil else { return }
+        perform { repository in try await repository.initializeRepository() }
+    }
+
+    // MARK: - 選択
+
+    /// 選んでいる行（表示の順）
+    var selectedItems: [ChangeItem] {
+        outlineView.selectedRowIndexes.compactMap { (outlineView.item(atRow: $0) as? ItemNode)?.item }
+    }
+
+    /// 操作の対象の行。コンテキストメニューから選択の外の行で呼ばれたら、その行だけ（Finder と同じ）
+    func targetItems(for sender: Any?) -> [ChangeItem] {
+        let clicked = outlineView.clickedRow
+        if (sender as? NSMenuItem)?.menu === outlineView.menu, clicked >= 0,
+           !outlineView.selectedRowIndexes.contains(clicked) {
+            return [(outlineView.item(atRow: clicked) as? ItemNode)?.item].compactMap(\.self)
+        }
+        return selectedItems
+    }
+
+    /// 操作を始められるか（信頼済みで読み込み済み、ほかの操作が動いていない）
+    var canOperate: Bool {
+        guard session.isTrusted, operationTask == nil, case .list = content else { return false }
+        return true
+    }
+
+    // MARK: - 操作（GIT-02、GIT-03）
+
+    @objc func stageSelectedChanges(_ sender: Any?) {
+        let targets = ChangeAction.stage.targets(in: targetItems(for: sender))
+        guard canOperate, !targets.isEmpty else { return }
+        perform { repository in try await repository.stage(ChangeAction.paths(of: targets)) }
+    }
+
+    @objc func unstageSelectedChanges(_ sender: Any?) {
+        let targets = ChangeAction.unstage.targets(in: targetItems(for: sender))
+        guard canOperate, !targets.isEmpty else { return }
+        perform { repository in try await repository.unstage(ChangeAction.paths(of: targets)) }
+    }
+
+    /// 変更を破棄…（確認つき。K7、K8）
+    @objc func discardSelectedChanges(_ sender: Any?) {
+        let targets = ChangeAction.discard.targets(in: targetItems(for: sender))
+        guard canOperate, !targets.isEmpty, let window = view.window else { return }
+        let confirmation = ChangesPresentation.discardConfirmation(for: targets, unsavedDocumentNames: unsavedDocumentNames(among: targets))
+        let prompter = prompter
+        operationTask = Task { [weak self] in
+            guard await prompter.confirmDiscard(confirmation, on: window) else {
+                self?.operationTask = nil
+                return
+            }
+            guard let self else { return }
+            do {
+                let snapshot = try await session.repository.discard(ChangeAction.discardItems(of: targets))
+                if let notice = ChangesPresentation.snapshotExclusionNotice(for: snapshot) {
+                    await prompter.inform(notice, on: window)
+                }
+            } catch {
+                report(error)
+            }
+            operationTask = nil
+        }
+    }
+
+    /// 対象のうち、未保存の変更がある開いている文書の名前（K8）
+    func unsavedDocumentNames(among items: [ChangeItem]) -> [String] {
+        items.compactMap { item in
+            guard let path = item.workspacePath, let document = session.documents.document(at: path), document.hasUnsavedChanges else { return nil }
+            return document.name
+        }
+    }
+
+    /// ファイル > Finder に表示（⌥⌘R）とコンテキストメニュー。削除したファイルとワークスペースの外のファイルは除く
+    @objc func showInFinder(_ sender: Any?) {
+        let urls = Self.revealablePaths(of: targetItems(for: sender)).map { locator.fileURL(for: $0) }
+        guard !urls.isEmpty else { return }
+        commands.revealInFinder(urls)
+    }
+
+    /// Finder に表示できるワークスペースのパス
+    static func revealablePaths(of items: [ChangeItem]) -> [WorkspacePath] {
+        var seen = Set<WorkspacePath>()
+        return items.compactMap { item in
+            guard item.kind != .deleted, let path = item.workspacePath, seen.insert(path).inserted else { return nil }
+            return path
+        }
+    }
+
+    /// リポジトリの書き込みを始め、失敗したらシートで知らせる。状態はモデルが読み直す
+    private func perform(_ operation: @escaping @MainActor (RepositoryModel) async throws -> Void) {
+        let repository = session.repository
+        operationTask = Task { [weak self] in
+            do {
+                try await operation(repository)
+            } catch {
+                self?.report(error)
+            }
+            self?.operationTask = nil
+        }
+    }
+
+    private func report(_ error: any Error) {
+        logger.error("A Git operation failed: \(String(describing: error), privacy: .private)")
+        ErrorPresenter().present(error, for: view.window)
+    }
+
+    // MARK: - メニュー
+
+    private func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: SourceControlStrings.stage, action: #selector(stageSelectedChanges(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: SourceControlStrings.unstage, action: #selector(unstageSelectedChanges(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: SourceControlStrings.discard, action: #selector(discardSelectedChanges(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: FileCommandTitles.showInFinder, action: #selector(showInFinder(_:)), keyEquivalent: "")
+        return menu
+    }
+}
+
+extension ChangesNavigatorViewController: NSMenuItemValidation {
+    /// ステージ、アンステージ、破棄は、操作を始められて、選んだ行（コンテキストメニューではクリックした行）に対象があるときだけ。
+    /// Finder に表示は、表示できるファイルがあるときだけ
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let items = targetItems(for: menuItem)
+        return switch menuItem.action {
+        case #selector(stageSelectedChanges(_:)):
+            canOperate && ChangeAction.stage.isAvailable(for: items)
+        case #selector(unstageSelectedChanges(_:)):
+            canOperate && ChangeAction.unstage.isAvailable(for: items)
+        case #selector(discardSelectedChanges(_:)):
+            canOperate && ChangeAction.discard.isAvailable(for: items)
+        case #selector(showInFinder(_:)):
+            !Self.revealablePaths(of: items).isEmpty
+        default:
+            true
+        }
+    }
+}
+
+// MARK: - 一覧
+
+/// グループの行
+final class GroupNode {
+    let group: ChangeGroup
+    let children: [ItemNode]
+
+    init(_ group: ChangeList.Group) {
+        self.group = group.group
+        children = group.items.map(ItemNode.init)
+    }
+}
+
+/// ファイルの行
+final class ItemNode {
+    let item: ChangeItem
+
+    init(_ item: ChangeItem) {
+        self.item = item
+    }
+}
+
+extension ChangesNavigatorViewController: NSOutlineViewDataSource, NSOutlineViewDelegate {
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        switch item {
+        case nil: groupNodes.count
+        case let group as GroupNode: group.children.count
+        default: 0
+        }
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if let group = item as? GroupNode {
+            return group.children[index]
+        }
+        return groupNodes[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        item is GroupNode
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
+        item is GroupNode
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        item is ItemNode
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        switch item {
+        case let group as GroupNode:
+            let cell = outlineView.makeView(withIdentifier: ChangeGroupCellView.reuseIdentifier, owner: self) as? ChangeGroupCellView
+                ?? ChangeGroupCellView(frame: .zero)
+            cell.configure(title: ChangesPresentation.title(of: group.group), count: group.children.count)
+            return cell
+        case let node as ItemNode:
+            let cell = outlineView.makeView(withIdentifier: ChangeCellView.reuseIdentifier, owner: self) as? ChangeCellView
+                ?? ChangeCellView(frame: .zero)
+            cell.configure(node.item, icon: iconProvider.icon(forFileNamed: ChangesPresentation.fileName(of: node.item.path)))
+            return cell
+        default:
+            return nil
+        }
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
+        (item as? ItemNode).map { ChangesPresentation.fileName(of: $0.item.path) }
+    }
+}

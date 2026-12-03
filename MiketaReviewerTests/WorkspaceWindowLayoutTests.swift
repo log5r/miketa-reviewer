@@ -262,15 +262,15 @@ final class WorkspaceWindowLayoutTests {
 
     // MARK: - ナビゲータ
 
-    /// フェーズ 1 で実装済みのナビゲータはファイルだけなので、切り替えは出さない。
-    @Test func phase1NavigatorShowsFilesWithoutSwitcher() throws {
+    /// ファイルと変更（T40）のナビゲータを並べ、最初はファイルを出す。2 つあるので切り替えを出す
+    @Test func navigatorShowsFilesAndChanges() throws {
         defer { closeAll() }
         let navigator = try makeWindowController().splitViewController.navigatorViewController
         _ = navigator.view
 
-        #expect(navigator.navigators.map(\.id) == [.files])
+        #expect(navigator.navigators.map(\.id) == [.files, .changes])
         #expect(navigator.selectedNavigatorID == .files)
-        #expect(navigator.switcher == nil)
+        #expect(navigator.switcher?.segmentCount == 2)
         #expect(navigator.selectedContentViewController is FileNavigatorViewController)
         #expect(navigator.selectedContentViewController?.view.isDescendant(of: navigator.view) == true)
     }

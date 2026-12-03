@@ -60,6 +60,7 @@ struct MainMenuBuilder {
         menu.addSubmenuItem(makeFileMenu(openRecentMenu: openRecentMenu))
         menu.addSubmenuItem(makeEditMenu())
         menu.addSubmenuItem(makeViewMenu())
+        menu.addSubmenuItem(makeSourceControlMenu())
         menu.addSubmenuItem(windowsMenu)
         menu.addSubmenuItem(helpMenu)
         return MainMenu(
@@ -313,6 +314,7 @@ struct MainMenuBuilder {
             title: String(localized: "Show Sidebar", comment: "View menu item. AppKit changes it to Hide Sidebar while the sidebar is shown"),
             action: #selector(NSSplitViewController.toggleSidebar(_:)), key: "s", modifiers: [.command, .control]
         )
+        menu.addSubmenuItem(makeNavigatorsMenu())
         menu.addItem(.separator())
         // 受け手はレスポンダチェーン上のエディタ（T10）。エディタがなければ無効になる
         menu.addItem(
@@ -325,6 +327,32 @@ struct MainMenuBuilder {
             title: String(localized: "Enter Full Screen", comment: "View menu item"),
             action: #selector(NSWindow.toggleFullScreen(_:)), key: "f", modifiers: [.command, .control]
         )
+        return menu
+    }
+
+    /// 表示 > ナビゲータ（T40。設計書 2.3）。受け手はワークスペースのウィンドウ。Xcode のナビゲータの切り替えと同じ数字の並び
+    private func makeNavigatorsMenu() -> NSMenu {
+        let menu = NSMenu(title: SourceControlStrings.navigatorsMenu)
+        menu.addItem(
+            title: String(localized: "Files", comment: "Name of the navigator that shows the file tree"),
+            action: #selector(WorkspaceWindowController.showFileNavigator(_:)), key: "1"
+        )
+        menu.addItem(
+            title: ChangesPresentation.navigatorTitle,
+            action: #selector(WorkspaceWindowController.showChangesNavigator(_:)), key: "2"
+        )
+        return menu
+    }
+
+    /// ソース管理（T40。設計書 2.3 の L6）。ステージなどの受け手は「変更」ナビゲータ（一覧にフォーカスがあるとき）、
+    /// リポジトリの作成の受け手はワークスペースのウィンドウ。ステージなどにキー等価は付けない
+    private func makeSourceControlMenu() -> NSMenu {
+        let menu = NSMenu(title: SourceControlStrings.menuTitle)
+        menu.addItem(title: SourceControlStrings.stage, action: #selector(ChangesNavigatorViewController.stageSelectedChanges(_:)))
+        menu.addItem(title: SourceControlStrings.unstage, action: #selector(ChangesNavigatorViewController.unstageSelectedChanges(_:)))
+        menu.addItem(title: SourceControlStrings.discard, action: #selector(ChangesNavigatorViewController.discardSelectedChanges(_:)))
+        menu.addItem(.separator())
+        menu.addItem(title: SourceControlStrings.createRepository, action: #selector(WorkspaceWindowController.createGitRepository(_:)))
         return menu
     }
 
