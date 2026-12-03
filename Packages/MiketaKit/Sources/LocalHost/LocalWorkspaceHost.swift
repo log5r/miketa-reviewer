@@ -22,13 +22,20 @@ public struct LocalWorkspaceHost: WorkspaceHost {
 
     static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "LocalHost.fs")
 
+    /// ゴミ箱の代わりに項目を移すディレクトリ。nil ならユーザーのゴミ箱（設計 3.5、10.2）
+    public let trashDirectory: URL?
+
     /// `folder` を正規化して、ホストを作る。
-    public init(folder: URL) throws {
+    ///
+    /// - Parameter trashDirectory: 渡すと、ゴミ箱に移す操作はユーザーのゴミ箱の代わりにそのディレクトリへ移す
+    ///   （テストと UI テストが、ユーザーのゴミ箱に項目を残さないため）
+    public init(folder: URL, trashDirectory: URL? = nil) throws {
         let normalizedPath = try WorkspaceID.normalizedPath(of: folder)
         rootPath = normalizedPath
         rootURL = URL(filePath: normalizedPath, directoryHint: .isDirectory)
         workspaceID = WorkspaceID(normalizedPath: normalizedPath)
         rootComponents = Self.pathComponents(normalizedPath)
+        self.trashDirectory = trashDirectory
     }
 
     // MARK: - パスの変換

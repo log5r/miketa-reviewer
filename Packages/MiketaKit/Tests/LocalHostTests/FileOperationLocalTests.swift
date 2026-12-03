@@ -74,4 +74,28 @@ struct FileOperationLocalTests {
         #expect(FileManager.default.contents(atPath: inner.path(percentEncoded: false)) == Data("a".utf8))
         try removeFromTrash(trashed)
     }
+
+    /// ゴミ箱の代わりのディレクトリ（テストと UI テスト。設計 10.2）を渡すと、ユーザーのゴミ箱に触れずにそこへ移す
+    @Test func movesItemsIntoTheTrashDirectoryWhenGiven() async throws {
+        let dir = try TemporaryDirectory()
+        let trash = try TemporaryDirectory()
+        dir.makeDirectory("src")
+        dir.write("src/a.txt", "a")
+        dir.write("a.txt", "b")
+        let host = try LocalWorkspaceHost(folder: dir.url, trashDirectory: trash.url.appending(path: "Trash"))
+
+        let first = try await host.moveToTrash(at: path("src/a.txt"))
+        try await host.trashItem(at: path("a.txt"))
+        _ = try await host.moveToTrash(at: path("src"))
+        #expect(first.lastPathComponent == "a.txt")
+        #expect(dir.storedNames().isEmpty)
+        let names = trash.storedNames(in: "Trash")
+        #expect(names.count == 3)
+        #expect(names.contains("a.txt") && names.contains("src"))
+        // 同じ名前は、後ろに UUID を足して入れる
+        #expect(names.contains { $0.hasPrefix("a.txt ") })
+        await #expect(throws: WorkspaceError.itemNotFound(path("missing"))) {
+            try await host.trashItem(at: path("missing"))
+        }
+    }
 }
