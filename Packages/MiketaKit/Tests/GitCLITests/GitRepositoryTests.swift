@@ -339,17 +339,37 @@ struct GitRepositoryTests {
         }
     }
 
+    /// 改行を含む名前が要求した側にないとき、nil を返す（git の応答の名前にも改行が入る）。ある側は内容を読める
+    @Test func missingPathWithNewlineIsNil() async throws {
+        try await TemporaryRepository.with { repository in
+            try repository.write("new\nfile.txt", "staged\n")
+            try await repository.git(["add", "new\nfile.txt"])
+            let opened = try #require(try await repository.open())
+            let path = RepoPath("new\nfile.txt")
+
+            for form in [BlobForm.stored, .workingTree] {
+                #expect(try await opened.readBlob(.head, path: path, form: form) == nil)
+                #expect(try await opened.readBlob(.index, path: path, form: form) == Data("staged\n".utf8))
+            }
+        }
+    }
+
     @Test func parsesCatFileOutput() throws {
         let id = String(repeating: "a", count: 40)
-        #expect(try GitRepository.storedContent(of: Data("\(id) blob 3\nabc\n".utf8)) == Data("abc".utf8))
-        #expect(try GitRepository.storedContent(of: Data("\(id) blob 0\n\n".utf8)) == Data())
-        #expect(try GitRepository.storedContent(of: Data("HEAD:a b.txt missing\n".utf8)) == nil)
-        #expect(try GitRepository.storedContent(of: Data("\(id) tree 10\n0123456789\n".utf8)) == nil)
+        let request = Array("HEAD:a.txt".utf8)
+        #expect(try GitRepository.storedContent(of: Data("\(id) blob 3\nabc\n".utf8), requested: request) == Data("abc".utf8))
+        #expect(try GitRepository.storedContent(of: Data("\(id) blob 0\n\n".utf8), requested: request) == Data())
+        #expect(try GitRepository.storedContent(of: Data("HEAD:a b.txt missing\n".utf8), requested: Array("HEAD:a b.txt".utf8)) == nil)
+        #expect(try GitRepository.storedContent(of: Data("HEAD:a\nb missing\n".utf8), requested: Array("HEAD:a\nb".utf8)) == nil)
+        #expect(try GitRepository.storedContent(of: Data(":x ambiguous\n".utf8), requested: Array(":x".utf8)) == nil)
+        // 内容が「 missing」で終わっても、見つからない応答とは読まない
+        #expect(try GitRepository.storedContent(of: Data("\(id) blob 9\nx missing\n".utf8), requested: Array("x".utf8)) == Data("x missing".utf8))
+        #expect(try GitRepository.storedContent(of: Data("\(id) tree 10\n0123456789\n".utf8), requested: request) == nil)
         #expect(try GitRepository.filteredContent(of: Data("\(id) blob 3\na\r\nb\r\n\n".utf8)) == Data("a\r\nb\r\n".utf8))
         #expect(try GitRepository.header(of: Data("\(id) blob\n".utf8), fieldCount: 2)?.1 == "blob")
         #expect(try GitRepository.header(of: Data("main:x ambiguous\n".utf8), fieldCount: 2) == nil)
         for broken in ["\(id) blob 5\nabc\n", "\(id) blob\nabc\n", "garbage\n", "\(id) blob 3"] {
-            #expect(throws: GitError.self) { try GitRepository.storedContent(of: Data(broken.utf8)) }
+            #expect(throws: GitError.self) { try GitRepository.storedContent(of: Data(broken.utf8), requested: request) }
         }
         #expect(throws: GitError.self) { try GitRepository.filteredContent(of: Data("\(id) blob 3\nabc".utf8)) }
         #expect(throws: GitError.self) { try GitRepository.header(of: Data("\(id) blob".utf8), fieldCount: 2) }

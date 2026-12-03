@@ -154,7 +154,7 @@ public struct GitRepository: GitStatusReading {
                 origin: .background,
                 standardInput: Data(objectName + [0])
             ))
-            return try Self.storedContent(of: output.standardOutput)
+            return try Self.storedContent(of: output.standardOutput, requested: objectName)
         case .workingTree:
             let check = try await executor.run(GitCommand(
                 ["cat-file", "--batch-check=%(objectname) %(objecttype)", "-z"],
@@ -176,9 +176,15 @@ public struct GitRepository: GitStatusReading {
         }
     }
 
-    /// `cat-file --batch` の 1 項目。見出しの大きさのとおりに取る
-    static func storedContent(of output: Data) throws -> Data? {
+    /// `cat-file --batch` の 1 項目。見出しの大きさのとおりに取る。
+    ///
+    /// 見つからない名前の応答は `<要求した名前> missing` の 1 行で、名前に改行が入りうる。
+    /// 内容の末尾と紛れないよう、要求した名前そのものと比べてから見出しを読む
+    static func storedContent(of output: Data, requested: [UInt8]) throws -> Data? {
         let bytes = [UInt8](output)
+        for suffix in [" missing\n", " ambiguous\n"] where bytes == requested + Array(suffix.utf8) {
+            return nil
+        }
         guard let newline = bytes.firstIndex(of: 0x0A) else {
             throw GitError.parseFailed(GitParseError(command: "cat-file", offset: 0, reason: "missing header"))
         }
