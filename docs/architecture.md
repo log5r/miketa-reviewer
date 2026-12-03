@@ -2015,6 +2015,45 @@ public enum LineDiffer {
   - 書き方は計画 2 の K14 に従う。参考にしたのは、変更範囲のずらしとインデントのヒューリスティックの公開された説明（git 2.14 のリリースノートなど、文書）だけで、git のソースは読まない。点数の付け方は自前で決め、T26 の固定例との一致率で確かめる。
 - git との突き合わせの固定例は `scripts/make-diff-fixtures.sh` が作り、`Tests/DiffCoreTests/Fixtures/GitComparison/` に置く。このリポジトリ自身の履歴から変更されたテキストファイルの組を取り、git の `--minimal` の変更行数と、histogram の `-U0` のハンクを書き出す。テストの実行時には git を呼ばない。
 
+行内差分（T28。仕様 DF-02、10.4、NFR-04）:
+
+```swift
+public enum InlineGranularity: Sendable, Hashable, CaseIterable { case word, character }
+
+public struct InlineDiffOptions: Sendable, Hashable {
+    public static let defaultSimilarityThreshold = 0.4   // 仮の値（仕様 DF-02）。この 1 か所に置く
+    public static let defaultMaximumLineLength = 1_000    // UTF-16 の単位。性能テストで決めた
+    public var granularity: InlineGranularity
+    public var similarityThreshold: Double
+    public var maximumLineLength: Int
+    public init(granularity: InlineGranularity = .word,
+                similarityThreshold: Double = defaultSimilarityThreshold,
+                maximumLineLength: Int = defaultMaximumLineLength)
+}
+
+public struct InlineDiff: Sendable, Hashable {
+    public var old: [[Range<Int>]?]   // 行ごとの変わった箇所（行の中の UTF-16 の範囲）。nil は行内の強調を出さない
+    public var new: [[Range<Int>]?]
+}
+
+public enum InlineDiffer {
+    @concurrent public static func diff(old: [String], new: [String],
+                                        options: InlineDiffOptions = .init()) async throws -> InlineDiff
+}
+
+public enum InlineTokenizer {   // 分割だけを測る性能テストのために公開する
+    public static func tokenRanges(in line: String, granularity: InlineGranularity) -> [Range<Int>]
+}
+```
+
+- 入力は 1 つの変更ブロック（`LineChange`）の旧側と新側の行の文字列（改行を含まない。復号は呼び出し側）。表示中のブロックだけを、この単位で呼ぶ。
+- 単語単位の分割は仕様 10.4 のとおり、英数字と `_` の連続、空白の連続、漢字・かなは 1 文字ずつ、記号は 1 文字ずつにする。文字は書記素クラスタで数え、絵文字や結合文字を割らない。ASCII でない英字と数字（アクセントつきのラテン文字、キリル文字、ハングルなど）は、ASCII の英数字と同じく連続を 1 つの単語にする（仕様にないので暫定。11 章）。文字単位では、書記素クラスタを 1 つずつトークンにする。
+- 比べ方: ブロックの行をつなぎ、行の間に改行のトークンを挟んだ列にして、両側の列を `DiffEngine` の Myers（計算量の上限は行差分と同じ 1024）で比べ、結果を行ごとに分ける。トークンは文字列ごとに番号を振り、改行のトークンには行の中のどのトークンとも違う番号を使う。`CFStringTokenizer` と `NLTokenizer` は使わない（仕様 10.4）。
+- 吸収: 同じ行の中で、変わった箇所の間にある変わっていない部分が 2 文字以下なら、その部分も変わったことにする（片側ずつ行う）。
+- 抑止: 行ごとに、空白以外の文字のうち変わっていない文字の割合を類似度とし、`similarityThreshold` 未満なら nil にする。類似度は片側ずつ、吸収の前の結果で求める（吸収で類似度が下がって強調が消えることはない）。空白以外の文字がない行は、変わった箇所がなければ空の配列、あれば nil にする。追加だけ・削除だけの行は類似度が 0 なので nil になる。
+- 長さの上限: `maximumLineLength` を超える行は、1 つのトークンとして扱い（何とも一致しない）、nil にする。値は 1,000（UTF-16 の単位）にした。上限の長さで互いに無関係な 2 行を文字単位で比べると約 4 ミリ秒で、2,000 では約 15 ミリ秒と 60 Hz の 1 フレームに近づくためである（T28 の計測。単語単位はどちらもその半分以下）。GitLab の 500 文字より長いが、ミニファイしていない普通のコードの長い行（長い文字列リテラル、URL など）でも強調が出る。
+- キャンセルは `DiffBudget`（キャンセルだけを確かめる）で、分割と比較の両方で確かめる。
+
 ### 8.3 ハイライタの共有
 
 `SyntaxKit` の公開 API の骨子は次のとおり。位置と範囲は、すべて UTF-16 単位の `Int` と `Range<Int>` にする（8.1 と同じ）。
@@ -2203,6 +2242,7 @@ struct SyntaxTheme {
 - 上限は、仕様の計測値があるものはその 3 倍にし、ミリ秒を下回るものは 2 ミリ秒より小さくしない（計測する機械と文書の中身で揺れるため）。各計測は 5 回の中央値で比べ、計測値を標準出力に書く。パースとハイライトのクエリ（`SyntaxPerformanceTests`）は、仕様 10.6 の 4 つの値（全体のパース、全体へのクエリ、60 行の範囲へのクエリ、1 文字の編集後の増分パース）を、1 万行と 10 万行の Swift の文書で測る。
 - ファイル名の索引（`FileIndexPerformanceTests`、T20）は、一時ディレクトリに作った 10 万ファイル（と、入らないことを確かめる `node_modules` の 1 万ファイル）で、`LocalWorkspaceHost` の `walk` からの作成と、6 種類の入力での検索 1 回を測り、索引のメモリ（malloc の使用量の差）を書く。作成の上限は 3 秒（T08 で測った 10 万ファイルの走査の約 1 秒の 3 倍）、検索の上限は 16 ミリ秒（60 Hz の 1 フレーム。打鍵ごとに探すため）。作った一時ディレクトリは終わりに消す。
 - ファイルツリーの初期化（`FileTreePerformanceTests`、T25。NFR-01）は、アプリがフォルダを開くときと同じく `LocalWorkspaceHost` の `WorkspaceSession` を `start()` し（監視を始め、ルートを読み、索引を裏で作り始める）、監視が始まってツリーの読み込みが落ち着くまでを測る。形は 2 つで、入れ子（索引の計測と同じ 10 万ファイル。展開を 3 段復元する）と、ルートの直下に 10 万ファイルを置く最悪の形。入れ子の形は、仕様に計測値がないので、上限を NFR-01 の 1 秒にする（ツリーの読み込みは裏で進むが、1 秒を超えればその間ツリーが空に見える）。ルートの直下に 10 万ファイルを置く形は、ルートの一覧の読み込みが T08 で測った 10 万ファイルの一覧の読み込み（約 1 秒）に当たるので、索引の作成と同じく上限をその 3 倍の 3 秒にする（T25 の計測は 0.7〜1.0 秒で、並行するほかの計測で揺れた）。上限とは比べない目安として、初期化の間にメインアクターが塞がれた最長の時間（1 ミリ秒ごとに起きる Task の間隔）も書く。10 万ファイルの一時ディレクトリを作る処理と 5 回の中央値は、索引の計測と共有する（`LargeWorkspace`）。
+- 行内差分（`InlineDiffPerformanceTests`、T28）は、1 万行のコード風の行の分割（上限は仕様 10.4 の 18.6 ミリ秒の 3 倍）、1 万行の変更ブロックの比較、上限の長さの 1 行の比較（8.2）を測る。比較は仕様に計測値がないので、T28 でそのテストを単独で動かした値（5 回の中央値）の約 3 倍を上限にする。ブロックは、30% の行で単語を変えたもの（計測値は単語単位 46 ミリ秒、文字単位 163 ミリ秒。上限 150 と 500）と、互いに無関係な行のもの（360 と 793。上限 1,100 と 2,400）の 2 つ。上限の長さの 1 行は文字単位で 3.9 ミリ秒（上限 12）。無関係なブロックが遅いのは Myers が計算量の上限まで探すためで、行内差分は表示中のブロックだけを裏で計算し、キャンセルできるので、この値を受け入れる。
 - `PerformanceTests` の各スイートは Swift Testing の既定で並行して走るので、計測値はほかのスイートと CPU と I/O を取り合った値になる（上限に余裕を持たせる理由の 1 つ）。
 
 ### 10.4 実行コマンド
@@ -2228,6 +2268,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 |---|---|---|
 | DF-10 の方式 | 差分ビュー内で編集する方法 | 未決。案は、ハンクの範囲にエディタを一時的に重ねる方式と、エディタのタブで開く方式 |
 | バンドル ID とチーム ID | 現在は仮の値 | 公開配布の前に正式な値へ変える。ログのサブシステム、TCC の許可、Sparkle が依存する |
+| 行内差分の単語の分割（8.2） | 仕様 10.4 の単語の規則は ASCII の英数字と `_`、空白、漢字・かな、記号だけを定め、ASCII でない英字と数字（é、キリル文字、ハングルなど）の扱いがない | 暫定で、ASCII の英数字と同じく連続を 1 つの単語にする（開発者に確認） |
 | 差分の打ち切りの値（8.2） | 全体の時間切れと Myers の計算量の上限の値。仕様 10.4 は手順だけを定める | 暫定で時間切れ 5 秒（VS Code と同じ）、計算量の上限 1024（性能テストで決めた。開発者に確認）。`LineDiffOptions` で変えられる |
 | 並列表示の長い行 | 横スクロールを左右で同期するか、独立させるか、折り返すか | 折り返さず、左右で同期する（2026-12-03 に決定。8.2）。実現の方法は T42 で試作して決める |
 | 差分ビューアの文字選択 | macOS 27 の `NSTextSelectionManager` が使えるか | 未検証 |
