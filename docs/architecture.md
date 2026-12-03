@@ -409,7 +409,7 @@ public enum FileTreeOrdering { public static func areInIncreasingOrder(_ lhs: St
 - 絶対パスは、ルートの正規化パス（`LocalWorkspaceHost.rootPath`）と相対パスの文字列をつなぐ（3.5）。相対パスは `WorkspacePath.description`。ペーストボードと Finder に表示の処理は、アプリが `FileCommandEnvironment` として `WorkspaceWindowManager` から渡す。テストは名前つきの専用のペーストボードと、Finder を開かない処理を渡す。
 - 固定で開くコマンド（セレクタ `openInTab(_:)`、受け手は `FileNavigatorViewController`）は、ツリーの ⌘↓ とダブルクリック（T08）に加え、T11 でファイル > 「タブで開く」とコンテキストメニューの先頭に同じセレクタで置く。対象がファイルを含まなければ無効。メニュー項目にはキー等価を付けない。⌘↓ はテキスト編集の「文末へ移動」なので、メインメニューのキー等価にするとすべてのテキスト入力で効かなくなる（2.1）。ツリーの ⌘↓ は、アウトラインが最初の応答者のときのキー入力（`FileTreeOutlineView` の `keyDown`）として受ける（Finder でも ⌘↓ はメニューに表示されない「開く」の別のキー）。
 - Quick Look: `QLPreviewPanel` の制御は、レスポンダチェーンにいる `FileNavigatorViewController` が受ける（`acceptsPreviewPanelControl(_:)`）。項目は対象のファイル URL。パネルが開いている間の矢印キーはパネルの delegate からアウトラインに渡し、選択が変わったら `reloadData()` する。
-- アクセシビリティ: アウトラインのラベルは「ファイル」、識別子は `file-tree`。行（`NSTableRowView`）の識別子は、項目の相対パスの文字列にする（UI テストが相対パスで行を引けるように）。
+- アクセシビリティ: アウトラインのラベルは「ファイル」、識別子は `file-tree`。行の名前の文字の要素（`FileTreeCellView` の名前のテキストフィールドのセル）の識別子は、項目の相対パスの文字列にする（UI テストが相対パスで行を引けるように）。行のビュー（`NSTableRowView`）とセルのビュー（`NSTableCellView`）に付けた識別子は、アクセシビリティに出ない。行とセルの要素は AppKit が作る別のオブジェクト（`NSOutlineRow`、`NSTableViewCellMockElement`）で、ビューの識別子を引き継がない。セルの中の要素（名前の文字）は、そのまま子として出る（実機、macOS 27.2）。セルのビューを要素にすれば識別子は出るが、VoiceOver の階層が 1 段増えるのでしない。
 
 ファイルを開く要求（T08）:
 
@@ -739,7 +739,7 @@ public struct FileNameMatch: Sendable, Hashable, Identifiable {
 - IME: フィールドエディタが変換中（`hasMarkedText()`）の間は、Return、Esc、↑↓ を IME に任せる（変換の確定と取り消し）。変換中の文字では探さない。
 - 開き方: `FileOpenRequest(path:presentation: .pinned, movesFocusToEditor: true)`。プレビューでなく固定にするのは、Xcode と VS Code のクイックオープンが通常のタブで開くことと、ツリーで矢印を動かすのと違い、利用者が 1 つのファイルを選んで決めた操作だからである。フォーカスは `OpenDocuments.editorFocusRequest` を `EditorTabsViewController` が購読して、そのタブの `DocumentViewController` に渡し、エディタ（読み込み中なら読み終えてから、テキストでなければ案内の表示）を最初の応答者にする。ツリーからの開き方ではフォーカスを動かさない（既定値）。
 - 空の入力: 候補を出さない（Xcode と同じく、何かを打つまで一覧は空）。最近開いたファイルを出すのは NAV-03（P1）で扱う。
-- アクセシビリティ: パネルのタイトル「クイックオープン」（識別子 `quick-open-panel`）、フィールドのプレースホルダ「ファイル名で検索」（`quick-open-field`）、表のラベル「一致するファイル」（`quick-open-results`）、スピナー「ファイルの索引を作成中…」（`quick-open-indexing`）。行は 1 つの要素で、ラベルは「名前、親のパス」。行の識別子は `quick-open-result:<相対パス>`。選択を動かしたときと結果がないときは、`NSAccessibility.post(… .announcementRequested)` で読み上げる（フォーカスがフィールドにあり、表の選択の変化は VoiceOver に伝わらないため）。
+- アクセシビリティ: パネルのタイトル「クイックオープン」（識別子 `quick-open-panel`）、フィールドのプレースホルダ「ファイル名で検索」（`quick-open-field`）、表のラベル「一致するファイル」（`quick-open-results`）、スピナー「ファイルの索引を作成中…」（`quick-open-indexing`）。行は 1 つの要素で、ラベルは「名前、親のパス」。行のセル（`QuickOpenResultCellView`）の識別子は `quick-open-result:<相対パス>`。行のビューの識別子はアクセシビリティに出ない（2.5 のファイルツリー）。このセルは名前とパスを 1 つにまとめて読ませるために自身を要素にしているので、セルのビューの識別子がそのまま出る。選択を動かしたときと結果がないときは、`NSAccessibility.post(… .announcementRequested)` で読み上げる（フォーカスがフィールドにあり、表の選択の変化は VoiceOver に伝わらないため）。
 
 | コマンド | メニュー | ショートカット | セレクタ |
 |---|---|---|---|
@@ -1708,6 +1708,8 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 - 文書ごとの UndoManager（T12。`TextDocument.undoManager`）は、`CodeTextView.delegate`（`NSTextViewDelegate`）の `undoManager(for:)` で返す。`CodeTextView` 自身は `delegate` を使わない。`undoManager` プロパティの上書きでは、メニューの「取り消す」（レスポンダチェーンの `undo:`）がウィンドウの UndoManager に向かってしまう（実機）。
 - `TextEngineAdapter` の `applyHighlights(_:in:theme:)` は T17 で足した。textStorage の文字色を範囲で当てる下回り（`TextKit1EngineAdapter.applyForegroundColors(_:in:)`）は T10 で用意した。
 - ガターと現在行の強調は、表示範囲にかかる行だけの矩形を求める。`lineFragmentRect(forGlyphAt:effectiveRange:withoutAdditionalLayout:)` に true を渡す問い合わせは、レイアウトが無効になった後の古い矩形を返すことがあるので使わない（実機）。表示範囲の行に限ってレイアウトを許す。
+- ガターは `clipsToBounds = true` にし、背景の塗りも自分の境界の中に限る。macOS 14 以降の既定（`clipsToBounds = false`）では、ルーラーに渡る描画の範囲が境界を越え、塗った背景が本文とその上のタブバーを覆い隠した（行番号だけが見える。実機、macOS 27.2、T11 の UI テストで判明）。
+- ガターは VoiceOver の要素にしない（`setAccessibilityElement(false)`）が、ルーラーが要素でないと、`NSScrollView` の `accessibilityChildren` が本文とスクローラーを含めて空になる（実機、macOS 27.2。AppKit だけの試験で再現）。そのため `CodeEditorView` は `accessibilityChildren` を上書きし、要素でないガターを除いて、残りのサブビュー（クリップビューの中の本文、検索バー、スクローラー）を AppKit と同じく要素ならそのまま、要素でなければその子を並べて返す。
 
 エディタの画面（T11。アプリターゲットの `MiketaReviewer/EditorTabs/`）:
 
