@@ -300,6 +300,26 @@ final class FakeGitClient: GitClient {
         return .finished
     }
 
+    // MARK: - ブランチ（T38）
+
+    func branches() async throws -> [Ref] {
+        state.withLock { $0.otherCalls += 1 }
+        return [Ref(name: "refs/heads/main", target: FakeGit.commit, isHead: true)]
+    }
+
+    func isValidBranchName(_ name: String) async throws -> Bool {
+        state.withLock { $0.otherCalls += 1 }
+        return !name.hasPrefix("-")
+    }
+
+    func switchBranch(_ name: String) async throws {
+        try await write(.switchBranch(name))
+    }
+
+    func createBranch(_ name: String, switchingTo: Bool) async throws {
+        try await write(.createBranch(name, switchingTo: switchingTo))
+    }
+
     // MARK: - スナップショット（T36）
 
     /// 以後の記録を失敗させる。nil で戻す
@@ -346,6 +366,8 @@ enum FakeGitWrite: Hashable {
     case record(SnapshotKind)
     case commit(CommitRequest)
     case control(InProgressOperation, OperationAction)
+    case switchBranch(String)
+    case createBranch(String, switchingTo: Bool)
 }
 
 struct FakeGitError: Error, Hashable {

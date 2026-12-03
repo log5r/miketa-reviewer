@@ -1541,7 +1541,7 @@ public protocol GitIndexWriting: Sendable {
 }
 // GitCommitting、GitBranching、GitRemoteOperating も同じ形。fetch / pull / push は進捗の AsyncThrowingStream を返す
 public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting & GitBranching & GitRemoteOperating
-// 領域のプロトコルを作るタスクが合成に足す。T37 の時点では GitStatusReading & GitIndexWriting & SnapshotStore & GitCommitting（5.4）
+// 領域のプロトコルを作るタスクが合成に足す。T38 の時点では GitStatusReading & GitIndexWriting & SnapshotStore & GitCommitting & GitBranching（5.4）
 ```
 
 T37 で決めたこと（コミット、`init`、進行中の操作）:
@@ -1568,6 +1568,24 @@ public protocol GitRepositoryOpening: Sendable {   // WorkspaceKit。init はリ
 - `headCommitMessage()` は `cat-file commit HEAD` の空行の後をそのまま返す（末尾の改行を含む）。`mergeMessage()` は `<git ディレクトリ>/MERGE_MSG` から `#` で始まる行を除き、末尾の空白を取り除いて返す（入力欄に入れるため。`core.commentChar` を変えたリポジトリでは除けない）。
 - 続行・中止・スキップは `<操作> --continue`、`--abort`、`--skip`（`merge`、`rebase`、`cherry-pick`、`revert`）。`GIT_EDITOR=true`（4.4）なので、続行ではエディタを開かずに git の既定のメッセージを使う。許さない組み合わせは git を呼ばずに `GitOperationError.unsupported` を投げる。続行とスキップは、次のコミットで競合して止まっても 0 以外で終わる（実機、git 2.54）。そこで、0 以外で終わったときは、当てている途中のコミット（`REBASE_HEAD`、`CHERRY_PICK_HEAD`、`REVERT_HEAD`）が実行の前と違えば、次で止まったとみなして `.stopped` を返す。同じなら（解決していない競合が残っているなど）`GitError.commandFailed` を投げる。0 で終わって操作がまだ続いていれば（リベースの `edit` など）`.stopped`、終わっていれば `.finished` を返す。中止の前にスナップショットは記録しない（フェーズ 2 は `pre-discard` だけ。計画 2 の 8.4 の H2）。
 - `init` は `GitRepository.initialize(folder:…)` が `init` を実行する（既定のブランチ名は git の設定に従う）。`RepositoryModel.initializeRepository()` は、信頼済みでリポジトリでない（`.notRepository`）ときだけホストに頼み、終わったら開き直す。
+
+T38 で決めたこと（ブランチ）:
+
+```swift
+public protocol GitBranching: Sendable {
+    func branches() async throws -> [Ref]                      // refs/heads/ と refs/remotes/（上流と ahead/behind を含む）
+    func isValidBranchName(_ name: String) async throws -> Bool // check-ref-format --branch
+    func switchBranch(_ name: String) async throws              // ローカルのブランチの短い名前
+    func createBranch(_ name: String, switchingTo: Bool) async throws   // HEAD から作る
+}
+public enum GitBranchError: Error, Sendable, Hashable { case invalidName(String) }
+```
+
+- 一覧は `for-each-ref --format=<GitParser.refFormat> refs/heads/ refs/remotes/`（5.2 のパーサ）。現在のブランチは `isHead`、上流が消えたブランチは `tracking == .gone`。detached HEAD では、どのブランチも `isHead` でない（HEAD は状態の `BranchStatus` で分かる）。`refs/remotes/<リモート>/HEAD` は `symbolicTarget` を持つので、UI が除く。
+- 名前は、git を呼ぶ前に `check-ref-format --branch <名前>` で確かめ、0 で終わって出力が名前と同じときだけ使う（`@{-1}` などの展開を受け入れない）。この検査は `-` で始まる名前を断るので、名前が git のオプションとして読まれることはない。不正な名前は `GitBranchError.invalidName` を投げる。
+- 切り替えは `switch --end-of-options <名前>`。ローカルにないがリモートに 1 つだけある名前は、git の既定（`--guess`）で追跡するブランチを作って切り替える。未コミットの変更が上書きされるときは git が断り（`GitError.commandFailed`）、作業ツリーは変わらない（自動の退避は GIT-17、P1）。
+- 作成は、切り替えるなら `switch --create=<名前>`、切り替えないなら `branch <名前>`。どちらも HEAD から作る。
+- `RepositoryModel` の入口（`branches()`、`isValidBranchName(_:)`、`switchBranch(_:)`、`createBranch(_:switchingTo:)`）は、切り替えと作成だけ、終わったら読み直す。
 
 - フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
 - Git リポジトリでないフォルダと、制限モード（WS-07）のワークスペースでは、`WorkspaceHost` が `GitClient` を返さない（WS-06、WS-07）。制限モードでは状態の取得を含めて git を実行しない。リポジトリ内の設定（`.git/config` の fsmonitor やフィルタなど）によって、状態の取得だけでも任意のコマンドが実行されうるためである。信頼済みに切り替えた時点で `GitClient` を得る。判定は `WorkspaceSession.trust`（2.5）で、`.trusted` 以外（未確認の `.undetermined` を含む）は制限モードとして扱う。`WorkspaceHost` に `GitClient` を得る API を足すとき（フェーズ 2）は、判定を引数で受けるか、`WorkspaceSession` が `isTrusted` を確かめてからだけ呼ぶ形にし、どちらでも `.trusted` 以外では `GitClient` を得られないようにする。

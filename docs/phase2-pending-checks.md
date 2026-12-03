@@ -21,6 +21,7 @@
 | T35 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T35 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ） |
 | T36 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T36 で変えたアプリのコードは、ホストにスナップショットの除外のファイルの場所を渡す 1 か所だけで、足したアプリのテストはない |
 | T37 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T37 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit`、`LocalHost` の中だけ） |
+| T38 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T38 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ） |
 
 ## UI テスト
 

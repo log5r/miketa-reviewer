@@ -278,6 +278,28 @@ public final class RepositoryModel {
         open()
     }
 
+    // MARK: - ブランチ（T38。仕様 GIT-05）
+
+    /// ローカルとリモートのブランチ。読むだけ
+    public func branches() async throws -> [Ref] {
+        try await writableClient().branches()
+    }
+
+    /// ブランチの名前として使えるか。読むだけ
+    public func isValidBranchName(_ name: String) async throws -> Bool {
+        try await writableClient().isValidBranchName(name)
+    }
+
+    /// ブランチを切り替える。終わったら読み直す
+    public func switchBranch(_ name: String) async throws {
+        try await write { try await $0.switchBranch(name) }
+    }
+
+    /// HEAD からブランチを作る。終わったら読み直す
+    public func createBranch(_ name: String, switchingTo: Bool) async throws {
+        try await write { try await $0.createBranch(name, switchingTo: switchingTo) }
+    }
+
     /// 書き込みを `GitClient` に渡し、終わったら（失敗しても）状態を読み直す。
     ///
     /// 書き込みは呼び出し側の Task で動くので、信頼の取り消しや次の変化ではキャンセルしない（設計 2.2）

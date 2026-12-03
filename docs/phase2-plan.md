@@ -70,7 +70,7 @@
 | T35 | GitCLI: ステージとアンステージ | T30、T33 | GIT-02、DF-15、NFR-15 | 作業中 |
 | T36 | 破棄の前のスナップショットと破棄 | T35 | GIT-03、DF-15、NFR-06、NFR-07 | 作業中 |
 | T37 | GitCLI: コミット、init、進行中の操作 | T33 | GIT-04、GIT-09、GIT-10 | 作業中 |
-| T38 | GitCLI: ブランチ | T33 | GIT-05 | 未着手 |
+| T38 | GitCLI: ブランチ | T33 | GIT-05 | 作業中 |
 | T39 | GitCLI: fetch、pull、push | T38 | GIT-06、GIT-07、GIT-08、NFR-12 | 未着手 |
 | T40 | 「変更」ナビゲータ | T34、T35、T36、T37 | GIT-01、GIT-02、GIT-03、GIT-10、WS-06 | 未着手 |
 | T41 | ツリーの Git 状態、サブタイトル、クイックオープンの一覧 | T34 | FT-03、WS-03、NAV-01 | 未着手 |

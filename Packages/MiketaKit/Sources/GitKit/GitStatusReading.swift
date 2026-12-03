@@ -53,4 +53,4 @@ public protocol GitStatusReading: Sendable {
 ///
 /// 領域のプロトコル（`GitCommitting`、`GitBranching`、`GitRemoteOperating`）は、
 /// それぞれを作るタスクがこの合成に足す
-public typealias GitClient = GitStatusReading & GitIndexWriting & SnapshotStore & GitCommitting
+public typealias GitClient = GitStatusReading & GitIndexWriting & SnapshotStore & GitCommitting & GitBranching

@@ -597,6 +597,32 @@ struct RepositoryModelTests {
         await close(session)
     }
 
+    // MARK: - ブランチ（T38。仕様 GIT-05）
+
+    /// 切り替えと作成はクライアントに渡して読み直す。一覧と名前の検査は読むだけ
+    @Test func branchOperations() async throws {
+        let session = try await loadedSession()
+
+        #expect(try await session.repository.branches().map(\.name) == ["refs/heads/main"])
+        #expect(try await session.repository.isValidBranchName("feature"))
+        try await session.repository.createBranch("feature", switchingTo: true)
+        try await session.repository.switchBranch("main")
+        await waitUntil { !session.repository.isRefreshing && client.statusCount >= 2 }
+
+        #expect(client.writes == [.createBranch("feature", switchingTo: true), .switchBranch("main")])
+        await close(session)
+    }
+
+    /// 信頼済みでなければ、一覧も切り替えもしない
+    @Test func branchOperationsNeedTrust() async throws {
+        let session = await startSession()
+        await #expect(throws: RepositoryError.notAvailable) { _ = try await session.repository.branches() }
+        await #expect(throws: RepositoryError.notAvailable) { try await session.repository.switchBranch("main") }
+        #expect(client.writes.isEmpty)
+        #expect(client.otherCallCount == 0)
+        await close(session)
+    }
+
     // MARK: - 手助け
 
     private static func isState(_ state: RepositoryState, _ name: String) -> Bool {
