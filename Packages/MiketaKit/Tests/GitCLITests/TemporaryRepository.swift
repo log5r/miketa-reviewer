@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import GitCLI
+import GitKit
 import ProcessKit
 import Testing
 
@@ -96,9 +97,31 @@ struct TemporaryRepository {
         )
     }
 
+    /// このリポジトリ（またはその中のフォルダ）を `GitRepository` として開く
+    func open(_ folder: URL? = nil, runner: any ProcessRunning = ProcessRunner()) async throws -> GitRepository? {
+        var configuration = GitRepositoryExecutor.Configuration()
+        configuration.environmentOverrides = Self.isolation
+        return try await GitRepository.open(
+            folder: folder ?? url,
+            git: git,
+            environment: shellEnvironment,
+            runner: runner,
+            configuration: configuration
+        )
+    }
+
     /// 準備のための git の実行。0 以外で終わったら投げる
     @discardableResult
-    func git(_ arguments: [String], input: Data? = nil) async throws -> String {
+    func git(_ arguments: [String], input: Data? = nil, in directory: URL? = nil) async throws -> String {
+        let result = try await gitResult(arguments, input: input, in: directory)
+        guard result.isSuccess else {
+            throw SetupError.gitFailed(arguments, String(decoding: result.standardError, as: UTF8.self))
+        }
+        return String(decoding: result.standardOutput, as: UTF8.self)
+    }
+
+    /// 準備のための git の実行。失敗しても投げない（競合を起こすときなど）
+    func gitResult(_ arguments: [String], input: Data? = nil, in directory: URL? = nil) async throws -> CommandResult {
         var environment = shellEnvironment
         for (name, value) in Self.isolation {
             environment[name] = value
@@ -107,24 +130,25 @@ struct TemporaryRepository {
             executable: git,
             arguments: arguments,
             environment: environment,
-            workingDirectory: url,
+            workingDirectory: directory ?? url,
             standardInput: input
         )
-        let result = try await ProcessRunner().run(spec)
-        guard result.isSuccess else {
-            throw SetupError.gitFailed(arguments, String(decoding: result.standardError, as: UTF8.self))
-        }
-        return String(decoding: result.standardOutput, as: UTF8.self)
+        return try await ProcessRunner().run(spec)
     }
 
     /// ワークツリーにファイルを書く
     func write(_ path: String, _ contents: String) throws {
+        try write(path, Data(contents.utf8))
+    }
+
+    /// ワークツリーにバイト列を書く
+    func write(_ path: String, _ contents: Data) throws {
         let file = url.appending(path: path)
         try FileManager.default.createDirectory(
             at: file.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        try Data(contents.utf8).write(to: file)
+        try contents.write(to: file)
     }
 
     /// git ディレクトリの中のパス

@@ -1406,6 +1406,7 @@ public enum GitError: Error, Sendable, Hashable {
     case gitNotRunnable(URL)        // 手動指定のパスが実行できない、手動指定のシムを確かめられない
     case commandFailed(CommandRecord)                 // acceptedExitCodes 以外の終了、シグナルでの終了
     case processFailed(ProcessError, CommandRecord)   // 起動の失敗、タイムアウト、出力の上限
+    case parseFailed(GitParseError)                   // 出力を解析できない（T33）
 }
 ```
 
@@ -1449,8 +1450,9 @@ public struct CommandRecord: Sendable, Hashable {
 
 ```swift
 public protocol GitStatusReading: Sendable {
-    func status() async throws -> RepositoryStatus     // porcelain v2、ブランチ、ahead/behind、進行中の操作
-    func readBlob(_ source: BlobSource, path: RepoPath) async throws -> Data   // HEAD、インデックス、リビジョン
+    func status(includeIgnored: Bool) async throws -> RepositoryStatus   // porcelain v2、ブランチ、ahead/behind、進行中の操作
+    func readBlob(_ source: BlobSource, path: RepoPath, form: BlobForm) async throws -> Data?   // HEAD、インデックス、リビジョン
+    func listFiles() async throws -> [RepoPath]        // git の一覧（NAV-01）
 }
 public protocol GitIndexWriting: Sendable {
     func stage(_ paths: [RepoPath]) async throws; func unstage(_ paths: [RepoPath]) async throws
@@ -1571,6 +1573,51 @@ public struct GitParseError: Error, Sendable, Hashable { public var command: Str
 - LFS のポインタは、内容の長さが 1,024 バイト未満で、`version https://git-lfs.github.com/spec/v1` の行で始まり、`oid sha256:`（64 桁）と `size` の行を持つものとする（LFS の仕様の文書）。
 - 進行中の操作は porcelain の出力に出ないので、`GitKit` は種類の型だけを持ち、git ディレクトリのファイルによる判定は T33（`GitCLI`）で行う。バイナリの判定は `WorkspaceKit`（T09）のものを使い、`GitKit` は `WorkspaceKit` に依存しない（1.1）。
 - 固定例は `scripts/make-git-fixtures.sh` が一時ディレクトリに作ったリポジトリで実際の git を実行して書き出す（ユーザーの設定を読まない。日時と作者を固定する）。テストは書き出したものだけを読み、実行時に git を呼ばない。書き出した git の版を固定例と一緒に置く。APFS は UTF-8 でないファイル名を作れないので、そのパスはインデックスにだけ置いて作る（`update-index --cacheinfo`）。
+
+状態の読み取りと内容の取得（T33。仕様 GIT-01、GIT-09、DF-13、NAV-01）:
+
+```swift
+// GitKit
+public struct RepositoryLocation: Sendable, Hashable {
+    public var workTree: URL                 // 作業ツリーの根（rev-parse --show-toplevel）
+    public var gitDirectory: URL             // この作業ツリーの git ディレクトリ（--absolute-git-dir）
+    public var commonGitDirectory: URL       // 共通の git ディレクトリ（--git-common-dir）
+    public var isLinkedWorktree: Bool { get }   // gitDirectory と commonGitDirectory が違う
+}
+public enum BlobSource: Sendable, Hashable { case head, index, revision(String) }
+public enum BlobForm: Sendable, Hashable {
+    case stored        // 生の blob。インデックス対 HEAD の比較に使う
+    case workingTree   // 作業ツリーの形（改行コード、working-tree-encoding、smudge を通す）。作業ツリーとの比較に使う
+}
+// RepositoryStatus に足す
+public var inProgressOperation: InProgressOperation?   // nil は進行中の操作なし
+
+// GitCLI
+public struct GitRepository: GitStatusReading {
+    public let location: RepositoryLocation
+    public let executor: GitRepositoryExecutor          // 作業ディレクトリは location.workTree
+    /// folder を含むリポジトリを開く。リポジトリでない（git ディレクトリの中、bare を含む）なら nil
+    public static func open(
+        folder: URL, git: URL, environment: ProcessEnvironment,
+        runner: any ProcessRunning = ProcessRunner(),
+        configuration: GitRepositoryExecutor.Configuration = .init()
+    ) async throws -> GitRepository?
+}
+```
+
+- 検出: `folder` で `rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --is-inside-work-tree` を実行する。`not a git repository` で失敗したら nil にする。作業ツリーの中でない（`.git` の中、bare）ときも nil にする（P0 では作業ツリーのないリポジトリを扱わない）。作業ツリーの中なら `rev-parse --show-toplevel` で根を得る。サブフォルダを開いたときは git の上位の探索に任せ、状態と一覧はリポジトリ全体にする（計画 2 の K6）。ワークツリー（`.git` がファイル）では、`gitDirectory` が `<共通>/worktrees/<名前>` になる。
+- 状態: 作業ツリーの根で `status --porcelain=v2 -z --branch --untracked-files=all` を読み取り（`GIT_OPTIONAL_LOCKS=0`）として実行する。未追跡はファイル単位にする。`includeIgnored` のときは `--ignored=matching` を足す。この形では、無視したディレクトリは中を辿らずにディレクトリ 1 つ（末尾が `/` の `RepoPath`）として出るので、FT-03 の淡色はそのディレクトリの下をすべて淡色にすればよい（実機、git 2.54）。
+- 進行中の操作: git ディレクトリ（`gitDirectory`。ワークツリーごと）のファイルで判定する。`rebase-merge/` か `rebase-apply/`（`rebase-apply/applying` があるときは `git am` なので除く）なら `.rebase`、`MERGE_HEAD` なら `.merge`、`CHERRY_PICK_HEAD` なら `.cherryPick`、`REVERT_HEAD` なら `.revert` の順に見る。どれもなく `sequencer/todo` があれば、その最初の命令（`pick` か `revert`）で `.cherryPick` か `.revert` にする（複数のコミットのチェリーピックで、競合を解いてコミットした後）。`git am` は GIT-09 の対象に挙がっていないので、判定しない。
+- 内容の取得: パスは引数に置かず、標準入力で渡す（UTF-8 でないパスを `String` の引数にできないため）。
+  - `.stored`: `cat-file --batch -z` に `HEAD:<p>`、`:<p>`（インデックスのステージ 0）、`<rev>:<p>` を 1 つ渡し、見出しの大きさのとおりに内容を取る。
+  - `.workingTree`: まず `cat-file --batch-check -z` でオブジェクト ID を得て、`cat-file --batch -z --filters` に `<oid> <p>` を 1 つ渡す。`--filters` の見出しの大きさは変換の前の大きさなので（実機、git 2.54）、1 回に 1 つだけ渡し、見出しの行の後から最後の改行の前までを内容とする。
+  - `missing`（そのパスがない、リビジョンがない、最初のコミットの前の HEAD）と、blob でないもの（ディレクトリ、サブモジュール）は nil を返す。
+  - 作業ツリーと比べる側は `.workingTree`、インデックス対 HEAD は `.stored` で取る。そうしないと、`core.autocrlf` のリポジトリで全行が改行コードの差として出る。5.3 の手順 1（作業ツリー側の内容は `--path` 付きで書いて git の変換を通す）と対になる。
+  - `--filters` は smudge のフィルタも通す。Git LFS のファイルでは `git-lfs` が実体を取りに行きうる。DF-17 の LFS の扱い（ポインタを見せる）は T43 で決める。
+- git の一覧（NAV-01）: 作業ツリーの根で `ls-files -z --cached --others --exclude-standard --deduplicate` を実行する。追跡中のファイルと、無視されていない未追跡ファイルが入り、無視したファイルは入らない。競合中のパスは 1 回だけ出る。パスはリポジトリ全体のもので、ワークスペースへの絞り込みは呼び出し側（T34 のパスの変換）が行う。
+- 出力を解析できないときは `GitError.parseFailed(GitParseError)` を投げる。
+- 未追跡が多いときの費用（実機、git 2.54、Apple Silicon）: 1,000 のディレクトリに 10 万の未追跡ファイルがあるリポジトリで、ファイル単位の status は中央値 103 ms（`--untracked-files=normal` なら 13 ms）、出力は 1.9 MB、`GitParser.status` の解析は 3 ms（release）だった。`ls-files` の一覧は 91 ms だった。
+- 使うオプションの一部（`rev-parse --path-format`、`ls-files --deduplicate`）は git 2.31 以降にある。git の最低版の検査は作っていない（11 章）。
 
 ### 5.3 インデックスへの書き込み（blob 方式）
 
@@ -2606,6 +2653,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | nu と fish のシェル環境（4.2） | 開発機に nu と fish がなく、表の引数で実際に取得できるかを確かめていない。nu の `-e` と標準入力が `/dev/null` の組み合わせ、nu と fish から起動した子プロセスに記述子 63 が渡るか | 未確認。自動のテストは偽のシェルで引数だけを確かめる |
 | 折り返しの設定の変更と、個別に切り替えたエディタ（8.1） | 表示メニューの「行を折り返す」で切り替えたエディタを、設定の折り返しを変えたときにどうするか（仕様に定めがない） | 暫定で、切り替えたエディタは閉じるまで自分の状態を保つ（開発者に確認）。案は、設定を変えたら個別の切り替えを捨てて設定に揃える |
 | 等幅でないフォント（2.3） | 標準のフォントパネルでは等幅でないフォントも選べる（SET-03 は「フォント」とだけ定める） | 暫定で、選んだフォントをそのまま使う（ターミナルと同じ。開発者に確認）。案は、等幅でないフォントを受け付けない、等幅フォントだけのポップアップにする |
+| git の最低版（5.2） | `GitCLI` は git 2.31 以降のオプションを使う（`rev-parse --path-format`、`ls-files --deduplicate`）。仕様は git の最低版も、古い git での扱いも定めない（AG-22 はエージェントの CLI だけ） | 検査していない（開発者に確認）。古い git では該当のコマンドが失敗し、GIT-08 のエラーになる。案は、`ExecutableLocator` の版で 2.31 未満を「git が使えない」とし、理由を示す |
 | `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 の「`LANG` などを補う」の値と範囲 | フェーズ 2 では補わない（2026-12-03 に決定。仕様 10.8 も直した）。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する。エージェントの CLI に要るかはフェーズ 3 で確かめる |
 
 ---

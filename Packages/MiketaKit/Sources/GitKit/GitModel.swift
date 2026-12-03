@@ -261,15 +261,19 @@ public struct BranchStatus: Sendable, Hashable {
 /// リポジトリの状態（仕様 GIT-01）
 public struct RepositoryStatus: Sendable, Hashable {
     public var branch: BranchStatus
+    /// 無視したディレクトリは、末尾が `/` の 1 項目になる（`--ignored=matching`）
     public var entries: [StatusEntry]
+    /// 進行中の操作。porcelain の出力にないので、git ディレクトリのファイルで判定して足す（設計書 5.2）
+    public var inProgressOperation: InProgressOperation?
 
-    public init(branch: BranchStatus, entries: [StatusEntry]) {
+    public init(branch: BranchStatus, entries: [StatusEntry], inProgressOperation: InProgressOperation? = nil) {
         self.branch = branch
         self.entries = entries
+        self.inProgressOperation = inProgressOperation
     }
 }
 
-/// 進行中の操作（仕様 GIT-09）。判定は git ディレクトリのファイルで行う（T33）
+/// 進行中の操作（仕様 GIT-09）。判定は git ディレクトリのファイルで行う（`GitCLI`。設計書 5.2）
 public enum InProgressOperation: Sendable, Hashable, CaseIterable {
     case merge
     case rebase

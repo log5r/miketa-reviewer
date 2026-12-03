@@ -1,4 +1,5 @@
 import Foundation
+import GitKit
 import ProcessKit
 
 /// git の 1 回の実行の指定（設計書 4.4）。
@@ -73,4 +74,6 @@ public enum GitError: Error, Sendable, Hashable {
     case commandFailed(CommandRecord)
     /// 起動の失敗、タイムアウト、出力の上限
     case processFailed(ProcessError, CommandRecord)
+    /// 出力を解析できない
+    case parseFailed(GitParseError)
 }
