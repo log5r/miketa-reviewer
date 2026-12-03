@@ -153,6 +153,30 @@ public final class RepositoryModel {
         }
     }
 
+    // MARK: - 一覧（T41。設計 2.5）
+
+    /// git の一覧（追跡中と、無視されていない未追跡のファイル）のうち、ワークスペースの中のパス（仕様 NAV-01）。
+    /// 信頼済みで開けているときだけ。そうでなければ `RepositoryError.notAvailable`
+    public func listWorkspaceFiles() async throws -> [WorkspacePath] {
+        guard isTrustedNow, let client, let mapping else { throw RepositoryError.notAvailable }
+        let paths = try await client.listFiles()
+        return try await Self.workspacePaths(of: paths, mapping: mapping)
+    }
+
+    /// リポジトリのパスをワークスペースのパスに変える。外のパスは捨てる。メインアクターの外で動く
+    @concurrent
+    nonisolated private static func workspacePaths(of paths: [RepoPath], mapping: RepositoryPathMapping) async throws -> [WorkspacePath] {
+        var result: [WorkspacePath] = []
+        result.reserveCapacity(paths.count)
+        for (offset, path) in paths.enumerated() {
+            if offset % 4_096 == 0 { try Task.checkCancellation() }
+            if let workspacePath = mapping.workspacePath(for: path), !workspacePath.isRoot {
+                result.append(workspacePath)
+            }
+        }
+        return result
+    }
+
     // MARK: - 書き込み（T35。設計 2.5、5.3）
 
     /// ファイル単位のステージ（仕様 GIT-02）

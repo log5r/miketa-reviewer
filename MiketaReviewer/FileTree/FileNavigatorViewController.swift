@@ -29,6 +29,10 @@ final class FileNavigatorViewController: NSViewController {
     /// モデルの差を反映している最中か。この間の展開・折りたたみはモデルに伝えず、選択の変化では開く要求を出さない
     private var isApplyingModelChanges = false
     private var observationTask: Task<Void, Never>?
+    /// リポジトリの状態の購読（T41）
+    private var gitObservationTask: Task<Void, Never>?
+    /// 行に出す Git の状態（T41。設計 2.5）。読み込み済みでなければ空
+    private(set) var gitStatusMap = FileGitStatusMap.empty
     private let iconProvider = FileTreeIconProvider()
 
     /// キーボードで選択を移したときに、プレビューの要求を出す時期（テストでは間隔を短くする）
@@ -82,6 +86,7 @@ final class FileNavigatorViewController: NSViewController {
 
     isolated deinit {
         observationTask?.cancel()
+        gitObservationTask?.cancel()
         settlingTask?.cancel()
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
@@ -133,6 +138,7 @@ final class FileNavigatorViewController: NSViewController {
         outlineView.reloadData()
         expandItems(in: appliedSnapshot)
         observeFileTree()
+        observeRepository()
     }
 
     /// 写しで展開している項目を、浅いものから展開する（最初の表示）
@@ -159,6 +165,39 @@ final class FileNavigatorViewController: NSViewController {
                 self.applyModelChanges()
             }
         }
+    }
+
+    /// リポジトリの状態を購読し、行の Git の状態を直す（T41。設計 2.5。仕様 FT-03）
+    private func observeRepository() {
+        let repository = session.repository
+        let observations = Observations { FileGitStatusMap(state: repository.state) }
+        gitObservationTask = Task { [weak self] in
+            for await map in observations {
+                guard let self else { return }
+                self.applyGitStatus(map)
+            }
+        }
+    }
+
+    /// 表を入れ替え、見えている行のセルだけを直す（行を作り直さないので、選択と名前の編集はそのまま）。
+    /// 見えていない行は、表示するときに `outlineView(_:viewFor:item:)` で付ける
+    func applyGitStatus(_ map: FileGitStatusMap) {
+        guard map != gitStatusMap else { return }
+        gitStatusMap = map
+        guard isViewLoaded else { return }
+        let rows = outlineView.rows(in: outlineView.visibleRect)
+        guard rows.length > 0 else { return }
+        for row in rows.location..<(rows.location + rows.length) {
+            guard let node = outlineView.item(atRow: row) as? FileTreeNode,
+                  let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? FileTreeCellView
+            else { continue }
+            cell.updateGitDecoration(gitDecoration(for: node))
+        }
+    }
+
+    /// 行の Git の状態
+    func gitDecoration(for node: FileTreeNode) -> FileTreeGitDecoration {
+        FileTreeGitDecoration(map: gitStatusMap, path: node.path, isDirectory: node.isExpandable)
     }
 
     /// 最後に反映した写しから今のモデルまでの差を、行の操作にして当てる
@@ -506,7 +545,7 @@ extension FileNavigatorViewController: NSOutlineViewDataSource, NSOutlineViewDel
             finishEditingName(commit: false)
         }
         // アイコンは見えている行についてだけ、種類ごとのキャッシュから取る
-        cell.configure(name: node.name, icon: iconProvider.icon(for: node.entry), identifier: node.path.description)
+        cell.configure(name: node.name, icon: iconProvider.icon(for: node.entry), identifier: node.path.description, git: gitDecoration(for: node))
         return cell
     }
 

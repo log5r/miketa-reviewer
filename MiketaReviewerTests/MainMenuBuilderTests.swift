@@ -20,14 +20,15 @@ struct MainMenuBuilderTests {
     }
 
     @Test func hasStandardMenusInOrder() throws {
-        #expect(mainMenu.menu.items.count == 6)
+        #expect(mainMenu.menu.items.count == 7)
         #expect(mainMenu.menu.items.allSatisfy { $0.submenu != nil })
         #expect(try submenu(at: 0).title == "MiketaReviewer")
         #expect(try submenu(at: 1).title == String(localized: "File"))
         #expect(try submenu(at: 2).title == String(localized: "Edit"))
         #expect(try submenu(at: 3).title == String(localized: "View"))
-        #expect(try submenu(at: 4) === mainMenu.windowsMenu)
-        #expect(try submenu(at: 5) === mainMenu.helpMenu)
+        #expect(try submenu(at: 4).title == SourceControlStrings.menuTitle)
+        #expect(try submenu(at: 5) === mainMenu.windowsMenu)
+        #expect(try submenu(at: 6) === mainMenu.helpMenu)
     }
 
     @Test func servicesMenuIsInTheAppMenu() throws {

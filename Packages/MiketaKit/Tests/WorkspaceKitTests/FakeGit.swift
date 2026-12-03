@@ -134,6 +134,9 @@ final class FakeGitClient: GitClient {
         var pullStop: InProgressOperation?
         /// 消費をやめられたリモートのストリームの数（T39）
         var remoteTerminations = 0
+        /// `listFiles()` が返す一覧と、呼ばれた回数（T41）
+        var listedFiles: [RepoPath] = []
+        var listCount = 0
     }
 
     private let state = Mutex(State())
@@ -144,6 +147,14 @@ final class FakeGitClient: GitClient {
     var uncancelledCount: Int { state.withLock { $0.uncancelledCount } }
     /// 状態の読み取り以外を呼んだ回数
     var otherCallCount: Int { state.withLock { $0.otherCalls } }
+
+    /// `listFiles()` を呼んだ回数（T41。`otherCallCount` にも数える）
+    var listCount: Int { state.withLock { $0.listCount } }
+
+    /// 以後の `listFiles()` が返す一覧（T41）
+    func setListedFiles(_ paths: [String]) {
+        state.withLock { $0.listedFiles = paths.map(RepoPath.init) }
+    }
 
     /// 以後の読み取りが返す状態
     func setStatus(_ status: RepositoryStatus) {
@@ -213,8 +224,11 @@ final class FakeGitClient: GitClient {
     }
 
     func listFiles() async throws -> [RepoPath] {
-        state.withLock { $0.otherCalls += 1 }
-        return []
+        state.withLock {
+            $0.otherCalls += 1
+            $0.listCount += 1
+            return $0.listedFiles
+        }
     }
 
     // MARK: - 書き込み（T35）

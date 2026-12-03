@@ -100,6 +100,7 @@ let package = Package(
 - アプリケーションメニューは標準の並び（「MiketaReviewer について」、区切り、「設定…」、区切り、「サービス」、区切り、隠す・ほかを隠す・すべてを表示、区切り、終了）にする。「設定…」（⌘,）は `showSettingsWindow(_:)` を target なしで送り、受け手は `AppDelegate`（T21。2.3 の「設定ウィンドウの組み立て」）。
 - メインメニューのキー等価に、テキスト編集の標準のキーバインド（⌘・⌥ と矢印、⌘⌫ など）と重なるものを使わない。メニューのキー等価はビューの `keyDown` より先に、無効な項目でもキーを消費するので、すべてのテキスト入力（フィールドエディタ、検索バー、パネルを含む）でその編集のキーが効かなくなる。そのようなキーは、対象のビューが最初の応答者のときのキー入力として扱う（例: ツリーの ⌘↓。2.5）。
 - 編集メニューは、TextEdit の並びのうちコードエディタで働くものを置く（T24）。「取り消す」「やり直す」、「カット」「コピー」「ペースト」「削除」「すべてを選択」、パスのコピー（2.5）、「検索」（2.3）、「スピーチ」（「読み上げを開始」「読み上げを停止」。`NSTextView` の標準の `startSpeaking(_:)`・`stopSpeaking(_:)`）。「スペルと文法」「自動置換」はエディタで切っている（8.1、計画 T10）ので置かない。「ペーストしてスタイルを合わせる」はプレーンテキストだけなので置かない。「変換」（大文字にする、など）は仕様にない編集のコマンドなので置かない。
+- メニューバーの並びは、アプリケーション、ファイル、編集、表示、ソース管理（T40。2.3）、ウインドウ、ヘルプにする。
 - パスのコピーは ⌥⌘C にする（Finder と同じ）。Xcode ではコミットに当たるキーだが、フェーズ 2 の「ソース管理」のメニューの「コミット…」（コミットの入力欄へ移る）にはショートカットを付けない。コミットそのもののキーは、入力欄での ⌘↩ にする（仕様 GIT-04。2026-12-03 に決定）。
 - メニューの点検（T24。ユニットテスト）: 組み立てたメニューの全項目（隠した項目と代替の項目を含む）について、キー等価が重ならないこと。比べるときは、Shift を含む文字（大文字、`{` など）を Shift と元のキーに直す。各項目の action を、応答者チェーンのどこか（ワークスペースのウィンドウのエディタとツリーからたどった応答者、ウィンドウ、ウィンドウのコントローラ、`NSApp`、`AppDelegate`）が実装していること。ツリーのコンテキストメニューは target の `FileNavigatorViewController` が実装していること。
 
@@ -276,6 +277,19 @@ AppDelegate
 - 入力はウィンドウのシート（`LineJumpSheetController`。標準の `NSTextField` と `NSButton`）で受ける。見出し、行番号の欄（初期値は挿入位置の行、全体を選択）、受け付ける範囲の説明、「キャンセル」（Esc）と「移動」（既定、Return）からなる。「移動」は入力が正しいときだけ有効。HIG のシート（ウィンドウの内容に対する短い入力）に当たり、どこにフォーカスがあっても同じ位置に出て、VoiceOver でも普通のダイアログとして読める。
 - 入力の解釈は純粋関数（`LineJumpTarget.parse(_:lineCount:)`）にする。前後の空白を除き、全角の数字は半角として読む。1 以上の 10 進の整数で、文書の行数以下のときだけ受け付ける（空、数字以外、符号、小数、「行:列」は受け付けない。「行:列」は仕様にないため）。行は 1 始まりで、`LineIndex` の行（CR、LF、CRLF のどれも区切り）に当たる。
 - 移動では、その行の先頭に挿入位置を置き（選択の長さは 0）、`TextEngineAdapter.scrollToLine(_:)` で見える位置へスクロールし（表示範囲の外のレイアウトを強制しない。8.1）、エディタを最初の応答者にする。シートを出している間に行数が変わっても、最後の行に収める。
+
+「変更」ナビゲータと「ソース管理」のメニュー（T40。仕様 GIT-01〜GIT-03、GIT-10、WS-06、WS-07、NFR-06、NFR-08、NFR-09。計画 2 の 8.2 の L6）:
+
+- ナビゲータの種類に「変更」（`NavigatorID.changes`、SF Symbols の `plusminus`）を「ファイル」の次に足す。切り替えのメニュー項目は「表示」>「ナビゲータ」に置き、「ファイル」を ⌘1、「変更」を ⌘2 にする（Xcode のナビゲータの切り替えと同じ数字の並び）。受け手はワークスペースのウィンドウ（`showFileNavigator(_:)`、`showChangesNavigator(_:)`）で、サイドバーを畳んでいれば開き、選んだナビゲータの一覧にフォーカスを移す。
+- 一覧のモデルは `WorkspaceKit` の `ChangeList`（`RepositoryStatus` とパスの変換から作る、値の型）。グループは競合、ステージ済み、未ステージ、未追跡の順に並べ、空のグループは出さない。競合を先頭に置くのは、解決するまでコミットできないためである。ステージ済みと未ステージの両方の変化があるファイルは両方のグループに出す。無視したファイルは出さない。サブフォルダを開いたときも、ワークスペースの外の項目をリポジトリのパスで出す（状態と同じくリポジトリ全体。K6）。
+- 一覧は `NSOutlineView`（サイドバーの見た目。グループの行は `isGroupItem`）。ファイルの行は、アイコン、ファイル名、親のフォルダ（副の文字）、状態の文字（M、A、D、R、C、T、U、?）を出す。状態は文字と形でも示し、色に頼らない（NFR-09）。行のアクセシビリティのラベルは「ファイル名、状態、グループ」にする（例:「main.swift、変更、未ステージ」）。名前変更とコピーは、元のパスも読み上げとヘルプタグに入れる。
+- 状態ごとの表示（`RepositoryModel.state`）: 未確認と読み込み中は進捗の表示、制限モードは説明と「フォルダを信頼…」（ウィンドウの `trustWorkspace(_:)` へ送る）、リポジトリでないときは `git init` の提案と「Git リポジトリを作成」（`RepositoryModel.initializeRepository()`。WS-06、GIT-10）、git が見つからないときと古いときは理由と導入の案内（`GitError.gitNotFound`、`gitNotRunnable`、`gitUnsupported`）、そのほかの使えない状態は理由を出す。読み込み済みで変更がなければ「変更はありません」を出す。読み直しの失敗（`lastRefreshError`）は、一覧を残したまま下部に 1 行で知らせる。
+- 操作はファイル単位の「ステージ」「アンステージ」「変更を破棄…」で、対象は `ChangeAction.targets(in:)` が選んだ行から決める。複数を選んだときは、操作できる行だけに行う（1 つもなければ項目は無効）。ステージは未ステージ、未追跡、競合（解決の印）、アンステージはステージ済み、破棄は未ステージと未追跡だけである（ステージ済みの変更は戻さない。仕様 GIT-03）。ステージとアンステージには名前変更の元のパスも渡す（元の削除だけがステージに残らないようにする）。コピーの元は渡さない（元は変わっておらず、渡すと元にある別の変更までステージ・アンステージする）。
+- 破棄の確認（NFR-06。計画 2 の K7、K8）: ウィンドウのシートの `NSAlert` で、「キャンセル」を既定（Return）、「変更を破棄」を破壊的な操作のボタン（既定にしない）にする。説明には、未ステージの変更をステージした内容（なければ最後のコミット）に戻すこと、未追跡のファイルはゴミ箱に移すこと、破棄の前の状態をスナップショットとして記録することを書く。対象に未保存の変更がある開いている文書があれば、その名前を説明に足す。確認を切る設定（SET-05）は T52 で足し、それまでは常に確認する。
+- 操作の失敗は、ウィンドウのシートで知らせる（`ErrorPresenter`）。スナップショットで除外したファイル（大きすぎる、ネストしたリポジトリ）があれば、破棄の後にその旨を知らせる。
+- コンテキストメニューは「ステージ」「アンステージ」「変更を破棄…」、区切り、「Finder に表示」。「Finder に表示」はファイルのナビゲータと同じセレクタ（`showInFinder(_:)`）なので、ファイルメニューの項目（⌥⌘R）も一覧で働く。削除したファイルとワークスペースの外のファイルは対象にしない。
+- 「ソース管理」のメニュー（L6。Xcode の「Integrate」に当たる）は「表示」と「ウインドウ」の間に置く。項目は「ステージ」「アンステージ」「変更を破棄…」、区切り、「Git リポジトリを作成」。受け手は、ステージなどが「変更」ナビゲータ（一覧にフォーカスがあるとき）、リポジトリの作成がワークスペースのウィンドウである。ステージなどにキー等価は付けない（Xcode にも既定のキーがなく、⌘⌫ などはテキスト編集の標準のキーと重なるため）。後続のタスク（T47〜T49）は、コミット、ブランチ、リモート、進行中の操作の項目をこのメニューに足す。
+- 一覧から差分を開く操作は T43、コミットの入力欄は T47 で足す。
 
 設定ウィンドウの組み立て（T21。仕様 SET-01〜SET-03、ED-08、NFR-08。アプリターゲットの `MiketaReviewer/Settings/`）:
 
@@ -622,9 +636,48 @@ public struct RepositorySnapshot: Sendable {
 - 読み直しの失敗は、読み込み済みの状態を残して `lastRefreshError` に置く。最初の読み込みの失敗は `.unavailable` にする。
 - エラー: ホストの Git の口は `GitCLI` の `GitError` をそのまま投げる（`WorkspaceKit` は型を知らない。文言にするのはアプリの `ErrorPresenter`。9 章）。`RepositoryPathMapping` を作れない（作業ツリーの根がワークスペースのルートを含まない）ときは `RepositoryError.workspaceOutsideWorkTree` にする。
 - 書き込みの入口（T35）: `stage(_:)`、`unstage(_:)`、`writeIndexEntry(_:path:expected:)`、`lineEditingSupport(for:)`。信頼済みで開けているときだけ `GitClient` に渡し、そうでなければ `RepositoryError.notAvailable` を投げる。終わったら（失敗しても）状態を読み直す。書き込みは実行中の読み直しと違って、信頼の取り消しや次の変化でキャンセルしない（2.2）。
-- 破棄の入口（T36）: `discard(_ items: [DiscardItem]) async throws -> Snapshot`。項目は、追跡中のファイル（`.trackedFile`）、未追跡のファイル（`.untrackedFile`）、選択した行（`.lines(path:diff:selection:order:)`。差分は作業ツリー対インデックスで、新側はディスクのバイト列）の 3 種類である。手順は、(1) 未追跡と選択した行のパスをワークスペースのパスに変え、変えられなければ何もせずに `RepositoryError.outsideWorkspace` を投げる、(2) `pre-discard` のスナップショットを記録し、失敗したら何も破棄せずに投げる、(3) 追跡中のファイルをまとめて `GitClient.discard(_:)` で戻す、(4) 未追跡のファイルをホストの `trashItem` でゴミ箱へ移す、(5) 選択した行は、ホストでファイルを読み、差分の新側と同じバイト列のときだけ `IndexEdit.discard` の結果を `.unchanged(スタンプ)` の前提で書く。違えば `RepositoryError.workingTreeChanged` を投げる。途中で失敗したら、そこで止めて投げる（記録したスナップショットから戻せる）。終わったら（失敗しても）状態を読み直す。記録したスナップショットを返す（除外したファイルを UI に出すため）。破棄は作業ツリーとインデックスの差だけを対象にし、ステージ済みの変更は戻さない（計画 2 の 8.4 の H1）。
+- 破棄の入口（T36）: `discard(_ items: [DiscardItem]) async throws -> Snapshot`。項目は、追跡中のファイル（`.trackedFile`）、未追跡のファイル（`.untrackedFile`）、選択した行（`.lines(path:diff:selection:order:)`。差分は作業ツリー対インデックスで、新側はディスクのバイト列）の 3 種類である。手順は、(1) 未追跡と選択した行のパスをワークスペースのパスに変え、変えられなければ何もせずに `RepositoryError.outsideWorkspace` を投げる、(2) `pre-discard` のスナップショットを記録し、失敗したら何も破棄せずに投げる、(3) 追跡中のファイルをまとめて `GitClient.discard(_:)` で戻す、(4) 未追跡のファイルをホストの `trashItem` でゴミ箱へ移す、(5) 選択した行は、ホストでファイルを読み、差分の新側と同じバイト列のときだけ `IndexEdit.discard` の結果を `.unchanged(スタンプ)` の前提で書く。違えば `RepositoryError.workingTreeChanged` を投げる。途中で失敗したら、そこで止めて投げる（記録したスナップショットから戻せる）。終わったら（失敗しても）状態を読み直す。記録したスナップショットを返す（除外したファイルを UI に出すため）。破棄は作業ツリーとインデックスの差だけを対象にし、ステージ済みの変更は戻さない（仕様 GIT-03。計画 2 の 8.4 の H1 で 2026-12-04 に決定）。
 - コミットと進行中の操作の入口（T37）: `commit(_:)`、`control(_:_:)` は書き込みと同じく、終わったら読み直す。`headCommitMessage()`、`mergeMessage()` は読むだけ。`initializeRepository()` は `.notRepository` のときだけホストの `initializeGitRepository` を呼び、開き直す（それ以外は `RepositoryError.notAvailable`）。
 - テストは、偽のホストと偽の `GitClient`（呼ばれた回数を数える）で行う（`WorkspaceKitTests`）。
+
+ツリーの Git 状態、サブタイトル、索引の一覧（T41。仕様 FT-03、WS-03、NAV-01）:
+
+```swift
+public enum FileGitStatus: Sendable, Hashable {   // ツリーの行に出す状態（HEAD と作業ツリーの比較）
+    case modified, added, deleted, renamed, copied, untracked, conflicted, ignored
+}
+public struct FileGitStatusMap: Sendable {        // RepositoryState から作る。読み込み済みでなければ空
+    public static let empty: FileGitStatusMap
+    public init(state: RepositoryState)
+    public func status(of path: WorkspacePath) -> FileGitStatus?   // 自身の状態。無視・未追跡のディレクトリの配下はその状態
+    public func containsChanges(_ directory: WorkspacePath) -> Bool  // 配下に変更（無視を除く）があるか
+}
+extension RepositoryState {
+    public var branchDisplayName: String?          // 読み込み済みならブランチ名。detached なら短いハッシュ（7 文字）
+}
+extension FileNameIndex {
+    public enum Source: Sendable, Hashable { case fileSystem, git }
+    public private(set) var source: Source
+    public func listFromGit(_ list: @escaping GitFileListing)   // git の一覧に切り替え、一覧を読み直す
+    public func listFromFileSystem()                            // walk に戻す（作り直す）
+}
+public typealias GitFileListing = @MainActor @Sendable () async throws -> [WorkspacePath]
+extension RepositoryModel {
+    public func listWorkspaceFiles() async throws -> [WorkspacePath]   // git の一覧のうちワークスペースの中。信頼済みで開けているときだけ
+}
+```
+
+- 行の状態の決め方（`FileGitStatusMap`）: 競合は `.conflicted`、未追跡は `.untracked`、無視は `.ignored`。追跡中のファイルは、ステージ済みか未ステージのどちらかが削除なら `.deleted`、ステージ済みが追加・名前変更・コピーならそれぞれ `.added`・`.renamed`・`.copied`、それ以外（変更、種類の変更）は `.modified` にする。ツリーは HEAD に対する作業ツリーの状態を示し、ステージしたかどうかは「変更」ナビゲータで示す（VS Code のエクスプローラと同じ）。末尾が `/` の項目（無視したディレクトリ、未追跡のネストしたリポジトリ）は、そのディレクトリと配下をその状態にする（そのディレクトリをワークスペースとして開いたときは、ルートと配下すべて）。ワークスペースの外のパスは捨てる。名前変更の元のパスはツリーにないので持たない。
+- フォルダの行: 配下に変更（無視を除く）があれば、名前の右に点（●、`secondaryLabelColor`）を出し、読み上げの値を「変更を含む」にする。色や文字は付けない（Xcode のプロジェクトナビゲータに倣う。フォルダ自身の状態と区別するため）。無視したフォルダは淡色にする。
+- ファイルの行: 名前の右端に状態の文字（M、A、D、R、C、?、U）を出し、文字と名前に色を付ける（変更・名前変更・コピーは `systemOrange`、追加・未追跡は `systemGreen`、削除・競合は `systemRed`）。色だけに頼らず、文字と読み上げでも示す（NFR-09）。無視は文字を出さず、名前を `secondaryLabelColor`（淡色）にする。選択した行（強調の背景）では、名前と文字を標準の色に戻す（白い文字）。
+- 読み上げ: 名前の文字の要素（行の識別子を付けている要素。上の「アクセシビリティ」）のラベルを名前、値を状態の言葉（「変更」「追加」…「無視」「変更を含む」）にする。状態がなければ値は空。UI テストはこの値で確かめる。
+- 更新: ナビゲータが `Observations { session.repository.state }` で受け、`FileGitStatusMap` を作り直して、見えている行のセルだけを直接直す（行を作り直さない。名前の編集を止めない）。見えていない行は表示するときに付ける。
+- サブタイトル（WS-03）: ウィンドウのコントローラが `Observations { session.repository.state.branchDisplayName }` で受け、`window.subtitle` に入れる。リポジトリでない、制限モード、使えない、読み込み中は空にする。読み直しの間は前の値のまま（状態は読み込み済みのまま）。
+- 索引の一覧（NAV-01）: セッションが `Observations { repository.state }` を受け、読み込み済みになるたび（読み直しのたび）に `fileIndex.listFromGit { repository.listWorkspaceFiles() }` を呼ぶ。読み込み済み以外（制限モード、リポジトリでない、使えない、未確認）になったら `listFromFileSystem()` を呼ぶ。読み込み中は何もしない。制限モードでは索引から git を実行しない（一覧の口も `RepositoryModel` の信頼の確認を通る）。
+  - git の一覧の間は、索引は作業ツリーの変化（`workspaceDidChange`）を受けず、リポジトリの読み直しのたびに一覧を読み直す。読み直しは同時に 1 つで、途中の要求は終わった後に 1 回にまとめる。一覧から表をメインアクターの外で作り、できたら丸ごと置き換える（それまでは前の中身で検索できる）。一覧に失敗したら前の中身のまま。
+  - 切り替えたときは、走査の作成と更新をキャンセルし、一覧ができるまで前の中身を残す。`listFromFileSystem()` は表を空にして walk で作り直す。
+  - git の一覧（`GitRepository.listFiles()`）: `ls-files -s -z`（追跡中。サブモジュールのモード 160000 を除き、競合の段の重複を除く）と `ls-files -z --others --exclude-standard`（無視されていない未追跡。末尾が `/` のネストしたリポジトリを除く）の 2 回にする。`--format` は `--others` と併用できず、`ls-files` の素の一覧ではサブモジュールとファイルを区別できないためである。
+  - 範囲は git に任せ、`FileIndexScope` の固定の除外（`node_modules` など）は使わない（追跡している `node_modules` の中のファイルは入る）。シンボリックリンクは、git が追跡していれば、指す先を見ずに入れる。
 
 開いている文書の一覧（T11。仕様 ED-01、ED-06、ED-10、FT-01、WS-05）:
 
@@ -873,7 +926,7 @@ public struct FileNameMatch: Sendable, Hashable, Identifiable {
 - 対象は通常のファイルと、ファイルを指すシンボリックリンク（`FileKind.file`、`.symbolicLink` で解決先が `.file`）。ドットファイル（`.env`、`.github/` の中など）は入れる。
 - どの階層でも、`.git`、`node_modules`、`.build`、`DerivedData` という名前のディレクトリには入らない（`walk` の `skippingDirectoriesNamed` に渡す）。同じ名前のファイル（ワークツリーの `.git` ファイルなど）は入れる。
 - シンボリックリンクは `walk` に従ってたどらない（3.5）。ディレクトリへのリンクの中身は入らず、循環もしない。
-- 範囲の規則はこの型の 1 か所に置く。フェーズ 2 で git のワークツリーでは `git ls-files` の一覧に切り替えるときは、一覧の取り方（`walk` の代わり）と範囲の判定をこの型の側で差し替え、保存と検索は変えない。
+- 範囲の規則はこの型の 1 か所に置く。信頼済みの Git リポジトリでは git の一覧に切り替え、一覧の取り方（`walk` の代わり）だけを変え、保存と検索は変えない（T41。上の「ツリーの Git 状態、サブタイトル、索引の一覧」）。
 
 作り方と更新:
 
@@ -1769,7 +1822,7 @@ public struct GitRepository: GitStatusReading {
   - `missing`（そのパスがない、リビジョンがない、最初のコミットの前の HEAD）と、blob でないもの（ディレクトリ、サブモジュール）は nil を返す。
   - 作業ツリーと比べる側は `.workingTree`、インデックス対 HEAD は `.stored` で取る。そうしないと、`core.autocrlf` のリポジトリで全行が改行コードの差として出る。5.3 の手順 1（作業ツリー側の内容は `--path` 付きで書いて git の変換を通す）と対になる。
   - `--filters` は smudge のフィルタも通す。Git LFS のファイルでは `git-lfs` が実体を取りに行きうる。DF-17 の LFS の扱い（ポインタを見せる）は T43 で決める。
-- git の一覧（NAV-01）: 作業ツリーの根で `ls-files -z --cached --others --exclude-standard --deduplicate` を実行する。追跡中のファイルと、無視されていない未追跡ファイルが入り、無視したファイルは入らない。競合中のパスは 1 回だけ出る。パスはリポジトリ全体のもので、ワークスペースへの絞り込みは呼び出し側（T34 のパスの変換）が行う。
+- git の一覧（NAV-01）: 作業ツリーの根で `ls-files -s -z`（追跡中）と `ls-files -z --others --exclude-standard`（無視されていない未追跡）を実行する（T41 で 1 回の `ls-files -z --cached --others --exclude-standard --deduplicate` から変更）。追跡中の項目のうちサブモジュール（モード 160000）を除き、未追跡のうち末尾が `/` の項目（ネストしたリポジトリ）を除く。無視したファイルは入らない。競合中のパスは 1 回だけ出る。パスはリポジトリ全体のもので、ワークスペースへの絞り込みは呼び出し側（T34 のパスの変換）が行う。
 - 出力を解析できないときは `GitError.parseFailed(GitParseError)` を投げる。
 - 未追跡が多いときの費用（実機、git 2.54、Apple Silicon）: 1,000 のディレクトリに 10 万の未追跡ファイルがあるリポジトリで、ファイル単位の status は中央値 103 ms（`--untracked-files=normal` なら 13 ms）、出力は 1.9 MB、`GitParser.status` の解析は 3 ms（release）だった。`ls-files` の一覧は 91 ms だった。
 - 使うオプションの一部（`cat-file` の `-z`）は git 2.38 以降にある。`locateGit` が 2.38 より古い git を断る（4.4 の版の検査）。
@@ -2810,6 +2863,7 @@ struct SyntaxTheme {
 - 行内差分（`InlineDiffPerformanceTests`、T28）は、1 万行のコード風の行の分割（上限は仕様 10.4 の 18.6 ミリ秒の 3 倍）、1 万行の変更ブロックの比較、上限の長さの 1 行の比較（8.2）を測る。比較は仕様に計測値がないので、T28 でそのテストを単独で動かした値（5 回の中央値）の約 3 倍を上限にする。ブロックは、30% の行で単語を変えたもの（計測値は単語単位 46 ミリ秒、文字単位 163 ミリ秒。上限 150 と 500）と、互いに無関係な行のもの（360 と 793。上限 1,100 と 2,400）の 2 つ。上限の長さの 1 行は文字単位で 3.9 ミリ秒（上限 12）。無関係なブロックが遅いのは Myers が計算量の上限まで探すためで、行内差分は表示中のブロックだけを裏で計算し、キャンセルできるので、この値を受け入れる。
 - 行モデルの組み立て（`DiffRowPerformanceTests`、T29）は、1 万行と 10 万行の 30% 変更の差分から、文脈 3 行とすべて展開の 2 つの状態で、並列とインラインの行を組み立てる時間を測る。仕様に計測値がないので、上限は NFR-02 から決める。展開のクリックと表示の切り替えのたびにメインアクターで組み立て直すので、1 万行は 60 Hz の 1 フレームの半分の 8 ミリ秒、10 万行はその 10 倍の 80 ミリ秒にする。T29 の計測値は、10 万行・すべて展開で 0.4 ミリ秒だった。
 - スナップショットの記録（`SnapshotPerformanceTests`、T36）は、`LargeWorkspace` の 10 万ファイルをコミットしたリポジトリで、10 ファイルの変更と 10 ファイルの未追跡があるときの `pre-discard` の記録を測る。上限は仕様 10.7 の実測（0.24 秒）の 3 倍の 720 ミリ秒。T36 の計測値は 389 ミリ秒だった（仕様 10.7 の手順より、未追跡の一覧、HEAD の解決、連番の読み取りの git 実行が多い）。
+- git の一覧からの索引（`GitFileIndexPerformanceTests`、T41。NAV-01）は、`LargeWorkspace` の 10 万ファイルをコミットしたリポジトリ（`node_modules` は `.gitignore` で無視する）で、`ls-files` の 2 回の読み取り、ワークスペースのパスへの変換、表の作成までを測る。上限は走査からの作成と同じ 3 秒にする（実測は 562 ミリ秒。release、git 2.54、Apple Silicon）。
 - `PerformanceTests` の各スイートは Swift Testing の既定で並行して走るので、計測値はほかのスイートと CPU と I/O を取り合った値になる（上限に余裕を持たせる理由の 1 つ）。
 
 ### 10.4 実行コマンド

@@ -11,6 +11,8 @@ struct NavigatorID: RawRepresentable, Hashable, Sendable {
 
     /// ファイル（FT）
     static let files = NavigatorID(rawValue: "files")
+    /// 変更（T40。GIT-01）
+    static let changes = NavigatorID(rawValue: "changes")
 }
 
 /// ナビゲータの 1 つの種類。切り替えの区画の見た目と、中身のビューコントローラの作り方を持つ。
@@ -25,10 +27,20 @@ struct NavigatorDescriptor {
 
     /// 実装済みのナビゲータ（切り替えに並ぶ順）。
     ///
-    /// 仕様 3.1 の「変更」（フェーズ 2）と「検索」（NAV-02、P1）は、実装したときにここへ足す。
-    /// 2 つ以上になると、ナビゲータの上部に切り替え（`NSSegmentedControl`）が出る。
+    /// 仕様 3.1 の「検索」（NAV-02、P1）は、実装したときにここへ足す。
+    /// 2 つ以上になると、ナビゲータの上部に切り替え（`NSSegmentedControl`）が出る。切り替えのメニュー項目は「表示」>「ナビゲータ」（設計書 2.3）
     static func available(for session: WorkspaceSession, fileCommands: FileCommandEnvironment) -> [NavigatorDescriptor] {
-        [files(session: session, commands: fileCommands)]
+        [files(session: session, commands: fileCommands), changes(session: session, commands: fileCommands)]
+    }
+
+    /// 変更のナビゲータ（`ChangesNavigatorViewController`。T40）
+    static func changes(session: WorkspaceSession, commands: FileCommandEnvironment) -> NavigatorDescriptor {
+        NavigatorDescriptor(
+            id: .changes,
+            title: ChangesPresentation.navigatorTitle,
+            symbolName: "plusminus",
+            makeViewController: { ChangesNavigatorViewController(session: session, commands: commands) }
+        )
     }
 
     /// ファイルのナビゲータ（`FileNavigatorViewController`）。
@@ -87,6 +99,24 @@ final class NavigatorViewController: NSViewController {
     /// ファイルのナビゲータ。まだ作っていなければ nil（ビューを読み込むと、選んでいる種類の中身が作られる）
     var fileNavigator: FileNavigatorViewController? {
         contentViewControllers[.files] as? FileNavigatorViewController
+    }
+
+    /// 変更のナビゲータ。まだ作っていなければ nil
+    var changesNavigator: ChangesNavigatorViewController? {
+        contentViewControllers[.changes] as? ChangesNavigatorViewController
+    }
+
+    /// `id` のナビゲータを選んで表示し、その中身にフォーカスを移す（表示 > ナビゲータ。T40）
+    func showNavigator(_ id: NavigatorID) {
+        loadViewIfNeeded()
+        selectedNavigatorID = id
+        guard selectedNavigatorID == id, let content = selectedContentViewController else { return }
+        let responder: NSView = switch content {
+        case let changes as ChangesNavigatorViewController: changes.preferredFirstResponder
+        case let files as FileNavigatorViewController: files.outlineView
+        default: content.view
+        }
+        view.window?.makeFirstResponder(responder)
     }
 
     /// ファイルのナビゲータを選んで表示し、返す（ウィンドウの段で受けた新規作成。T14、設計書 2.5）

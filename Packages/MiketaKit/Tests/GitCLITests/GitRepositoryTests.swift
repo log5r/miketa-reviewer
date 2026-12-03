@@ -394,4 +394,32 @@ struct GitRepositoryTests {
             ])
         }
     }
+
+    /// サブモジュール（モード 160000）と未追跡のネストしたリポジトリはファイルでないので入れない。競合中のパスは 1 回（T41）
+    @Test func listSkipsSubmodulesNestedRepositoriesAndDuplicateStages() async throws {
+        try await TemporaryRepository.with { repository in
+            try repository.write("a.txt", "a\n")
+            let commit = try await repository.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            try await repository.git(["update-index", "--add", "--cacheinfo", "160000,\(commit),vendor/sub"])
+            let blob = try await repository.git(["hash-object", "-w", "--stdin"], input: Data("x\n".utf8))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            var input = Data()
+            for stage in 1...3 {
+                input.append(Data("100644 \(blob) \(stage)\tconflict.txt".utf8))
+                input.append(0)
+            }
+            try await repository.git(["update-index", "-z", "--index-info"], input: input)
+            try repository.write("nested/inner.txt", "inner\n")
+            try await repository.git(["init", "-q", "nested"])
+
+            let opened = try #require(try await repository.open())
+            let files = try await opened.listFiles()
+
+            #expect(!files.contains(RepoPath("vendor/sub")))
+            #expect(!files.contains(RepoPath("nested/")))
+            #expect(!files.contains(RepoPath("nested/inner.txt")))
+            #expect(files.filter { $0 == RepoPath("conflict.txt") }.count == 1)
+            #expect(files.contains(RepoPath("a.txt")))
+        }
+    }
 }

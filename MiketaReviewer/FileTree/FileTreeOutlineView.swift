@@ -68,7 +68,7 @@ final class FileTreeOutlineView: NSOutlineView {
     }
 }
 
-/// ファイルツリーの 1 行のセル（アイコンと名前）。標準の `NSTableCellView` の構成で、独自の描画はしない。
+/// ファイルツリーの 1 行のセル（アイコン、名前、Git の状態の文字）。標準の `NSTableCellView` の構成で、独自の描画はしない。
 ///
 /// 名前の文字の大きさはアウトラインの `rowSizeStyle`（システム設定のサイドバーのアイコンの大きさ）に AppKit が合わせる。
 /// アイコンの大きさは、ここで行の大きさに合わせる。
@@ -78,6 +78,10 @@ final class FileTreeCellView: NSTableCellView {
     private let iconView = NSImageView()
     /// 名前の欄。ふだんはラベルで、名前の編集の間だけ編集できる（T14）
     let nameField = NSTextField(labelWithString: "")
+    /// Git の状態の文字（T41。設計 2.5）。読み上げは名前の要素の値にまとめる
+    private let statusField = NSTextField(labelWithString: "")
+    /// 表示中の Git の状態
+    private(set) var gitDecoration = FileTreeGitDecoration.none
     private var iconSizeConstraints: [NSLayoutConstraint] = []
     /// 名前の編集の間だけ、欄を行の右端まで広げる
     private var editingWidthConstraint: NSLayoutConstraint?
@@ -96,8 +100,15 @@ final class FileTreeCellView: NSTableCellView {
         nameField.lineBreakMode = .byTruncatingMiddle
         nameField.cell?.truncatesLastVisibleLine = true
         nameField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusField.translatesAutoresizingMaskIntoConstraints = false
+        statusField.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        statusField.alignment = .center
+        statusField.setContentCompressionResistancePriority(.required, for: .horizontal)
+        statusField.setContentHuggingPriority(.required, for: .horizontal)
+        statusField.setAccessibilityElement(false)
         addSubview(iconView)
         addSubview(nameField)
+        addSubview(statusField)
         imageView = iconView
         textField = nameField
 
@@ -111,6 +122,14 @@ final class FileTreeCellView: NSTableCellView {
             nameField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 5),
             nameField.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
             nameField.centerYAnchor.constraint(equalTo: centerYAnchor),
+            statusField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            statusField.firstBaselineAnchor.constraint(equalTo: nameField.firstBaselineAnchor),
+            // 名前の編集の間は、編集欄を行の右端まで広げる（必須の制約が勝つ）
+            {
+                let spacing = nameField.trailingAnchor.constraint(lessThanOrEqualTo: statusField.leadingAnchor, constant: -4)
+                spacing.priority = .defaultHigh
+                return spacing
+            }(),
         ])
         editingWidthConstraint = nameField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2)
     }
@@ -137,7 +156,7 @@ final class FileTreeCellView: NSTableCellView {
     }
 
     /// 項目を表示する。`identifier` は UI テストが行を引くための相対パス（NFR-09）
-    func configure(name: String, icon: NSImage, identifier: String) {
+    func configure(name: String, icon: NSImage, identifier: String, git: FileTreeGitDecoration = .none) {
         if isEditingName {
             endEditingName(displaying: name)
         }
@@ -146,6 +165,42 @@ final class FileTreeCellView: NSTableCellView {
         // 表の行とセルのビューに付けた識別子はアクセシビリティに出ない。名前の文字の要素（テキストフィールドのセル）は
         // そのまま出るので、そこに付ける（設計書 2.5）
         nameField.cell?.setAccessibilityIdentifier(identifier)
+        gitDecoration = git
+        applyGitDecoration()
+    }
+
+    /// Git の状態だけを変える（行を作り直さない。T41）
+    func updateGitDecoration(_ decoration: FileTreeGitDecoration) {
+        guard decoration != gitDecoration else { return }
+        gitDecoration = decoration
+        applyGitDecoration()
+    }
+
+    /// 状態の文字、色、読み上げを当てる。選択した行（強調の背景）では標準の色に戻す
+    private func applyGitDecoration() {
+        statusField.stringValue = gitDecoration.badge ?? ""
+        statusField.isHidden = gitDecoration.badge == nil || isEditingName
+        applyGitColors()
+        guard !isEditingName else { return }
+        // 状態があるときだけ、名前をラベルに、状態を値にする（ないときは名前の文字がそのまま値になる）
+        if let value = gitDecoration.accessibilityValue {
+            nameField.cell?.setAccessibilityLabel(nameField.stringValue)
+            nameField.cell?.setAccessibilityValue(value)
+        } else {
+            nameField.cell?.setAccessibilityLabel(nil)
+            nameField.cell?.setAccessibilityValue(nil)
+        }
+    }
+
+    private func applyGitColors() {
+        guard !isEditingName else { return }
+        if backgroundStyle == .emphasized {
+            nameField.textColor = .labelColor
+            statusField.textColor = .labelColor
+            return
+        }
+        nameField.textColor = gitDecoration.dimsName ? .secondaryLabelColor : (gitDecoration.tint ?? .labelColor)
+        statusField.textColor = gitDecoration.tint ?? .secondaryLabelColor
     }
 
     // MARK: - 名前の編集（T14。設計書 2.5）
@@ -168,6 +223,8 @@ final class FileTreeCellView: NSTableCellView {
         nameField.delegate = delegate
         // 識別子は付けたまま、VoiceOver には編集欄の名前を読ませる
         nameField.cell?.setAccessibilityLabel(FileOperationStrings.nameFieldLabel)
+        nameField.cell?.setAccessibilityValue(nil)
+        statusField.isHidden = true
         editingWidthConstraint?.isActive = true
         guard window.makeFirstResponder(nameField) else {
             endEditingName(displaying: text)
@@ -204,6 +261,7 @@ final class FileTreeCellView: NSTableCellView {
         nameField.cell?.setAccessibilityLabel(nil)
         editingWidthConstraint?.isActive = false
         nameField.stringValue = name
+        applyGitDecoration()
     }
 
     /// 選択した行の強調（白い文字）を、編集の間は名前の欄に当てない（白い背景に白い文字にしない）
@@ -212,6 +270,7 @@ final class FileTreeCellView: NSTableCellView {
             if isEditingName {
                 nameField.cell?.backgroundStyle = .normal
             }
+            applyGitColors()
         }
     }
 }

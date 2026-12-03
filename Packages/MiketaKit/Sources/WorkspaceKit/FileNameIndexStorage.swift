@@ -89,10 +89,28 @@ struct PreparedIndexBatch: Sendable {
         }
         return batch
     }
+
+    /// ファイルの相対パス（git の一覧。T41）から作る。種類は確かめない。ファイルの親のディレクトリも入れる
+    static func make(files paths: [WorkspacePath]) throws -> PreparedIndexBatch {
+        var batch = PreparedIndexBatch()
+        var seenDirectories: Set<WorkspacePath> = []
+        for (offset, path) in paths.enumerated() {
+            if offset % 256 == 0 { try Task.checkCancellation() }
+            guard let parent = path.parent else { continue }
+            if seenDirectories.insert(parent).inserted {
+                batch.directories.append(Directory(path: parent, units: FuzzyText.nfcUnits(parent.description)))
+            }
+            let name = path.name
+            let units = FuzzyText.nfcUnits(name)
+            let storesName = !name.utf16.elementsEqual(units)
+            batch.files.append(File(directory: parent, name: name, units: units, storesName: storesName))
+        }
+        return batch
+    }
 }
 
-/// 索引の表（設計 2.5）。写し（`snapshot`）と、更新に使う引き当て（パスから位置）を持つ。メインアクターの索引が 1 つ持つ
-struct FileNameIndexTable {
+/// 索引の表（設計 2.5）。値型なので、git の一覧からはメインアクターの外で作って渡す（T41）。写し（`snapshot`）と、更新に使う引き当て（パスから位置）を持つ。メインアクターの索引が 1 つ持つ
+struct FileNameIndexTable: Sendable {
     private struct FileKey: Hashable {
         let directory: Int32
         /// 名前の NFC の UTF-16。NFC と NFD の同じ名前は同じキーになる。ファイルの記録と同じ配列を共有し、名前を二重に持たない

@@ -42,6 +42,8 @@ public final class WorkspaceSession {
     @ObservationIgnored private let startFeed: @Sendable () async throws -> AsyncStream<WorkspaceChange>
     @ObservationIgnored private var changeReceivers: [any WorkspaceChangeReceiving] = []
     @ObservationIgnored private var lifecycleTask: Task<Void, Never>?
+    /// リポジトリの状態から索引の一覧の出どころを決める購読（T41）
+    @ObservationIgnored private var repositoryTask: Task<Void, Never>?
     /// 信頼の記録の読み書き先。nil なら記録を読まず、判定はメモリ上だけで変える
     @ObservationIgnored private let trustBinding: WorkspaceTrustBinding?
     /// `decideTrust(_:)` を呼んだか。呼んだ後に読み終えた記録で状態を上書きしない
@@ -87,6 +89,7 @@ public final class WorkspaceSession {
 
     isolated deinit {
         lifecycleTask?.cancel()
+        repositoryTask?.cancel()
         fileTree.cancelLoading()
         documents.cancelLoading()
         fileIndex.stop()
@@ -126,6 +129,8 @@ public final class WorkspaceSession {
         guard watchStatus != .closed else { return }
         watchStatus = .closed
         lifecycleTask?.cancel()
+        repositoryTask?.cancel()
+        repositoryTask = nil
         fileTree.cancelLoading()
         documents.cancelLoading()
         fileIndex.stop()
@@ -195,7 +200,35 @@ public final class WorkspaceSession {
         fileTree.loadRoot()
         fileIndex.build()
         repository.start { [weak self] in self?.trust ?? .undetermined }
+        observeRepository()
         return changes
+    }
+
+    /// 索引の一覧を、信頼済みの Git リポジトリでは git の一覧に、それ以外では走査にする（T41。設計 2.5。仕様 NAV-01）。
+    /// 読み込み済みになるたび（読み直しのたび）に git の一覧を読み直す。読み込み中は何もしない
+    private func observeRepository() {
+        let repository = repository
+        let observations = Observations { repository.state }
+        repositoryTask = Task { [weak self] in
+            for await state in observations {
+                guard let self, !Task.isCancelled else { return }
+                self.repositoryStateDidChange(state)
+            }
+        }
+    }
+
+    private func repositoryStateDidChange(_ state: RepositoryState) {
+        switch state {
+        case .loaded:
+            fileIndex.listFromGit { [weak repository] in
+                guard let repository else { throw CancellationError() }
+                return try await repository.listWorkspaceFiles()
+            }
+        case .unchecked, .restricted, .notRepository, .unavailable:
+            fileIndex.listFromFileSystem()
+        case .loading:
+            break
+        }
     }
 
     private func watchDidEnd() {
