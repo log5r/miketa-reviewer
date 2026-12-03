@@ -61,11 +61,27 @@ jobs:
       - name: Xcode の版を表示
         run: xcodebuild -version
 
+      # xcodebuild test は、ランナーの macOS が配備先より古いと実行を拒む。
+      # そのときはテストのビルドだけを確かめ、警告を残す。ランナーが追いつけば自動でテストを実行する
       - name: テスト
-        run: >-
-          xcodebuild test
-          -project MiketaReviewer.xcodeproj
-          -scheme MiketaReviewer
-          -destination 'platform=macOS'
-          -only-testing:MiketaReviewerTests
-          -onlyUsePackageVersionsFromResolvedFile
+        run: |
+          set -euo pipefail
+          required=$(xcodebuild -showBuildSettings -project MiketaReviewer.xcodeproj -target MiketaReviewerTests \
+            | awk '$1 == "MACOSX_DEPLOYMENT_TARGET" { print $3; exit }')
+          current=$(sw_vers -productVersion)
+          echo "配備先: macOS ${required} / ランナー: macOS ${current}"
+          if [ "$(printf '%s\n' "$required" "$current" | sort -V | head -n 1)" = "$required" ]; then
+            xcodebuild test \
+              -project MiketaReviewer.xcodeproj \
+              -scheme MiketaReviewer \
+              -destination 'platform=macOS' \
+              -only-testing:MiketaReviewerTests \
+              -onlyUsePackageVersionsFromResolvedFile
+          else
+            echo "::warning title=アプリのユニットテストを実行していません::ランナーの macOS ${current} が配備先 ${required} より古いため、テストのビルドだけを確かめました"
+            xcodebuild build-for-testing \
+              -project MiketaReviewer.xcodeproj \
+              -scheme MiketaReviewer \
+              -destination 'generic/platform=macOS' \
+              -onlyUsePackageVersionsFromResolvedFile
+          fi
