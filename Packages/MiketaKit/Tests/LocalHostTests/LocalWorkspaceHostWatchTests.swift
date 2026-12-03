@@ -74,16 +74,15 @@ struct LocalWorkspaceHostWatchTests {
             collector.paths.isSuperset(of: [path("external.txt"), path("existing.txt"), path("sub/deep.txt")])
         })
 
-        // 削除も届く（同じパスなので、削除の後に届いた通知に含まれることで確かめる）。数えるのは削除の前にする。
-        // 削除の後に数えると、通知がその前に届いたとき（速い機械）に取りこぼす。作成の通知が後から届いて
-        // 取り違えないよう、少し待ってから数える
-        try await Task.sleep(for: .milliseconds(500))
+        // 削除も届く（同じパスなので、削除の後に届いた通知に含まれることで確かめる）。作成の通知が遅れて届いても
+        // 取り違えないよう、目印を書いて届くのを待ってから数える（FSEvents は起きた順に届けるので、目印より前の通知は
+        // それまでに届いている）。数えるのは削除の前にする。削除の後に数えると、通知がその前に届いたとき（遅い機械）に取りこぼす
+        dir.write("sync.txt")
+        #expect(try await eventually { collector.paths.contains(path("sync.txt")) })
         let countBefore = collector.elements.count
         try runShell("rm external.txt", in: dir.path)
         #expect(try await eventually {
-            collector.elements.dropFirst(countBefore).contains { batch in
-                batch.contains { $0.path == path("external.txt") || ($0.path == .root && $0.scope == .subtree) }
-            }
+            collector.elements.dropFirst(countBefore).contains { batch in batch.contains { $0.path == path("external.txt") } }
         })
     }
 
@@ -126,43 +125,48 @@ struct LocalWorkspaceHostWatchTests {
         let collector = Collector(try await feed.start())
         defer { collector.stop() }
 
-        /// `start` 番目以降に届いた作業ツリーの変化
-        func workTreeChanges(since start: Int) -> WorkspaceChangeSet {
+        /// `range` の間に届いた作業ツリーの変化
+        func workTreeChanges(in range: Range<Int>) -> WorkspaceChangeSet {
             var changes = WorkspaceChangeSet()
-            for change in collector.elements.dropFirst(start) {
+            for change in collector.elements[range] {
                 if case .workTree(let set) = change { changes.formUnion(set) }
             }
             return changes
         }
-        func hasNoGitPaths(since start: Int) -> Bool {
-            let changes = workTreeChanges(since: start)
+        func hasNoGitPaths(in range: Range<Int>) -> Bool {
+            let changes = workTreeChanges(in: range)
             return changes.items.union(changes.subtrees).allSatisfy { $0.components.first != ".git" }
         }
-        func repositoryCount(since start: Int) -> Int { collector.elements.dropFirst(start).filter { $0 == .repository }.count }
+        /// 目印を書き、`start` 以降の作業ツリーの系統に出るまで待って、それまでに届いた数を返す。FSEvents は起きた順に届け、
+        /// まとめは作業ツリーの変化より前に記録した .repository を先に流すので（設計 3.5）、目印が出た時点で、それより前の
+        /// 操作による通知はすべて届いている
+        func settle(_ marker: String, since start: Int) async throws -> Int {
+            dir.write(marker)
+            #expect(try await eventually {
+                workTreeChanges(in: start..<collector.elements.count).scope(affecting: path(marker)) != nil
+            })
+            return collector.elements.count
+        }
 
         // 監視を始める前の準備（一時ディレクトリと .git を作った）の通知が、始めた後に届くことがある。ルートの配下の
-        // 見直しになり、.git にも及ぶので .repository も流れ、後の目印を吸収する。無視する名前の確かめと区別できないので、
-        // 目印が届き、まとめの上限（0.5 秒）を超えて待ってから数え始める
-        dir.write("marker0.txt")
-        #expect(try await eventually { workTreeChanges(since: 0).scope(affecting: path("marker0.txt")) != nil })
-        try await Task.sleep(for: .milliseconds(700))
-        let start = collector.elements.count
+        // 見直しになり、.git にも及ぶので .repository も流れる。目印で区切り、確かめる区間から外す
+        let start = try await settle("marker0.txt", since: 0)
 
-        // 無視する名前だけを変え、その後に作業ツリーの目印を書く
+        // 無視する名前だけを変える区間。.repository は流れず、作業ツリーにも .git のパスは出ない
         try runShell("""
             echo l > .git/index.lock && rm .git/index.lock && \
             echo o > .git/objects/ab/cdef && echo f > .git/FETCH_HEAD && echo m > .git/COMMIT_EDITMSG && \
             mkdir -p .git/miketa && echo i > .git/miketa/index
             """, in: dir.path)
-        dir.write("marker1.txt")
-        #expect(try await eventually { workTreeChanges(since: start).items.contains(path("marker1.txt")) })
-        try await Task.sleep(for: .milliseconds(700))   // まとめの上限（0.5 秒）を超えて待つ
-        #expect(repositoryCount(since: start) == 0)
-        #expect(hasNoGitPaths(since: start))
+        let ignoredEnd = try await settle("marker1.txt", since: start)
+        #expect(!collector.elements[start..<ignoredEnd].contains(.repository))
+        #expect(workTreeChanges(in: start..<ignoredEnd).items.contains(path("marker1.txt")))
+        #expect(hasNoGitPaths(in: start..<ignoredEnd))
 
-        // .git 内の意味のある変化は .repository で届き、作業ツリーには混ざらない
+        // .git 内の意味のある変化の区間。.repository で届き、作業ツリーには混ざらない
         try runShell("echo 'ref: refs/heads/other' > .git/HEAD && echo x > .git/refs/new", in: dir.path)
-        #expect(try await eventually { repositoryCount(since: start) > 0 })
-        #expect(hasNoGitPaths(since: start))
+        let headEnd = try await settle("marker2.txt", since: ignoredEnd)
+        #expect(collector.elements[ignoredEnd..<headEnd].contains(.repository))
+        #expect(hasNoGitPaths(in: ignoredEnd..<headEnd))
     }
 }
