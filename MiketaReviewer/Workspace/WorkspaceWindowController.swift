@@ -139,6 +139,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         openDocumentsObservation?.cancel()
         editedObservation?.cancel()
         trustObservation?.cancel()
+        subtitleObservation?.cancel()
     }
 
     /// タイトルにフォルダの表示名を、`representedURL` にフォルダを設定する。
@@ -590,6 +591,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     /// 確認のシート（初めて開くときか、信頼済みに切り替えるとき）を出している
     private(set) var isPresentingTrustPrompt = false
     private var trustObservation: Task<Void, Never>?
+    /// サブタイトル（現在のブランチ）の購読（T41。`+SourceControl`）
+    var subtitleObservation: Task<Void, Never>?
     private static let trustLogger = Logger(subsystem: AppLog.subsystem, category: "App.trust")
 
     /// 信頼の記録を読む（DEBUG の `.assumeTrusted` では信頼済みにする）。制限モードの表示を当て、以後の変化を購読する
@@ -603,6 +606,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         }
         trustDidChange(session.trust)
         observeTrust()
+        observeBranchForSubtitle()
     }
 
     /// `session.trust` の変化を受けて、制限モードの表示を切り替える（設計書 2.4）。購読はウィンドウを閉じるときに止める
@@ -726,6 +730,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         editorTabs.stopObserving()
         trustObservation?.cancel()
         trustObservation = nil
+        subtitleObservation?.cancel()
+        subtitleObservation = nil
         quickOpenController?.dismiss(restoringFocus: false)
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
         stateKeeper.saveNow()

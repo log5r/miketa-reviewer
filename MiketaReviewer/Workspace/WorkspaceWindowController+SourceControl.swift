@@ -33,4 +33,19 @@ extension WorkspaceWindowController {
         guard session.isTrusted, case .notRepository = session.repository.state else { return false }
         return true
     }
+
+    // MARK: - サブタイトル（T41。設計 2.5。仕様 WS-03）
+
+    /// 現在のブランチ（detached なら短いハッシュ）をサブタイトルに出す。リポジトリでない、制限モード、使えない、
+    /// 読み込み中は空。購読はウィンドウを閉じるときに止める
+    func observeBranchForSubtitle() {
+        guard subtitleObservation == nil else { return }
+        let repository = session.repository
+        subtitleObservation = Task { [weak self] in
+            for await name in Observations({ repository.state.branchDisplayName }) {
+                guard let self else { return }
+                self.window?.subtitle = name ?? ""
+            }
+        }
+    }
 }

@@ -2,6 +2,9 @@ import Foundation
 import Observation
 import os
 
+/// git の一覧（ワークスペースの中のパス）を読む口（T41）。セッションが `RepositoryModel.listWorkspaceFiles()` を渡す
+public typealias GitFileListing = @MainActor @Sendable () async throws -> [WorkspacePath]
+
 /// ファイル名の索引（設計 2.5。仕様 NAV-01、NFR-01、NFR-04）。クイックオープンの検索の相手。
 ///
 /// `WorkspaceSession` が 1 つ持ち、セッションの開始（監視を始めてルートを読み始めた直後）に `build()` で作り始め、
@@ -12,6 +15,8 @@ import os
 ///   その配下を読み直す。作成中に届いた変化は溜めておき、作成の後に反映する。更新は同時に 1 つだけ行う
 /// - 検索: `search(_:limit:)` は、表の写し（値型）をメインアクターの外へ渡して `FileNameSearch` で行う
 /// - 対象の規則は `FileIndexScope` の 1 か所
+/// - 信頼済みの Git リポジトリでは、セッションが `listFromGit(_:)` で git の一覧に切り替える（T41。仕様 NAV-01）。
+///   その間は作業ツリーの変化を受けず、リポジトリの状態を読み直すたびに一覧を読み直して、表を丸ごと置き換える
 @MainActor
 @Observable
 public final class FileNameIndex: WorkspaceChangeReceiving {
@@ -36,12 +41,29 @@ public final class FileNameIndex: WorkspaceChangeReceiving {
     /// 中身が変わるたびに増える。UI は表示中の検索をやり直すのに使う
     public private(set) var revision: UInt64 = 0
 
+    /// 一覧の出どころ（T41）
+    public enum Source: Sendable, Hashable {
+        /// ワークスペースの走査（`FileListing.walk`）と、作業ツリーの変化での更新。範囲は `scope`
+        case fileSystem
+        /// git の一覧（追跡中と、無視されていない未追跡のファイル）
+        case git
+    }
+
+    /// 一覧の出どころ
+    public private(set) var source: Source = .fileSystem
+
     @ObservationIgnored private let listing: any FileListing
     @ObservationIgnored private var table = FileNameIndexTable()
     @ObservationIgnored private var buildTask: Task<Void, Never>?
     @ObservationIgnored private var updateTask: Task<Void, Never>?
     /// まだ反映していない変化（作成中と、更新中に届いたもの）
     @ObservationIgnored private var pendingChanges = WorkspaceChangeSet()
+    /// git の一覧を読む口（`source == .git` の間）
+    @ObservationIgnored private var gitListing: GitFileListing?
+    /// 実行中の git の一覧の読み直し
+    @ObservationIgnored private var listTask: Task<Void, Never>?
+    /// 読み直しの途中で、もう 1 回読み直すよう頼まれた
+    @ObservationIgnored private var needsGitListing = false
 
     nonisolated private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.index")
 
@@ -53,6 +75,7 @@ public final class FileNameIndex: WorkspaceChangeReceiving {
     isolated deinit {
         buildTask?.cancel()
         updateTask?.cancel()
+        listTask?.cancel()
     }
 
     /// 表の写し。検索に渡す
@@ -94,16 +117,95 @@ public final class FileNameIndex: WorkspaceChangeReceiving {
         buildTask = nil
         updateTask?.cancel()
         updateTask = nil
+        listTask?.cancel()
+        listTask = nil
         pendingChanges = WorkspaceChangeSet()
+        gitListing = nil
     }
 
     /// 作成と更新が落ち着くまで待つ（テスト用）
     public func waitUntilSettled() async {
-        while let task = buildTask ?? updateTask {
+        while let task = buildTask ?? updateTask ?? listTask {
             await task.value
             if buildTask == task { buildTask = nil }
             if updateTask == task { updateTask = nil }
+            if listTask == task { listTask = nil }
         }
+    }
+
+    // MARK: - git の一覧（T41。設計 2.5）
+
+    /// git の一覧に切り替え、一覧を読み直す。セッションがリポジトリを読み込むたびに呼ぶ。
+    ///
+    /// 走査からの切り替えでは、走査の作成と更新をキャンセルし、一覧ができるまで前の中身で検索できる。
+    /// 読み直しは同時に 1 つで、途中で頼まれたら終わった後に 1 回だけ読み直す。止めた後は何もしない
+    public func listFromGit(_ list: @escaping GitFileListing) {
+        guard state != .stopped else { return }
+        gitListing = list
+        if source != .git {
+            source = .git
+            buildTask?.cancel()
+            buildTask = nil
+            updateTask?.cancel()
+            updateTask = nil
+            pendingChanges = WorkspaceChangeSet()
+            if state == .idle || state == .ready {
+                state = .building
+            }
+        }
+        needsGitListing = true
+        startGitListingIfNeeded()
+    }
+
+    /// 走査に戻す（制限モード、リポジトリでない、使えない）。表を空にして作り直す。走査のときと、止めた後は何もしない
+    public func listFromFileSystem() {
+        guard state != .stopped, source == .git else { return }
+        source = .fileSystem
+        gitListing = nil
+        needsGitListing = false
+        listTask?.cancel()
+        listTask = nil
+        table = FileNameIndexTable()
+        didChangeContents()
+        state = .idle
+        build()
+    }
+
+    private func startGitListingIfNeeded() {
+        guard source == .git, needsGitListing, listTask == nil, let gitListing else { return }
+        needsGitListing = false
+        listTask = Task { [weak self] in
+            let table: FileNameIndexTable?
+            do {
+                let paths = try await gitListing()
+                table = try await Self.makeTable(paths)
+            } catch is CancellationError {
+                return
+            } catch {
+                // 前の中身のまま。信頼の取り消しなどでは、セッションが走査に戻す
+                Self.logger.error("git の一覧を読めなかった: \(String(describing: error))")
+                table = nil
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.listTask = nil
+            if let table {
+                self.table = table
+                self.didChangeContents()
+            }
+            if self.state == .building {
+                self.state = .ready
+            }
+            self.startGitListingIfNeeded()
+        }
+    }
+
+    /// git の一覧から表を作る。メインアクターの外で動く
+    @concurrent
+    nonisolated static func makeTable(_ paths: [WorkspacePath]) async throws -> FileNameIndexTable {
+        var table = FileNameIndexTable()
+        table.insert(PreparedIndexBatch(directories: [PreparedIndexBatch.Directory(path: .root, units: [])]))
+        table.insert(try PreparedIndexBatch.make(files: paths))
+        return table
     }
 
     /// `text` に一致するファイルを、順位の高い順に `limit` 件まで返す（設計 2.5）。
@@ -115,7 +217,7 @@ public final class FileNameIndex: WorkspaceChangeReceiving {
     // MARK: - 変化（設計 3.4）
 
     public func workspaceDidChange(_ change: WorkspaceChange) {
-        guard case .workTree(let changes) = change, state == .building || state == .ready else { return }
+        guard source == .fileSystem, case .workTree(let changes) = change, state == .building || state == .ready else { return }
         pendingChanges.formUnion(changes)
         startUpdateIfNeeded()
     }

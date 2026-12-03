@@ -241,14 +241,30 @@ public struct GitRepository: GitStatusReading {
 
     // MARK: - 一覧
 
+    /// 追跡中のファイル（サブモジュールを除く）と、無視されていない未追跡ファイル（ネストしたリポジトリを除く）。
+    ///
+    /// `ls-files` の素の一覧ではサブモジュールとファイルを区別できず、`--format` は `--others` と併用できないので、
+    /// 追跡中（`-s` でモードを読む）と未追跡を分けて読む（設計 5.2）
     public func listFiles() async throws -> [RepoPath] {
-        let output = try await executor.run(GitCommand(
-            ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"],
+        let tracked = try await executor.run(GitCommand(["ls-files", "-s", "-z"], access: .read, origin: .background))
+        let untracked = try await executor.run(GitCommand(
+            ["ls-files", "-z", "--others", "--exclude-standard"],
             access: .read,
             origin: .background
         ))
         do {
-            return try GitParser.paths(output.standardOutput)
+            var seen: Set<RepoPath> = []
+            var paths: [RepoPath] = []
+            for entry in try GitParser.indexEntries(tracked.standardOutput) where entry.mode != .submodule {
+                // 競合中のパスは段ごとに出る
+                if seen.insert(entry.path).inserted {
+                    paths.append(entry.path)
+                }
+            }
+            for path in try GitParser.paths(untracked.standardOutput) where path.bytes.last != UInt8(ascii: "/") {
+                paths.append(path)
+            }
+            return paths
         } catch {
             throw GitError.parseFailed(error)
         }

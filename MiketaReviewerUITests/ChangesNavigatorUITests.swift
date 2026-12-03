@@ -4,7 +4,7 @@ import XCTest
 /// 「変更」ナビゲータ（T40。GIT-01、GIT-02、GIT-10、WS-06、WS-07。設計書 2.3）。
 ///
 /// 行はアプリが「change-<グループ>-<リポジトリのパス>」を識別子にしている。メニューを名前で探すので、英語で起動する。
-/// テストのプロセスの git は、ユーザーとシステムの設定を読まないようにして動かす（アプリも `-MiketaIsolateGitConfig YES` で同じにする）
+/// テストのプロセスの git は `UITestGit` で動かす
 final class ChangesNavigatorUITests: XCTestCase {
     /// アプリの `ChangesNavigatorViewController` の識別子
     private enum Identifier {
@@ -59,42 +59,6 @@ final class ChangesNavigatorUITests: XCTestCase {
         window.outlines.element(identifiedBy: Identifier.list).descendant(identifiedBy: "change-\(group)-\(path)")
     }
 
-    // MARK: - テストのプロセスの git
-
-    /// `arguments` を `folder` で実行し、標準出力を返す。終了コードが 0 でなければ失敗にする
-    @discardableResult
-    private func git(_ arguments: [String], in folder: URL, file: StaticString = #filePath, line: UInt = #line) throws -> String {
-        let process = Process()
-        process.executableURL = URL(filePath: "/usr/bin/git")
-        process.arguments = arguments
-        process.currentDirectoryURL = folder
-        var environment = ProcessInfo.processInfo.environment
-        environment["GIT_CONFIG_NOSYSTEM"] = "1"
-        environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
-        environment["GIT_TERMINAL_PROMPT"] = "0"
-        process.environment = environment
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0, "git \(arguments.joined(separator: " ")) failed", file: file, line: line)
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// 開くためのフォルダをリポジトリにし、`files` を最初のコミットに入れる
-    @MainActor
-    private func makeRepository(_ launch: UITestLaunch, files: [String]) throws {
-        let folder = launch.workspaceFolder
-        try git(["init", "--quiet", "--initial-branch=main"], in: folder)
-        for file in files {
-            try launch.createItem(file)
-        }
-        try git(["add", "--all"], in: folder)
-        try git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Initial"], in: folder)
-    }
-
     // MARK: - テスト
 
     /// テストのプロセスでファイルを変えると「未ステージ」に出る。「ソース管理」>「ステージ」で「ステージ済み」に移り、
@@ -102,7 +66,7 @@ final class ChangesNavigatorUITests: XCTestCase {
     @MainActor
     func testStagingMovesChangeToStaged() throws {
         let launch = try UITestLaunch(for: self)
-        try makeRepository(launch, files: ["a.txt", "b.txt"])
+        try UITestGit.makeRepository(launch, files: ["a.txt", "b.txt"])
         let app = makeApplication(launch)
         let window = launchChanges(app)
         XCTAssertTrue(window.outlines.element(identifiedBy: Identifier.list).waitForExistence(timeout: 10))
@@ -118,7 +82,7 @@ final class ChangesNavigatorUITests: XCTestCase {
 
         XCTAssertTrue(row("staged", "a.txt", in: window).waitForExistence(timeout: 10))
         XCTAssertTrue(unstaged.waitForNonExistence(timeout: 5))
-        let cached = try git(["diff", "--cached", "--name-only"], in: launch.workspaceFolder)
+        let cached = try UITestGit.run(["diff", "--cached", "--name-only"], in: launch.workspaceFolder)
         XCTAssertEqual(cached, "a.txt\n")
     }
 
@@ -137,7 +101,7 @@ final class ChangesNavigatorUITests: XCTestCase {
         // リポジトリになり、ファイルは「未追跡」に出る
         XCTAssertTrue(row("untracked", "a.txt", in: window).waitForExistence(timeout: 10))
         XCTAssertFalse(button.exists)
-        let root = try git(["rev-parse", "--show-toplevel"], in: launch.workspaceFolder)
+        let root = try UITestGit.run(["rev-parse", "--show-toplevel"], in: launch.workspaceFolder)
         XCTAssertEqual(root.trimmingCharacters(in: .newlines), launch.resolvedWorkspacePath)
     }
 
@@ -147,12 +111,12 @@ final class ChangesNavigatorUITests: XCTestCase {
     @MainActor
     func testRestrictedModeExplainsAndDoesNotRunGit() throws {
         let launch = try UITestLaunch(for: self)
-        try makeRepository(launch, files: ["a.txt"])
+        try UITestGit.makeRepository(launch, files: ["a.txt"])
         let marker = launch.rootDirectory.appending(path: "fsmonitor-ran")
         let script = launch.rootDirectory.appending(path: "fsmonitor.sh")
         try Data("#!/bin/sh\n/usr/bin/touch '\(marker.path(percentEncoded: false))'\nexit 1\n".utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path(percentEncoded: false))
-        try git(["config", "core.fsmonitor", script.path(percentEncoded: false)], in: launch.workspaceFolder)
+        try UITestGit.run(["config", "core.fsmonitor", script.path(percentEncoded: false)], in: launch.workspaceFolder)
 
         let app = makeApplication(launch, trustingWorkspaces: false)
         app.launch()

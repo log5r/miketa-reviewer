@@ -100,6 +100,28 @@
         }
       }
     },
+    "Conflict" : {
+      "comment" : "Git status of a file with a merge conflict, read by VoiceOver in the file tree",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合"
+          }
+        }
+      }
+    },
+    "Contains Changes" : {
+      "comment" : "Git status of a folder that has changed files inside, read by VoiceOver in the file tree",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更を含む"
+          }
+        }
+      }
+    },
     "Copy" : {
       "comment" : "Edit menu and file tree context menu item",
       "localizations" : {
@@ -206,6 +228,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "一般"
+          }
+        }
+      }
+    },
+    "Ignored" : {
+      "comment" : "Git status of a file Git ignores, read by VoiceOver in the file tree",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無視"
           }
         }
       }

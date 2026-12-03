@@ -640,6 +640,45 @@ public struct RepositorySnapshot: Sendable {
 - コミットと進行中の操作の入口（T37）: `commit(_:)`、`control(_:_:)` は書き込みと同じく、終わったら読み直す。`headCommitMessage()`、`mergeMessage()` は読むだけ。`initializeRepository()` は `.notRepository` のときだけホストの `initializeGitRepository` を呼び、開き直す（それ以外は `RepositoryError.notAvailable`）。
 - テストは、偽のホストと偽の `GitClient`（呼ばれた回数を数える）で行う（`WorkspaceKitTests`）。
 
+ツリーの Git 状態、サブタイトル、索引の一覧（T41。仕様 FT-03、WS-03、NAV-01）:
+
+```swift
+public enum FileGitStatus: Sendable, Hashable {   // ツリーの行に出す状態（HEAD と作業ツリーの比較）
+    case modified, added, deleted, renamed, copied, untracked, conflicted, ignored
+}
+public struct FileGitStatusMap: Sendable {        // RepositoryState から作る。読み込み済みでなければ空
+    public static let empty: FileGitStatusMap
+    public init(state: RepositoryState)
+    public func status(of path: WorkspacePath) -> FileGitStatus?   // 自身の状態。無視・未追跡のディレクトリの配下はその状態
+    public func containsChanges(_ directory: WorkspacePath) -> Bool  // 配下に変更（無視を除く）があるか
+}
+extension RepositoryState {
+    public var branchDisplayName: String?          // 読み込み済みならブランチ名。detached なら短いハッシュ（7 文字）
+}
+extension FileNameIndex {
+    public enum Source: Sendable, Hashable { case fileSystem, git }
+    public private(set) var source: Source
+    public func listFromGit(_ list: @escaping GitFileListing)   // git の一覧に切り替え、一覧を読み直す
+    public func listFromFileSystem()                            // walk に戻す（作り直す）
+}
+public typealias GitFileListing = @MainActor @Sendable () async throws -> [WorkspacePath]
+extension RepositoryModel {
+    public func listWorkspaceFiles() async throws -> [WorkspacePath]   // git の一覧のうちワークスペースの中。信頼済みで開けているときだけ
+}
+```
+
+- 行の状態の決め方（`FileGitStatusMap`）: 競合は `.conflicted`、未追跡は `.untracked`、無視は `.ignored`。追跡中のファイルは、ステージ済みか未ステージのどちらかが削除なら `.deleted`、ステージ済みが追加・名前変更・コピーならそれぞれ `.added`・`.renamed`・`.copied`、それ以外（変更、種類の変更）は `.modified` にする。ツリーは HEAD に対する作業ツリーの状態を示し、ステージしたかどうかは「変更」ナビゲータで示す（VS Code のエクスプローラと同じ）。末尾が `/` の項目（無視したディレクトリ、未追跡のネストしたリポジトリ）は、そのディレクトリと配下をその状態にする。ワークスペースの外のパスは捨てる。名前変更の元のパスはツリーにないので持たない。
+- フォルダの行: 配下に変更（無視を除く）があれば、名前の右に点（●、`secondaryLabelColor`）を出し、読み上げの値を「変更を含む」にする。色や文字は付けない（Xcode のプロジェクトナビゲータに倣う。フォルダ自身の状態と区別するため）。無視したフォルダは淡色にする。
+- ファイルの行: 名前の右端に状態の文字（M、A、D、R、C、?、U）を出し、文字と名前に色を付ける（変更・名前変更・コピーは `systemOrange`、追加・未追跡は `systemGreen`、削除・競合は `systemRed`）。色だけに頼らず、文字と読み上げでも示す（NFR-09）。無視は文字を出さず、名前を `secondaryLabelColor`（淡色）にする。選択した行（強調の背景）では、名前と文字を標準の色に戻す（白い文字）。
+- 読み上げ: 名前の文字の要素（行の識別子を付けている要素。上の「アクセシビリティ」）のラベルを名前、値を状態の言葉（「変更」「追加」…「無視」「変更を含む」）にする。状態がなければ値は空。UI テストはこの値で確かめる。
+- 更新: ナビゲータが `Observations { session.repository.state }` で受け、`FileGitStatusMap` を作り直して、見えている行のセルだけを直接直す（行を作り直さない。名前の編集を止めない）。見えていない行は表示するときに付ける。
+- サブタイトル（WS-03）: ウィンドウのコントローラが `Observations { session.repository.state.branchDisplayName }` で受け、`window.subtitle` に入れる。リポジトリでない、制限モード、使えない、読み込み中は空にする。読み直しの間は前の値のまま（状態は読み込み済みのまま）。
+- 索引の一覧（NAV-01）: セッションが `Observations { repository.state }` を受け、読み込み済みになるたび（読み直しのたび）に `fileIndex.listFromGit { repository.listWorkspaceFiles() }` を呼ぶ。読み込み済み以外（制限モード、リポジトリでない、使えない、未確認）になったら `listFromFileSystem()` を呼ぶ。読み込み中は何もしない。制限モードでは索引から git を実行しない（一覧の口も `RepositoryModel` の信頼の確認を通る）。
+  - git の一覧の間は、索引は作業ツリーの変化（`workspaceDidChange`）を受けず、リポジトリの読み直しのたびに一覧を読み直す。読み直しは同時に 1 つで、途中の要求は終わった後に 1 回にまとめる。一覧から表をメインアクターの外で作り、できたら丸ごと置き換える（それまでは前の中身で検索できる）。一覧に失敗したら前の中身のまま。
+  - 切り替えたときは、走査の作成と更新をキャンセルし、一覧ができるまで前の中身を残す。`listFromFileSystem()` は表を空にして walk で作り直す。
+  - git の一覧（`GitRepository.listFiles()`）: `ls-files -s -z`（追跡中。サブモジュールのモード 160000 を除き、競合の段の重複を除く）と `ls-files -z --others --exclude-standard`（無視されていない未追跡。末尾が `/` のネストしたリポジトリを除く）の 2 回にする。`--format` は `--others` と併用できず、`ls-files` の素の一覧ではサブモジュールとファイルを区別できないためである。
+  - 範囲は git に任せ、`FileIndexScope` の固定の除外（`node_modules` など）は使わない（追跡している `node_modules` の中のファイルは入る）。シンボリックリンクは、git が追跡していれば、指す先を見ずに入れる。
+
 開いている文書の一覧（T11。仕様 ED-01、ED-06、ED-10、FT-01、WS-05）:
 
 ```swift
@@ -887,7 +926,7 @@ public struct FileNameMatch: Sendable, Hashable, Identifiable {
 - 対象は通常のファイルと、ファイルを指すシンボリックリンク（`FileKind.file`、`.symbolicLink` で解決先が `.file`）。ドットファイル（`.env`、`.github/` の中など）は入れる。
 - どの階層でも、`.git`、`node_modules`、`.build`、`DerivedData` という名前のディレクトリには入らない（`walk` の `skippingDirectoriesNamed` に渡す）。同じ名前のファイル（ワークツリーの `.git` ファイルなど）は入れる。
 - シンボリックリンクは `walk` に従ってたどらない（3.5）。ディレクトリへのリンクの中身は入らず、循環もしない。
-- 範囲の規則はこの型の 1 か所に置く。フェーズ 2 で git のワークツリーでは `git ls-files` の一覧に切り替えるときは、一覧の取り方（`walk` の代わり）と範囲の判定をこの型の側で差し替え、保存と検索は変えない。
+- 範囲の規則はこの型の 1 か所に置く。信頼済みの Git リポジトリでは git の一覧に切り替え、一覧の取り方（`walk` の代わり）だけを変え、保存と検索は変えない（T41。上の「ツリーの Git 状態、サブタイトル、索引の一覧」）。
 
 作り方と更新:
 
@@ -1783,7 +1822,7 @@ public struct GitRepository: GitStatusReading {
   - `missing`（そのパスがない、リビジョンがない、最初のコミットの前の HEAD）と、blob でないもの（ディレクトリ、サブモジュール）は nil を返す。
   - 作業ツリーと比べる側は `.workingTree`、インデックス対 HEAD は `.stored` で取る。そうしないと、`core.autocrlf` のリポジトリで全行が改行コードの差として出る。5.3 の手順 1（作業ツリー側の内容は `--path` 付きで書いて git の変換を通す）と対になる。
   - `--filters` は smudge のフィルタも通す。Git LFS のファイルでは `git-lfs` が実体を取りに行きうる。DF-17 の LFS の扱い（ポインタを見せる）は T43 で決める。
-- git の一覧（NAV-01）: 作業ツリーの根で `ls-files -z --cached --others --exclude-standard --deduplicate` を実行する。追跡中のファイルと、無視されていない未追跡ファイルが入り、無視したファイルは入らない。競合中のパスは 1 回だけ出る。パスはリポジトリ全体のもので、ワークスペースへの絞り込みは呼び出し側（T34 のパスの変換）が行う。
+- git の一覧（NAV-01）: 作業ツリーの根で `ls-files -s -z`（追跡中）と `ls-files -z --others --exclude-standard`（無視されていない未追跡）を実行する（T41 で 1 回の `ls-files -z --cached --others --exclude-standard --deduplicate` から変更）。追跡中の項目のうちサブモジュール（モード 160000）を除き、未追跡のうち末尾が `/` の項目（ネストしたリポジトリ）を除く。無視したファイルは入らない。競合中のパスは 1 回だけ出る。パスはリポジトリ全体のもので、ワークスペースへの絞り込みは呼び出し側（T34 のパスの変換）が行う。
 - 出力を解析できないときは `GitError.parseFailed(GitParseError)` を投げる。
 - 未追跡が多いときの費用（実機、git 2.54、Apple Silicon）: 1,000 のディレクトリに 10 万の未追跡ファイルがあるリポジトリで、ファイル単位の status は中央値 103 ms（`--untracked-files=normal` なら 13 ms）、出力は 1.9 MB、`GitParser.status` の解析は 3 ms（release）だった。`ls-files` の一覧は 91 ms だった。
 - 使うオプションの一部（`cat-file` の `-z`）は git 2.38 以降にある。`locateGit` が 2.38 より古い git を断る（4.4 の版の検査）。
@@ -2824,6 +2863,7 @@ struct SyntaxTheme {
 - 行内差分（`InlineDiffPerformanceTests`、T28）は、1 万行のコード風の行の分割（上限は仕様 10.4 の 18.6 ミリ秒の 3 倍）、1 万行の変更ブロックの比較、上限の長さの 1 行の比較（8.2）を測る。比較は仕様に計測値がないので、T28 でそのテストを単独で動かした値（5 回の中央値）の約 3 倍を上限にする。ブロックは、30% の行で単語を変えたもの（計測値は単語単位 46 ミリ秒、文字単位 163 ミリ秒。上限 150 と 500）と、互いに無関係な行のもの（360 と 793。上限 1,100 と 2,400）の 2 つ。上限の長さの 1 行は文字単位で 3.9 ミリ秒（上限 12）。無関係なブロックが遅いのは Myers が計算量の上限まで探すためで、行内差分は表示中のブロックだけを裏で計算し、キャンセルできるので、この値を受け入れる。
 - 行モデルの組み立て（`DiffRowPerformanceTests`、T29）は、1 万行と 10 万行の 30% 変更の差分から、文脈 3 行とすべて展開の 2 つの状態で、並列とインラインの行を組み立てる時間を測る。仕様に計測値がないので、上限は NFR-02 から決める。展開のクリックと表示の切り替えのたびにメインアクターで組み立て直すので、1 万行は 60 Hz の 1 フレームの半分の 8 ミリ秒、10 万行はその 10 倍の 80 ミリ秒にする。T29 の計測値は、10 万行・すべて展開で 0.4 ミリ秒だった。
 - スナップショットの記録（`SnapshotPerformanceTests`、T36）は、`LargeWorkspace` の 10 万ファイルをコミットしたリポジトリで、10 ファイルの変更と 10 ファイルの未追跡があるときの `pre-discard` の記録を測る。上限は仕様 10.7 の実測（0.24 秒）の 3 倍の 720 ミリ秒。T36 の計測値は 389 ミリ秒だった（仕様 10.7 の手順より、未追跡の一覧、HEAD の解決、連番の読み取りの git 実行が多い）。
+- git の一覧からの索引（`GitFileIndexPerformanceTests`、T41。NAV-01）は、`LargeWorkspace` の 10 万ファイルをコミットしたリポジトリ（`node_modules` は `.gitignore` で無視する）で、`ls-files` の 2 回の読み取り、ワークスペースのパスへの変換、表の作成までを測る。上限は走査からの作成と同じ 3 秒にする（実測は 562 ミリ秒。release、git 2.54、Apple Silicon）。
 - `PerformanceTests` の各スイートは Swift Testing の既定で並行して走るので、計測値はほかのスイートと CPU と I/O を取り合った値になる（上限に余裕を持たせる理由の 1 つ）。
 
 ### 10.4 実行コマンド
