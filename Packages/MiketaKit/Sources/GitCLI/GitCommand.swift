@@ -70,6 +70,9 @@ public enum GitError: Error, Sendable, Hashable {
     case gitNotFound(URL?)
     /// 手動指定のパスが実行できない、または手動指定のシムを確かめられない
     case gitNotRunnable(URL)
+    /// 最低版（`GitVersion.minimum`）より古い、または版を確かめられない（仕様 SET-05）。
+    /// version は `--version` の行。取れなければ nil
+    case gitUnsupported(URL, version: String?)
     /// 成功とみなさない終了コードか、シグナルで終わった
     case commandFailed(CommandRecord)
     /// 起動の失敗、タイムアウト、出力の上限

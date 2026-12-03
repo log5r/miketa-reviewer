@@ -10,6 +10,7 @@ struct GitLocatingTests {
     /// 一時ディレクトリに、空の PATH の項目、偽のシム、偽の xcode-select を置く
     func withFakeTools<T>(
         xcodeSelectSucceeds: Bool,
+        versionOutput: String = "echo 'git version 2.54.0'",
         _ body: (_ locator: ExecutableLocator, _ shim: URL, _ shimRan: URL, _ emptyPath: URL) async throws -> T
     ) async throws -> T {
         try await TemporaryRepository.with(initialCommit: false) { repository in
@@ -18,7 +19,7 @@ struct GitLocatingTests {
             let shimRan = repository.root.appending(path: "shim-ran")
             let shim = try repository.writeExecutable(
                 "git-shim",
-                "#!/bin/sh\ntouch '\(shimRan.path(percentEncoded: false))'\necho 'git version 0.0.0'\n"
+                "#!/bin/sh\n/usr/bin/touch '\(shimRan.path(percentEncoded: false))'\n\(versionOutput)\n"
             )
             let developer = repository.root.appending(path: "Developer", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: developer, withIntermediateDirectories: true)
@@ -79,7 +80,7 @@ struct GitLocatingTests {
     }
 
     @Test func verifiedShimIsUsed() async throws {
-        try await withFakeTools(xcodeSelectSucceeds: true) { locator, shim, _, empty in
+        try await withFakeTools(xcodeSelectSucceeds: true) { locator, shim, shimRan, empty in
             let located = try await GitRepositoryExecutor.locateGit(
                 override: nil,
                 environment: ProcessEnvironment(["PATH": empty.path(percentEncoded: false)]),
@@ -87,7 +88,43 @@ struct GitLocatingTests {
             )
             #expect(located.url == shim)
             #expect(located.source == .commandLineToolsShim)
-            #expect(located.version == "git version 0.0.0")
+            #expect(located.version == "git version 2.54.0")
+            // 印のファイルが書かれる（シムを実行しないことを確かめるテストの前提）
+            #expect(FileManager.default.fileExists(atPath: shimRan.path(percentEncoded: false)))
+        }
+    }
+
+    @Test(arguments: [
+        ("echo 'git version 2.30.9'", "git version 2.30.9" as String?),
+        ("echo 'git version 1.9.5'", "git version 1.9.5"),
+        // 版を読めない、取れない git も断る
+        ("echo 'hub version 2.14.2'", "hub version 2.14.2"),
+        ("exit 1", nil),
+        (":", nil),
+    ])
+    func gitThatIsTooOldOrUnknownIsUnsupported(versionOutput: String, line: String?) async throws {
+        try await withFakeTools(xcodeSelectSucceeds: true, versionOutput: versionOutput) { locator, shim, _, empty in
+            for override in [nil, shim] {
+                let error = await gitError {
+                    _ = try await GitRepositoryExecutor.locateGit(
+                        override: override,
+                        environment: ProcessEnvironment(["PATH": empty.path(percentEncoded: false)]),
+                        locator: locator
+                    )
+                }
+                #expect(error == .gitUnsupported(shim, version: line))
+            }
+        }
+    }
+
+    @Test func minimumVersionIsAccepted() async throws {
+        try await withFakeTools(xcodeSelectSucceeds: true, versionOutput: "echo 'git version 2.31.0'") { locator, shim, _, empty in
+            let located = try await GitRepositoryExecutor.locateGit(
+                override: shim,
+                environment: ProcessEnvironment(["PATH": empty.path(percentEncoded: false)]),
+                locator: locator
+            )
+            #expect(located.url == shim)
         }
     }
 

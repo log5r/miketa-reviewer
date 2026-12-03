@@ -1404,6 +1404,7 @@ public actor GitRepositoryExecutor {
 public enum GitError: Error, Sendable, Hashable {
     case gitNotFound(URL?)          // nil は PATH にもシムにもない（シムを確かめられないときを含む）。URL は手動指定のパスがない
     case gitNotRunnable(URL)        // 手動指定のパスが実行できない、手動指定のシムを確かめられない
+    case gitUnsupported(URL, version: String?)   // 最低版（2.31）より古い、または版を確かめられない。version は --version の行
     case commandFailed(CommandRecord)                 // acceptedExitCodes 以外の終了、シグナルでの終了
     case processFailed(ProcessError, CommandRecord)   // 起動の失敗、タイムアウト、出力の上限
     case parseFailed(GitParseError)                   // 出力を解析できない（T33）
@@ -1414,6 +1415,18 @@ public enum GitError: Error, Sendable, Hashable {
 - `index.lock` のやり直し: 終了コードが 0 以外で、標準エラーに `index.lock': File exists` を含むとき、`indexLockRetryInterval` だけ待ってやり直す。`indexLockRetryCount` 回やり直しても同じなら、最後の実行の `commandFailed` を投げる。ロックを取れずに失敗した git はインデックスを変えていないので、`write` でもやり直してよい。`read` にも同じ扱いをする。
 - Task のキャンセルは、`ProcessRunning` がプロセスグループを終了して `CancellationError` を投げる（4.1）。`GitRepositoryExecutor` は `CancellationError` をそのまま投げ、`GitError` にしない（9 章）。
 - 探索の対応: `ExecutableLocator.locate` が nil を返したら `gitNotFound(nil)`、手動指定の `ProcessError.executableNotFound(url)` は `gitNotFound(url)`、`.executableNotRunnable(url)` は `gitNotRunnable(url)` にする。
+- 版の検査（仕様 SET-05。2026-12-03 に決定）: 見つけた git の `--version` の行を `GitVersion` にし、`GitVersion.minimum`（2.31.0）より古ければ `gitUnsupported(url, version:)` を投げる。版を取れない、または解釈できないときも、使えることを確かめられないので `gitUnsupported` にする（`version` は取れた行か nil）。2.31 は、`GitCLI` が使うオプションのうち最も新しいもの（`rev-parse --path-format`、`ls-files --deduplicate`）が入った版である。使うオプションを足すときは、最低版を見直す。
+
+```swift
+public struct GitVersion: Sendable, Hashable, Comparable, CustomStringConvertible {
+    public var major, minor, patch: Int
+    public init(major: Int, minor: Int, patch: Int = 0)
+    /// `git version 2.54.0 (Apple Git-157)`、`git version 2.45.2.windows.1`、`git version 2.31.0.rc1` など。
+    /// `git version ` の後の、ドットで区切った先頭の数字（2 つか 3 つ）を読む。読めなければ nil
+    public init?(versionLine: String)
+    public static let minimum: GitVersion   // 2.31.0
+}
+```
 - ログのカテゴリは `GitCLI.exec` にする。開始と終了、終了の状態、所要時間、やり直しを記録する。引数とパスは private のままにする。
 
 ### 4.5 実行したコマンドの記録（GIT-24）
@@ -1617,7 +1630,7 @@ public struct GitRepository: GitStatusReading {
 - git の一覧（NAV-01）: 作業ツリーの根で `ls-files -z --cached --others --exclude-standard --deduplicate` を実行する。追跡中のファイルと、無視されていない未追跡ファイルが入り、無視したファイルは入らない。競合中のパスは 1 回だけ出る。パスはリポジトリ全体のもので、ワークスペースへの絞り込みは呼び出し側（T34 のパスの変換）が行う。
 - 出力を解析できないときは `GitError.parseFailed(GitParseError)` を投げる。
 - 未追跡が多いときの費用（実機、git 2.54、Apple Silicon）: 1,000 のディレクトリに 10 万の未追跡ファイルがあるリポジトリで、ファイル単位の status は中央値 103 ms（`--untracked-files=normal` なら 13 ms）、出力は 1.9 MB、`GitParser.status` の解析は 3 ms（release）だった。`ls-files` の一覧は 91 ms だった。
-- 使うオプションの一部（`rev-parse --path-format`、`ls-files --deduplicate`）は git 2.31 以降にある。git の最低版の検査は作っていない（11 章）。
+- 使うオプションの一部（`rev-parse --path-format`、`ls-files --deduplicate`）は git 2.31 以降にある。`locateGit` が 2.31 より古い git を断る（4.4 の版の検査）。
 
 ### 5.3 インデックスへの書き込み（blob 方式）
 
@@ -2653,7 +2666,6 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | nu と fish のシェル環境（4.2） | 開発機に nu と fish がなく、表の引数で実際に取得できるかを確かめていない。nu の `-e` と標準入力が `/dev/null` の組み合わせ、nu と fish から起動した子プロセスに記述子 63 が渡るか | 未確認。自動のテストは偽のシェルで引数だけを確かめる |
 | 折り返しの設定の変更と、個別に切り替えたエディタ（8.1） | 表示メニューの「行を折り返す」で切り替えたエディタを、設定の折り返しを変えたときにどうするか（仕様に定めがない） | 暫定で、切り替えたエディタは閉じるまで自分の状態を保つ（開発者に確認）。案は、設定を変えたら個別の切り替えを捨てて設定に揃える |
 | 等幅でないフォント（2.3） | 標準のフォントパネルでは等幅でないフォントも選べる（SET-03 は「フォント」とだけ定める） | 暫定で、選んだフォントをそのまま使う（ターミナルと同じ。開発者に確認）。案は、等幅でないフォントを受け付けない、等幅フォントだけのポップアップにする |
-| git の最低版（5.2） | `GitCLI` は git 2.31 以降のオプションを使う（`rev-parse --path-format`、`ls-files --deduplicate`）。仕様は git の最低版も、古い git での扱いも定めない（AG-22 はエージェントの CLI だけ） | 検査していない（開発者に確認）。古い git では該当のコマンドが失敗し、GIT-08 のエラーになる。案は、`ExecutableLocator` の版で 2.31 未満を「git が使えない」とし、理由を示す |
 | `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 の「`LANG` などを補う」の値と範囲 | フェーズ 2 では補わない（2026-12-03 に決定。仕様 10.8 も直した）。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する。エージェントの CLI に要るかはフェーズ 3 で確かめる |
 
 ---

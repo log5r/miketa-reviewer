@@ -68,10 +68,10 @@ public actor GitRepositoryExecutor {
         self.configuration = configuration
     }
 
-    /// git の実行ファイルを探す（設計書 4.3）。
+    /// git の実行ファイルを探し、版を確かめる（設計書 4.3、4.4）。
     ///
     /// - Parameter override: 設定の git のパス（SET-05）
-    /// - Throws: `GitError.gitNotFound`、`.gitNotRunnable`、`CancellationError`
+    /// - Throws: `GitError.gitNotFound`、`.gitNotRunnable`、`.gitUnsupported`、`CancellationError`
     public static func locateGit(
         override: URL?,
         environment: ProcessEnvironment,
@@ -93,6 +93,13 @@ public actor GitRepositoryExecutor {
         guard let located else {
             logger.error("git was not found")
             throw GitError.gitNotFound(nil)
+        }
+        // 版を確かめられない git も、使えることを確かめられないので断る
+        guard let line = located.version, let version = GitVersion(versionLine: line), version >= .minimum else {
+            logger.error(
+                "git is older than \(GitVersion.minimum, privacy: .public) or its version is unknown: \(located.version ?? "none", privacy: .public)"
+            )
+            throw GitError.gitUnsupported(located.url, version: located.version)
         }
         return located
     }
