@@ -4,7 +4,8 @@ import XCTest
 /// エディタのタブ（ED-01、ED-06、ED-10、WS-05。設計書 2.3、7.2、8.1）。
 ///
 /// タブバーはアプリが役割 `tabGroup`（識別子 `editor-tab-bar`）、タブは役割 `radioButton`（識別子 `editor-tab:<相対パス>`、
-/// 値は選択中なら 1）にしている。テキストビューの識別子は `code-text-view`。メニューを名前で探すので、英語で起動する。
+/// 値は選択中なら 1）にしている。XCUITest は `tabGroup` の中の `radioButton` を種類 `.tab` として返し、値は数の 1 と 0 になる。
+/// テキストビューの識別子は `code-text-view`。メニューを名前で探すので、英語で起動する。
 final class EditorTabsUITests: XCTestCase {
     /// アプリの `FileNavigatorViewController.outlineAccessibilityIdentifier`
     private static let outlineIdentifier = "file-tree"
@@ -60,9 +61,17 @@ final class EditorTabsUITests: XCTestCase {
         tabBar(in: window).descendants(matching: .any).matching(identifier: "editor-tab:\(path)").firstMatch
     }
 
+    /// タブの数（XCUITest は `tabGroup` の中の `radioButton` を `.tab` として返す）
     @MainActor
     private func tabCount(in window: XCUIElement) -> Int {
-        tabBar(in: window).radioButtons.count
+        tabBar(in: window).tabs.count
+    }
+
+    /// タブが選択中になるまで待つ（値は数の 1）
+    @MainActor
+    private func waitUntilSelected(_ tab: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 1"), object: tab)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
     /// 選択中のタブのテキストビュー（選択中でないタブのビューは階層に入らない）
@@ -144,7 +153,7 @@ final class EditorTabsUITests: XCTestCase {
         // ⌘↓ はタブを開かない（タブは 2 つのまま）
         XCTAssertEqual(tabCount(in: window), 2)
         tab("a.txt", in: window).click()
-        XCTAssertTrue(waitForValue(of: tab("a.txt", in: window), toBe: "1"))
+        XCTAssertTrue(waitUntilSelected(tab("a.txt", in: window)))
         quit(app)
 
         let saved = try String(contentsOf: try XCTUnwrap(launch.savedWindowStateFiles.first), encoding: .utf8)
@@ -154,7 +163,7 @@ final class EditorTabsUITests: XCTestCase {
         window = launchWindow(app)
         XCTAssertTrue(tab("a.txt", in: window).waitForExistence(timeout: 5))
         XCTAssertTrue(tab("b.txt", in: window).exists)
-        XCTAssertTrue(waitForValue(of: tab("a.txt", in: window), toBe: "1"))
+        XCTAssertTrue(waitUntilSelected(tab("a.txt", in: window)))
         XCTAssertTrue(waitForValue(of: textView(in: window), toBe: "alpha"))
 
         // 選び直したタブでは、保存したカーソルの位置（文末）に打てる
