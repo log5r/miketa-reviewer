@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# 同じブランチや PR で新しい実行が始まったら、古い実行を止める
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # ランナーの既定は Xcode 27.1。swift-tools-version 6.4 と macOS 27.2 SDK のために 27.2 を使う
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  build-macos:
+    name: macOS 版のビルド
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Xcode の版を表示
+        run: xcodebuild -version
+
+      - name: ビルド
+        run: >-
+          xcodebuild build
+          -project MiketaReviewer.xcodeproj
+          -scheme MiketaReviewer
+          -destination 'platform=macOS'
+          -onlyUsePackageVersionsFromResolvedFile
+          CODE_SIGNING_ALLOWED=NO
+
+  test-package:
+    name: ユニットテスト（MiketaKit）
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Xcode の版を表示
+        run: xcodebuild -version
+
+      - name: テスト
+        run: swift test --package-path Packages/MiketaKit --force-resolved-versions
+
+  test-app:
+    name: ユニットテスト（アプリ）
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Xcode の版を表示
+        run: xcodebuild -version
+
+      - name: テスト
+        run: >-
+          xcodebuild test
+          -project MiketaReviewer.xcodeproj
+          -scheme MiketaReviewer
+          -destination 'platform=macOS'
+          -only-testing:MiketaReviewerTests
+          -onlyUsePackageVersionsFromResolvedFile
