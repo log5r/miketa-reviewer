@@ -109,15 +109,18 @@ struct LocalWorkspaceHostWatchTests {
             dir.write("after.txt")
             // FSEvents は起きた順に届けるので、after.txt が届いた時点で、流れるなら before.txt も届いている
             let after = try await eventually { collector.paths.contains(path("after.txt")) }
-            let rescanned = collector.hasRootRescan
-            let paths = collector.paths
+            let batches = collector.elements
             collector.stop()
+            func isRootRescan(_ event: FileSystemEvent) -> Bool { event.path == .root && event.scope == .subtree }
             // 届いたら、ルートの見直しと一緒でも失敗にする
-            #expect(!paths.contains(path("before.txt")))
-            if after || paths.contains(path("before.txt")) { return }
-            // after.txt が見直しに含まれて個別に届かなかった。before.txt の有無を判定できないので、やり直す
-            if rescanned { continue }
-            Issue.record("after.txt が届かない")
+            let delivered = batches.contains { $0.contains { $0.path == path("before.txt") } }
+            #expect(!delivered)
+            if delivered { return }
+            // after.txt までにルートの見直しがあれば、before.txt がそれに含まれたかもしれず、判定できないのでやり直す
+            let afterIndex = batches.firstIndex { $0.contains { $0.path == path("after.txt") } }
+            let checked = afterIndex.map { batches[...$0] } ?? batches[...]
+            if checked.contains(where: { $0.contains(where: isRootRescan) }) { continue }
+            #expect(after)
             return
         }
         Issue.record("ルートの見直しが混ざらない試行を作れない")
@@ -171,24 +174,26 @@ struct LocalWorkspaceHostWatchTests {
             }
         }
 
-        /// 目印を書き、目印そのもの（.item）を含む出力が届くまで待って、その出力の直後の位置を返す。FSEvents は起きた順に届け、
-        /// 変化の流れは作業ツリーの変化より前に記録した .repository を先に流すので（設計 3.5）、その位置までに、目印より前の
-        /// 操作による通知はすべて届いている。区間の端は件数の読み直しではなく目印の出力で決める（後から届いた出力を含めない）。
-        /// 出力ごとに調べ、目印が同じ出力のルートの見直しに吸収されていたら区切りにならないので、新しい目印を書き直す
+        /// 目印を書き、目印そのもの（.item）を含む出力が届くまで待って、その出力の直後の位置と、変化の流れに入る前の通知で
+        /// 目印を含むものの直後の位置を返す。FSEvents は起きた順に届け、変化の流れは作業ツリーの変化より前に記録した
+        /// .repository を先に流すので（設計 3.5）、入る前の目印までの通知による出力は、出力の目印までに出ている。区間の端は
+        /// 件数の読み直しではなく目印で決める（後から届いたものを含めない）。出力ごとに調べ、目印が同じ出力のルートの見直しに
+        /// 吸収されていたら区切りにならないので、新しい目印を書き直す
         var markerCount = 0
-        func settle() async throws -> Int {
+        func settle() async throws -> (output: Int, input: Int) {
             for _ in 0..<5 {
                 markerCount += 1
-                let marker = "marker\(markerCount).txt"
+                let marker = path("marker\(markerCount).txt")
                 let from = collector.elements.count
-                dir.write(marker)
+                let inputFrom = recorder.batches.count
+                dir.write(marker.description)
                 var boundary: Int?
                 var absorbed = false
                 _ = try await eventually {
                     let elements = collector.elements
                     for index in from..<elements.count {
                         guard case .workTree(let set) = elements[index] else { continue }
-                        if set.items.contains(path(marker)) {
+                        if set.items.contains(marker) {
                             boundary = index + 1
                             return true
                         }
@@ -196,30 +201,36 @@ struct LocalWorkspaceHostWatchTests {
                     }
                     return absorbed
                 }
-                if let boundary { return boundary }
+                guard let boundary else { continue }
+                let batches = recorder.batches
+                guard let inputIndex = batches.indices.dropFirst(inputFrom).first(where: { batches[$0].contains { $0.path == marker } }) else {
+                    Issue.record("出力に出た目印が、入る前の通知に見当たらない")
+                    return (boundary, batches.count)
+                }
+                return (boundary, inputIndex + 1)
             }
             Issue.record("区切りの目印が届かない")
-            return collector.elements.count
+            return (collector.elements.count, recorder.batches.count)
         }
         /// 変化の流れに入る前の通知に、名前ごとの分類を確かめられないもの（ルートの見直し、FSEvents がまとめた `.git` 自体の
         /// 通知）があったか。`.git` 自体の通知は、有効な Git のファイルを含むので正しく .repository になる
-        func hasAmbiguousInput(sinceBatch start: Int) -> Bool {
-            recorder.batches.dropFirst(start).joined().contains { event in
+        func hasAmbiguousInput(in range: Range<Int>) -> Bool {
+            recorder.batches[range].joined().contains { event in
                 (event.path == .root && event.scope == .subtree) || event.path == path(".git")
             }
         }
-        /// `operation` の通知を、目印で閉じた区間で受ける。分類を確かめられない入力が混ざった試行は合否に使わず、やり直す
-        /// （入力は区間の後に届いたものも含めて見るので、やり直しが増えることはあっても、混ざった試行を見逃すことはない）
+        /// `operation` の通知を、目印で閉じた区間で受ける。作業ツリーに .git のパスが出たら、どの試行でも失敗にする。
+        /// .repository の出どころを確かめられない入力が混ざった試行は合否に使わず、やり直す
         func receiveInSegment(_ operation: (Int) throws -> Void) async throws -> Range<Int>? {
-            var start = try await settle()
+            var (start, inputStart) = try await settle()
             for attempt in 0..<3 {
-                let inputStart = recorder.batches.count
                 try operation(attempt)
-                let end = try await settle()
-                if !hasRootRescan(in: start..<end), !hasAmbiguousInput(sinceBatch: inputStart) { return start..<end }
-                start = end
+                let (end, inputEnd) = try await settle()
+                #expect(hasNoGitPaths(in: start..<end))
+                if !hasRootRescan(in: start..<end), !hasAmbiguousInput(in: inputStart..<inputEnd) { return start..<end }
+                (start, inputStart) = (end, inputEnd)
             }
-            Issue.record("ルートの見直しが混ざらない区間を作れない")
+            Issue.record("分類を確かめられる区間を作れない")
             return nil
         }
 
