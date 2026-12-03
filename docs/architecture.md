@@ -1348,7 +1348,7 @@ public protocol GitStatusReading: Sendable {
 }
 public protocol GitIndexWriting: Sendable {
     func stage(_ paths: [RepoPath]) async throws; func unstage(_ paths: [RepoPath]) async throws
-    func writeIndexEntry(_ entry: IndexEdit.Result, expected: ObjectID?) async throws   // blob 方式（5.3）
+    func writeIndexEntry(_ entry: IndexEdit.Result, path: RepoPath, expected: ObjectID?) async throws   // blob 方式（5.3）
     func discard(_ request: DiscardRequest) async throws
 }
 // GitCommitting、GitBranching、GitRemoteOperating も同じ形。fetch / pull / push は進捗の AsyncThrowingStream を返す
@@ -2118,6 +2118,34 @@ public struct DiffExpansions: Sendable, Hashable {
 - 末尾の改行: `DiffText.endsWithLineBreak` が偽の側の最後の行の番号を `oldLineWithoutBreak` と `newLineWithoutBreak` に入れる。行の内容が同じで末尾の改行だけが違えば、その行は変更になる（バイト列で比べるため）ので、印がないと違いが見えない。
 - 組み立ては同期の関数で、メインアクターで呼ぶ（展開のクリックと表示の切り替えの直後に組み立て直すため）。速さは 10.3。
 
+選択からの新しい内容（T30。仕様 DF-15、NFR-14、5.3）:
+
+```swift
+public enum IndexEdit {
+    public struct Selection: Sendable, Hashable {   // 選んだ変更の行（0 始まり）。変更でない行は無視する
+        public var old: Set<Int>
+        public var new: Set<Int>
+        public init(old: Set<Int> = [], new: Set<Int> = [])
+        public init(changes: some Sequence<LineChange>)            // ハンク単位
+        public init(rows: some Sequence<DiffRow>, in diff: LineDiff) // 差分ビューアで選んだ行（並列でもインラインでも）
+    }
+    public enum Origin: Sendable, Hashable { case workingTree, repository }   // blob の書き方を決める（5.3 の 1）
+    public struct Result: Sendable, Hashable {
+        public var bytes: [UInt8]
+        public var origin: Origin
+    }
+    public static func stage(_ diff: FileDiff, selection: Selection) -> Result     // インデックス → 作業ツリー
+    public static func unstage(_ diff: FileDiff, selection: Selection) -> Result   // HEAD → インデックス
+    public static func discard(_ diff: FileDiff, selection: Selection) -> [UInt8]  // インデックス → 作業ツリー
+}
+```
+
+- 3 つとも、旧側に選んだ変更の行だけを当てた内容を、行のバイト列をつないで作る（git には触れない。書き込みは T35 と T36）。ステージは選んだ行を当て、アンステージと破棄は選ばなかった変更の行を当てる（選んだ行を元に戻す）。ステージの結果は作業ツリー側の内容として `.workingTree`、アンステージの結果は `.repository` で書く（5.3 の 1）。
+- 当て方: 変更のない行はそのまま残す。変更の中では、旧側と新側の k 番目の行を順に見て、旧側の行は当てないなら残し、新側の行は当てるなら加える（同じ k では旧側の行を先に置く）。並列表示の 1 行を選ぶと、その行の左右がちょうど入れ替わる。選び方は行の番号の集合なので、並列とインラインのどちらで選んでも、同じ行を選べば同じ結果になる。
+- 末尾の改行: 改行で終わらない行（どちらの側でも最後の行だけ）の後に行を続けるときは、間に改行を入れる。改行は、それまでに出した行の最後の改行と同じもの、なければ新側、旧側の最初の改行、どれもなければ LF（単位に合わせた 2 バイト）にする。パッチ方式で内容が壊れた例（仕様 10.4。改行のない行を残して後続の追加だけを選ぶ）は、これで `a\nb\nc\n` になる。全部選んだときと何も選ばないときは、改行を入れる場面がないので、新側と旧側のバイト列にそのまま一致する。
+- 行のバイト列をそのまま使うので、エンコーディングと改行コードは行ごとに保たれる。BOM は 1 行目に含まれるので、1 行目の削除だけを選ぶと BOM も消える（既知の限界）。
+- 両側の `DiffText.unit` は同じでなければならない（前提条件）。
+
 ### 8.3 ハイライタの共有
 
 `SyntaxKit` の公開 API の骨子は次のとおり。位置と範囲は、すべて UTF-16 単位の `Int` と `Range<Int>` にする（8.1 と同じ）。
@@ -2333,6 +2361,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 |---|---|---|
 | DF-10 の方式 | 差分ビュー内で編集する方法 | 未決。案は、ハンクの範囲にエディタを一時的に重ねる方式と、エディタのタブで開く方式 |
 | バンドル ID とチーム ID | 現在は仮の値 | 公開配布の前に正式な値へ変える。ログのサブシステム、TCC の許可、Sparkle が依存する |
+| 行単位のステージの並び（8.2） | 仕様 DF-15 は選択行単位のステージを定めるが、変更の中で一部の行だけを選んだときの行の並び（残す旧側の行と加える新側の行の順）を定めない | 暫定で、旧側と新側の k 番目の行を順に見て旧側を先に置く（並列表示の 1 行を選ぶとその行だけが入れ替わる）。git gui は残す旧側の行をすべて先に置く。開発者に確認 |
 | 差分の段階的な展開の行数（8.2） | 仕様 DF-04 は「上へ／下へ／すべて」の展開を定めるが、1 回に見せる行数を定めない | 暫定で 20 行（GitHub と同じ）。`DiffExpansions.defaultStep` の 1 か所に置く |
 | 行内差分の単語の分割（8.2） | 仕様 10.4 の単語の規則は ASCII の英数字と `_`、空白、漢字・かな、記号だけを定め、ASCII でない英字と数字（é、キリル文字、ハングルなど）の扱いがない | 暫定で、ASCII の英数字と同じく連続を 1 つの単語にする（開発者に確認） |
 | 差分の打ち切りの値（8.2） | 全体の時間切れと Myers の計算量の上限の値。仕様 10.4 は手順だけを定める | 暫定で時間切れ 5 秒（VS Code と同じ）、計算量の上限 1024（性能テストで決めた。開発者に確認）。`LineDiffOptions` で変えられる |
