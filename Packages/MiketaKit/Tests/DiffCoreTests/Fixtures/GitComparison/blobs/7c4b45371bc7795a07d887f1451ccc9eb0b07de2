@@ -1,0 +1,380 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "“%@” couldn’t be opened." : {
+      "comment" : "Alert title when a folder couldn't be opened. The argument is the folder or file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を開けませんでした。"
+          }
+        }
+      }
+    },
+    "About %@" : {
+      "comment" : "App menu item. The argument is the app name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ について"
+          }
+        }
+      }
+    },
+    "Bring All to Front" : {
+      "comment" : "Window menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてを手前に移動"
+          }
+        }
+      }
+    },
+    "Close" : {
+      "comment" : "File menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閉じる"
+          }
+        }
+      }
+    },
+    "Copy" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー"
+          }
+        }
+      }
+    },
+    "Cut" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カット"
+          }
+        }
+      }
+    },
+    "Delete" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除"
+          }
+        }
+      }
+    },
+    "Edit" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集"
+          }
+        }
+      }
+    },
+    "Editor" : {
+      "comment" : "Accessibility label of the center area of the window",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エディタ"
+          }
+        }
+      }
+    },
+    "Enter Full Screen" : {
+      "comment" : "View menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フルスクリーンにする"
+          }
+        }
+      }
+    },
+    "File" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル"
+          }
+        }
+      }
+    },
+    "Files" : {
+      "comment" : "Name of the navigator that shows the file tree",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル"
+          }
+        }
+      }
+    },
+    "Help" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ヘルプ"
+          }
+        }
+      }
+    },
+    "Hide %@" : {
+      "comment" : "App menu item. The argument is the app name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を隠す"
+          }
+        }
+      }
+    },
+    "Hide Others" : {
+      "comment" : "App menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかを隠す"
+          }
+        }
+      }
+    },
+    "Minimize" : {
+      "comment" : "Window menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "しまう"
+          }
+        }
+      }
+    },
+    "Navigator" : {
+      "comment" : "Accessibility label of the left sidebar area",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ナビゲータ"
+          }
+        }
+      }
+    },
+    "No File Open" : {
+      "comment" : "Shown in the center of the window when no file is open",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開いているファイルはありません"
+          }
+        }
+      }
+    },
+    "Only folders can be opened. To open a file, open the folder that contains it." : {
+      "comment" : "Alert detail when a file was given instead of a folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開けるのはフォルダだけです。ファイルを開くには、そのファイルを含むフォルダを開いてください。"
+          }
+        }
+      }
+    },
+    "Only folders on this Mac can be opened." : {
+      "comment" : "Alert detail when the URL is not a local file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開けるのは、この Mac 上のフォルダだけです。"
+          }
+        }
+      }
+    },
+    "Open…" : {
+      "comment" : "File menu item that opens a folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開く…"
+          }
+        }
+      }
+    },
+    "Paste" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペースト"
+          }
+        }
+      }
+    },
+    "Quit %@" : {
+      "comment" : "App menu item. The argument is the app name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を終了"
+          }
+        }
+      }
+    },
+    "Redo" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "やり直す"
+          }
+        }
+      }
+    },
+    "Select All" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてを選択"
+          }
+        }
+      }
+    },
+    "Services" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サービス"
+          }
+        }
+      }
+    },
+    "Show All" : {
+      "comment" : "App menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてを表示"
+          }
+        }
+      }
+    },
+    "Show Sidebar" : {
+      "comment" : "View menu item. AppKit changes it to Hide Sidebar while the sidebar is shown",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイドバーを表示"
+          }
+        }
+      }
+    },
+    "The folder doesn’t exist, or you don’t have permission to access it." : {
+      "comment" : "Alert detail when the folder is missing or inaccessible",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダが存在しないか、アクセス権がありません。"
+          }
+        }
+      }
+    },
+    "The operation couldn’t be completed." : {
+      "comment" : "Alert title for an unexpected error",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作を完了できませんでした。"
+          }
+        }
+      }
+    },
+    "Undo" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取り消す"
+          }
+        }
+      }
+    },
+    "View" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "表示"
+          }
+        }
+      }
+    },
+    "Window" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウインドウ"
+          }
+        }
+      }
+    },
+    "Zoom" : {
+      "comment" : "Window menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拡大／縮小"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

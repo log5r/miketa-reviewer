@@ -1,0 +1,282 @@
+import AppKit
+@testable import MiketaReviewer
+import Testing
+
+/// メインメニューの骨格（設計書 2.1、NFR-08）。
+@MainActor
+struct MainMenuBuilderTests {
+    private let mainMenu = MainMenuBuilder(appName: "MiketaReviewer").build()
+
+    private func submenu(at index: Int) throws -> NSMenu {
+        try #require(mainMenu.menu.items[index].submenu)
+    }
+
+    private func item(in menu: NSMenu, action: Selector) -> NSMenuItem? {
+        menu.items.first { $0.action == action }
+    }
+
+    private func allItems(in menu: NSMenu) -> [NSMenuItem] {
+        menu.items + menu.items.compactMap(\.submenu).flatMap { allItems(in: $0) }
+    }
+
+    @Test func hasStandardMenusInOrder() throws {
+        #expect(mainMenu.menu.items.count == 6)
+        #expect(mainMenu.menu.items.allSatisfy { $0.submenu != nil })
+        #expect(try submenu(at: 0).title == "MiketaReviewer")
+        #expect(try submenu(at: 1).title == String(localized: "File"))
+        #expect(try submenu(at: 2).title == String(localized: "Edit"))
+        #expect(try submenu(at: 3).title == String(localized: "View"))
+        #expect(try submenu(at: 4) === mainMenu.windowsMenu)
+        #expect(try submenu(at: 5) === mainMenu.helpMenu)
+    }
+
+    @Test func servicesMenuIsInTheAppMenu() throws {
+        let appMenu = try submenu(at: 0)
+        #expect(appMenu.items.contains { $0.submenu === mainMenu.servicesMenu })
+        #expect(mainMenu.servicesMenu.items.isEmpty)
+    }
+
+    @Test func appMenuHasStandardCommands() throws {
+        let appMenu = try submenu(at: 0)
+        let about = try #require(item(in: appMenu, action: #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+        #expect(about.title == String(localized: "About \("MiketaReviewer")"))
+        let quit = try #require(item(in: appMenu, action: #selector(NSApplication.terminate(_:))))
+        #expect(quit.keyEquivalent == "q")
+        #expect(quit.keyEquivalentModifierMask == .command)
+        let hideOthers = try #require(item(in: appMenu, action: #selector(NSApplication.hideOtherApplications(_:))))
+        #expect(hideOthers.keyEquivalent == "h")
+        #expect(hideOthers.keyEquivalentModifierMask == [.command, .option])
+    }
+
+    @Test func fileMenuOpensFolderWithCommandO() throws {
+        let open = try #require(item(in: try submenu(at: 1), action: #selector(AppDelegate.openFolder(_:))))
+        #expect(open.keyEquivalent == "o")
+        #expect(open.keyEquivalentModifierMask == .command)
+        #expect(open.target == nil)
+    }
+
+    /// 制限モードから信頼済みに切り替える項目（WS-07）。受け手はワークスペースのウィンドウ
+    @Test func fileMenuHasTrustFolderCommand() throws {
+        let trust = try #require(item(in: try submenu(at: 1), action: #selector(WorkspaceWindowController.trustWorkspace(_:))))
+        #expect(trust.title == String(localized: "Trust Folder…"))
+        #expect(trust.target == nil)
+    }
+
+    /// 閉じると保存（T12。仕様 ED-01、設計書 2.3）。クイックルックの後に Xcode と同じ順に並べる
+    @Test func fileMenuHasCloseAndSaveCommands() throws {
+        let fileMenu = try submenu(at: 1)
+        let closeWindow = try #require(item(in: fileMenu, action: #selector(NSWindow.performClose(_:))))
+        #expect(closeWindow.title == CloseCommandTitles.closeWindow)
+        #expect(closeWindow.keyEquivalent == "w")
+        #expect(closeWindow.keyEquivalentModifierMask == [.command, .shift])
+        let closeTab = try #require(item(in: fileMenu, action: #selector(AppDelegate.closeTabOrWindow(_:))))
+        #expect(closeTab.title == CloseCommandTitles.closeTab)
+        #expect(closeTab.keyEquivalent == "w")
+        #expect(closeTab.keyEquivalentModifierMask == .command)
+        let save = try #require(item(in: fileMenu, action: #selector(WorkspaceWindowController.saveDocument(_:))))
+        #expect(save.title == String(localized: "Save"))
+        #expect(save.keyEquivalent == "s")
+        #expect(save.keyEquivalentModifierMask == .command)
+        #expect(save.target == nil)
+        let saveAll = try #require(item(in: fileMenu, action: #selector(WorkspaceWindowController.saveAllEditorDocuments(_:))))
+        #expect(saveAll.title == String(localized: "Save All"))
+        #expect(saveAll.keyEquivalent == "s")
+        #expect(saveAll.keyEquivalentModifierMask == [.command, .option])
+        #expect(saveAll.isAlternate)
+
+        let quickLook = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.toggleQuickLook(_:))))
+        let order = [quickLook, closeWindow, closeTab, save, saveAll].map { fileMenu.index(of: $0) }
+        #expect(order == order.sorted())
+        // 代替の項目は、元の項目のすぐ後に置く
+        #expect(fileMenu.index(of: save) + 1 == fileMenu.index(of: saveAll))
+        // NSDocumentController が受けて有効にしてしまう標準のセレクタは使わない
+        #expect(!allItems(in: mainMenu.menu).contains { $0.action == #selector(NSDocumentController.saveAllDocuments(_:)) })
+    }
+
+    /// ファイルツリーのコマンド（FT-05、FT-06）。受け手はレスポンダチェーンのファイルツリー
+    @Test func fileMenuHasShowInFinderAndQuickLook() throws {
+        let fileMenu = try submenu(at: 1)
+        let reveal = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.showInFinder(_:))))
+        #expect(reveal.title == FileCommandTitles.showInFinder)
+        #expect(reveal.keyEquivalent == "r")
+        #expect(reveal.keyEquivalentModifierMask == [.command, .option])
+        let quickLook = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.toggleQuickLook(_:))))
+        #expect(quickLook.keyEquivalent == "y")
+        #expect(quickLook.keyEquivalentModifierMask == .command)
+    }
+
+    /// タブで開く（T11）。ツリーの ⌘↓ と同じセレクタで、Finder に表示の前に置く。キー等価は付けない（設計書 2.1）
+    @Test func fileMenuHasOpenInTab() throws {
+        let fileMenu = try submenu(at: 1)
+        let openInTab = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.openInTab(_:))))
+        #expect(openInTab.title == FileCommandTitles.openInTab)
+        #expect(openInTab.keyEquivalent.isEmpty)
+        let index = fileMenu.index(of: openInTab)
+        let reveal = try #require(item(in: fileMenu, action: #selector(FileNavigatorViewController.showInFinder(_:))))
+        #expect(index + 1 == fileMenu.index(of: reveal))
+    }
+
+    /// タブを移るコマンド（T11）。ウインドウメニューに、AppKit のウインドウタブの項目とは別に置く
+    @Test func windowMenuHasEditorTabCommands() throws {
+        let windowMenu = mainMenu.windowsMenu
+        let previous = try #require(item(in: windowMenu, action: #selector(WorkspaceWindowController.selectPreviousEditorTab(_:))))
+        let next = try #require(item(in: windowMenu, action: #selector(WorkspaceWindowController.selectNextEditorTab(_:))))
+        #expect(previous.title == String(localized: "Select Previous Tab"))
+        #expect(previous.keyEquivalent == "{")
+        #expect(previous.keyEquivalentModifierMask == .command)
+        #expect(next.title == String(localized: "Select Next Tab"))
+        #expect(next.keyEquivalent == "}")
+        #expect(next.keyEquivalentModifierMask == .command)
+        #expect(windowMenu.index(of: previous) + 1 == windowMenu.index(of: next))
+    }
+
+    @Test func editMenuHasCopyPathCommands() throws {
+        let editMenu = try submenu(at: 2)
+        let copyPath = try #require(item(in: editMenu, action: #selector(FileNavigatorViewController.copyPath(_:))))
+        #expect(copyPath.title == FileCommandTitles.copyPath)
+        #expect(copyPath.keyEquivalent == "c")
+        #expect(copyPath.keyEquivalentModifierMask == [.command, .option])
+        let copyRelative = try #require(item(in: editMenu, action: #selector(FileNavigatorViewController.copyRelativePath(_:))))
+        #expect(copyRelative.keyEquivalent == "c")
+        #expect(copyRelative.keyEquivalentModifierMask == [.command, .option, .shift])
+    }
+
+    @Test func editMenuHasStandardTextCommands() throws {
+        let editMenu = try submenu(at: 2)
+        let actions = editMenu.items.compactMap(\.action)
+        for selector in [Selector(("undo:")), Selector(("redo:")), #selector(NSText.cut(_:)), #selector(NSText.copy(_:)),
+                         #selector(NSText.paste(_:)), #selector(NSText.selectAll(_:))] {
+            #expect(actions.contains(selector), "missing \(selector)")
+        }
+        let redo = try #require(item(in: editMenu, action: Selector(("redo:"))))
+        #expect(redo.keyEquivalent == "z")
+        #expect(redo.keyEquivalentModifierMask == [.command, .shift])
+    }
+
+    /// AppKit が自動で足す項目と重ならないよう、全画面表示はひとつだけ置き、タブの項目は置かない。
+    @Test func doesNotDuplicateItemsAppKitAdds() throws {
+        let items = allItems(in: mainMenu.menu)
+        #expect(items.filter { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }.count == 1)
+        for selector in [#selector(NSWindow.toggleTabBar(_:)), #selector(NSWindow.toggleTabOverview(_:)),
+                         #selector(NSWindow.mergeAllWindows(_:)), #selector(NSWindow.selectNextTab(_:))] {
+            #expect(!items.contains { $0.action == selector }, "unexpected \(selector)")
+        }
+        // ヘルプの検索欄は AppKit が足すので置かない（置くのは謝辞だけ）
+        #expect(mainMenu.helpMenu.items.map(\.action) == [#selector(AppDelegate.showAcknowledgments(_:))])
+    }
+
+    /// メインメニューのキー等価は、テキスト編集の標準のキーバインドと重ならない（設計書 2.1）。
+    /// 重なると、メニューがキーをビューより先に受けて、すべてのテキスト入力でその編集のキーが効かなくなる
+    @Test func noKeyEquivalentShadowsTextEditingKeys() {
+        let shadowing = allItems(in: mainMenu.menu).filter(TextEditingKeys.isShadowed(by:))
+        #expect(shadowing.isEmpty, "\(shadowing.map { "\($0.title): \($0.keyEquivalentModifierMask.rawValue)-\($0.keyEquivalent)" })")
+    }
+
+    /// 判定を確かめる見本（キー、修飾キー、重なるか）
+    private struct KeySample: Sendable, CustomTestStringConvertible {
+        let key: String
+        let modifiers: NSEvent.ModifierFlags
+        let shadows: Bool
+
+        init(_ key: String, _ modifiers: NSEvent.ModifierFlags, _ shadows: Bool) {
+            self.key = key
+            self.modifiers = modifiers
+            self.shadows = shadows
+        }
+
+        init(function key: Int, _ modifiers: NSEvent.ModifierFlags, _ shadows: Bool) {
+            self.init(String(UnicodeScalar(UInt16(key))!), modifiers, shadows)
+        }
+
+        var testDescription: String { "\(modifiers.rawValue)-\(key.unicodeScalars.map { String($0.value, radix: 16) })" }
+    }
+
+    private nonisolated static let keySamples: [KeySample] = [
+        KeySample(function: NSDownArrowFunctionKey, .command, true),
+        KeySample(function: NSLeftArrowFunctionKey, [.option, .shift], true),
+        KeySample(function: NSUpArrowFunctionKey, [.command, .shift], true),
+        KeySample(function: NSEndFunctionKey, [], true),
+        KeySample(function: NSDeleteFunctionKey, .control, true),
+        KeySample("\u{8}", .command, true),
+        KeySample("\u{7F}", .option, true),
+        KeySample("e", .control, true),
+        KeySample("K", .control, true),
+        KeySample(function: NSLeftArrowFunctionKey, [.command, .control], false),
+        KeySample("{", .command, false),
+        KeySample("e", [.command, .control], false),
+        KeySample("w", .command, false),
+    ]
+
+    /// 上の判定が、重なるキーを見つけ、重ならないキーを通す
+    @Test(arguments: keySamples)
+    private func textEditingKeyDetection(sample: KeySample) {
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: sample.key)
+        item.keyEquivalentModifierMask = sample.modifiers
+        #expect(TextEditingKeys.isShadowed(by: item) == sample.shadows)
+    }
+
+    @Test func everyKeyEquivalentIsUnique() {
+        let shortcuts = allItems(in: mainMenu.menu)
+            .filter { !$0.keyEquivalent.isEmpty }
+            .map { "\($0.keyEquivalentModifierMask.rawValue)-\($0.keyEquivalent)" }
+        #expect(Set(shortcuts).count == shortcuts.count)
+    }
+
+    @Test func everyCommandIsSentThroughTheResponderChain() {
+        // サブメニューを持つ項目には、AppKit がサブメニューを開く action と target を設定する
+        let commands = allItems(in: mainMenu.menu).filter { $0.action != nil && $0.submenu == nil }
+        #expect(!commands.isEmpty)
+        #expect(commands.allSatisfy { $0.target == nil })
+    }
+
+    /// 起動時（`applicationWillFinishLaunching`）に組み立てたメニューが、ホストのアプリに設定されている。
+    /// 設定し直すと AppKit がサービスメニューを差し替えないので、ここでは設定し直さずに確かめる。
+    @Test func menuIsInstalledAtLaunch() throws {
+        let app = NSApplication.shared
+        let mainMenu = try #require(app.mainMenu)
+        let installedMenus = allItems(in: mainMenu).compactMap(\.submenu)
+        #expect(mainMenu.items.first?.submenu?.items.contains {
+            $0.action == #selector(NSApplication.terminate(_:))
+        } == true)
+        for special in [app.servicesMenu, app.windowsMenu, app.helpMenu] {
+            let menu = try #require(special)
+            #expect(installedMenus.contains { $0 === menu })
+        }
+        #expect(allItems(in: mainMenu).contains { $0.action == #selector(AppDelegate.openFolder(_:)) })
+    }
+}
+
+/// テキスト編集の標準のキーバインド（`NSStandardKeyBindingResponding`、システムの既定のキーバインド）のうち、
+/// メインメニューのキー等価にすると、テキスト入力で効かなくなるもの（設計書 2.1）。
+///
+/// - 矢印、Home、End、Page Up、Page Down: 修飾なし、または ⌘・⌥・⌃ のどれか 1 つ（それぞれ ⇧ 付きを含む）
+/// - ⌫（Delete）と ⌦（Forward Delete）: 同じ
+/// - Emacs 風の ⌃ と文字（⌃A、⌃E、⌃K など）: ⌃ だけ（⇧ 付きを含む）
+@MainActor
+enum TextEditingKeys {
+    private static let navigationKeys: Set<String> = Set([
+        NSUpArrowFunctionKey, NSDownArrowFunctionKey, NSLeftArrowFunctionKey, NSRightArrowFunctionKey,
+        NSHomeFunctionKey, NSEndFunctionKey, NSPageUpFunctionKey, NSPageDownFunctionKey, NSDeleteFunctionKey,
+    ].map { String(UnicodeScalar(UInt16($0))!) } + ["\u{8}", "\u{7F}"])
+
+    /// Emacs 風のキーバインドの文字（macOS の既定）
+    private static let emacsLetters = Set("abdefhklnoptvy".map(String.init))
+
+    static func isShadowed(by item: NSMenuItem) -> Bool {
+        guard !item.keyEquivalent.isEmpty else { return false }
+        var modifiers = item.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift])
+        // 大文字のキー等価は ⇧ を含む
+        if item.keyEquivalent != item.keyEquivalent.lowercased() {
+            modifiers.insert(.shift)
+        }
+        let key = item.keyEquivalent.lowercased()
+        let primary = modifiers.subtracting(.shift)
+        if navigationKeys.contains(key) {
+            return [[], .command, .option, .control].contains(primary)
+        }
+        if emacsLetters.contains(key) {
+            return primary == .control
+        }
+        return false
+    }
+}

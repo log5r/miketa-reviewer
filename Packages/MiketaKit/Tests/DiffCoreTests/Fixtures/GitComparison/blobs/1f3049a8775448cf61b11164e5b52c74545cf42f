@@ -1,0 +1,187 @@
+import AppKit
+import Observation
+import WorkspaceKit
+
+/// アプリの設定（設計書 2.2、7.1。仕様 SET-02、SET-03、ED-08）。`AppServices` が 1 つだけ持つ。
+///
+/// 値は `AppServices.userDefaults` に保存する（`UserDefaults.standard` を直接使わない）。読み込むときと
+/// 書き込むときに不正な値を直す。`@Observable` なので、変更は開いているエディタに即時に伝わる（設計書 2.4。
+/// エディタは `Observations` で購読する）。
+///
+/// 項目を足すときは、`Key` に保存先のキーと既定値を、このクラスに `didSet` で保存するプロパティを、
+/// `init` に読み込みの 1 行を足し、設計書 7.1 の表に行を足す。設定ウィンドウ（T21）はこのクラスのプロパティを
+/// 直接読み書きする。
+@MainActor
+@Observable
+final class AppSettings {
+    /// 保存先のキー。名前を変えると以前の値が読めなくなるので変えない
+    enum Key {
+        static let appearance = "Appearance"
+        static let editorFontName = "EditorFontName"
+        static let editorFontSize = "EditorFontSize"
+        static let editorTabWidth = "EditorTabWidth"
+        static let editorWrapsLines = "EditorWrapsLines"
+        static let autosavesWhenInactive = "AutosaveWhenInactive"
+    }
+
+    // MARK: - 一般（SET-02）
+
+    /// 外観（`AppearanceController` が `NSApp.appearance` に当てる）
+    var appearance: AppAppearance {
+        didSet { defaults.set(appearance.rawValue, forKey: Key.appearance) }
+    }
+
+    // MARK: - エディタ（SET-03）
+
+    /// エディタのフォント
+    var editorFont: EditorFont {
+        didSet {
+            let sanitized = editorFont.sanitized
+            guard sanitized == editorFont else {
+                editorFont = sanitized
+                return
+            }
+            if let name = editorFont.name {
+                defaults.set(name, forKey: Key.editorFontName)
+            } else {
+                defaults.removeObject(forKey: Key.editorFontName)
+            }
+            defaults.set(Double(editorFont.size), forKey: Key.editorFontSize)
+        }
+    }
+
+    /// タブ幅（スペースの数）。タブ文字の表示幅と、スペースでインデントする文書で幅が判定できないときの
+    /// インデントの幅に使う
+    var tabWidth: Int {
+        didSet {
+            let sanitized = Self.sanitizedTabWidth(tabWidth)
+            guard sanitized == tabWidth else {
+                tabWidth = sanitized
+                return
+            }
+            defaults.set(tabWidth, forKey: Key.editorTabWidth)
+        }
+    }
+
+    /// 行を折り返すか（エディタを開いたときの状態）
+    var wrapsLines: Bool {
+        didSet { defaults.set(wrapsLines, forKey: Key.editorWrapsLines) }
+    }
+
+    // MARK: - 保存（ED-08、仕様 7.11）
+
+    /// アプリが非アクティブになったとき、ワークスペースのウィンドウがメインウィンドウでなくなったときに保存するか（T13）
+    var autosavesWhenInactive: Bool {
+        didSet { defaults.set(autosavesWhenInactive, forKey: Key.autosavesWhenInactive) }
+    }
+
+    /// 自動保存の方針（`OpenDocuments.autosave(on:policy:)` に渡す）
+    var autosavePolicy: AutosavePolicy {
+        AutosavePolicy(savesWhenInactive: autosavesWhenInactive)
+    }
+
+    // MARK: - 既定値と範囲
+
+    static let defaultTabWidth = 4
+    static let tabWidthRange = 1...16
+    static let defaultWrapsLines = true
+    static let defaultAutosavesWhenInactive = AutosavePolicy.default.savesWhenInactive
+
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(userDefaults: UserDefaults) {
+        defaults = userDefaults
+        appearance = userDefaults.string(forKey: Key.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
+        // フォントが見つからないときは、保存した名前を消さずに既定で使う（フォントが戻れば次の起動で使う。設計書 7.1）
+        editorFont = EditorFont(
+            name: userDefaults.string(forKey: Key.editorFontName),
+            size: (userDefaults.object(forKey: Key.editorFontSize) as? NSNumber).map { CGFloat($0.doubleValue) }
+                ?? EditorFont.defaultSize
+        ).sanitized
+        tabWidth = Self.sanitizedTabWidth(
+            (userDefaults.object(forKey: Key.editorTabWidth) as? NSNumber)?.intValue ?? Self.defaultTabWidth
+        )
+        wrapsLines = (userDefaults.object(forKey: Key.editorWrapsLines) as? NSNumber)?.boolValue
+            ?? Self.defaultWrapsLines
+        autosavesWhenInactive = (userDefaults.object(forKey: Key.autosavesWhenInactive) as? NSNumber)?.boolValue
+            ?? Self.defaultAutosavesWhenInactive
+    }
+
+    /// 範囲外のタブ幅を範囲に収める
+    static func sanitizedTabWidth(_ width: Int) -> Int {
+        min(max(width, tabWidthRange.lowerBound), tabWidthRange.upperBound)
+    }
+
+    /// エディタが使う値の写し。`Observations` で変化を受け取るのに使う
+    var editorSnapshot: EditorSettingsSnapshot {
+        EditorSettingsSnapshot(font: editorFont, tabWidth: tabWidth, wrapsLines: wrapsLines)
+    }
+}
+
+/// 外観の設定（SET-02）
+nonisolated enum AppAppearance: String, Sendable, CaseIterable {
+    /// システムの設定に従う
+    case system
+    case light
+    case dark
+
+    /// `NSApp.appearance` に当てる値。nil ならシステムに従う
+    var appearanceName: NSAppearance.Name? {
+        switch self {
+        case .system: nil
+        case .light: .aqua
+        case .dark: .darkAqua
+        }
+    }
+}
+
+/// エディタのフォントの設定。名前が nil ならシステムの等幅フォント。
+nonisolated struct EditorFont: Sendable, Hashable {
+    /// PostScript 名。nil ならシステムの等幅フォント（SF Mono）
+    var name: String?
+    /// ポイント数
+    var size: CGFloat
+
+    static let defaultSize = NSFont.systemFontSize
+    static let sizeRange: ClosedRange<CGFloat> = 6...72
+    static let `default` = EditorFont(name: nil, size: defaultSize)
+
+    /// フォントパネルで選んだフォントの設定（設計書 2.3）。システムのフォント（名前が `.` で始まる）は名前を保存せず、
+    /// システムの等幅フォントにする
+    init(chosen font: NSFont) {
+        self.init(name: font.fontName, size: font.pointSize)
+        self = sanitized
+    }
+
+    init(name: String?, size: CGFloat) {
+        self.name = name
+        self.size = size
+    }
+
+    /// 大きさを範囲に収め、使えない名前（空、`.` で始まるシステムのフォント、この Mac にないフォント）を nil にした値
+    var sanitized: EditorFont {
+        let validSize = size.isFinite ? min(max(size, Self.sizeRange.lowerBound), Self.sizeRange.upperBound) : Self.defaultSize
+        let validName = name.flatMap { Self.isUsableName($0) ? $0 : nil }
+        return EditorFont(name: validName, size: validSize)
+    }
+
+    /// 保存して使える PostScript 名か。システムのフォントの名前（`.` で始まる）は OS の版で変わりうるので保存しない
+    static func isUsableName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && NSFont(name: name, size: defaultSize) != nil
+    }
+
+    /// 実際に使うフォント。名前のフォントが見つからなければシステムの等幅フォント
+    func resolved() -> NSFont {
+        if let name, let font = NSFont(name: name, size: size) {
+            return font
+        }
+        return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+}
+
+/// エディタが使う設定の値の写し（`Sendable`）
+nonisolated struct EditorSettingsSnapshot: Sendable, Hashable {
+    var font: EditorFont
+    var tabWidth: Int
+    var wrapsLines: Bool
+}

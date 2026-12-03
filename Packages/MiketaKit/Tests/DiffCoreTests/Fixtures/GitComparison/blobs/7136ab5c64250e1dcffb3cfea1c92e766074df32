@@ -1,0 +1,112 @@
+import AppKit
+import Foundation
+@testable import MiketaReviewer
+import Testing
+
+/// 第三者のライセンス表記（NFR-18、設計書 1.1）。
+@MainActor
+struct ThirdPartyNoticesTests {
+    /// リポジトリの根（このファイルの 2 つ上）
+    private static let repositoryRoot = URL(filePath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+
+    nonisolated private static let resolvedFiles = [
+        "Packages/MiketaKit/Package.resolved",
+        "MiketaReviewer.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+    ]
+
+    /// Package.resolved の依存（identity と版）
+    private static func pinnedDependencies(in relativePath: String) throws -> [ThirdPartyNotices.Entry] {
+        struct Resolved: Decodable {
+            struct Pin: Decodable {
+                struct State: Decodable { var version: String?; var revision: String }
+                var identity: String
+                var state: State
+            }
+            var pins: [Pin]
+        }
+        let data = try Data(contentsOf: repositoryRoot.appending(path: relativePath))
+        return try JSONDecoder().decode(Resolved.self, from: data).pins.map {
+            ThirdPartyNotices.Entry(name: $0.identity, version: $0.state.version ?? $0.state.revision)
+        }
+    }
+
+    /// 文法の固定ファイルの文法（リポジトリ名と ref）
+    private static func pinnedGrammars() throws -> [ThirdPartyNotices.Entry] {
+        let lock = try String(contentsOf: repositoryRoot.appending(path: "scripts/grammars.lock"), encoding: .utf8)
+        return lock.split(separator: "\n").compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { return nil }
+            let columns = trimmed.split(whereSeparator: \.isWhitespace)
+            // id target repository ref revision license path queries
+            guard columns.count == 8 else { return nil }
+            let repository = URL(string: String(columns[2]))!.deletingPathExtension().lastPathComponent
+            return ThirdPartyNotices.Entry(name: repository, version: String(columns[3]))
+        }
+    }
+
+    @Test func noticesAreBundledWithTheApp() throws {
+        let notices = try ThirdPartyNotices.load()
+        #expect(!notices.text.isEmpty)
+        #expect(!notices.entries.isEmpty)
+    }
+
+    /// 2 つの Package.resolved のすべての依存が、同じ版で載っている。
+    @Test(arguments: resolvedFiles)
+    func listsEveryPinnedDependency(resolvedFile: String) throws {
+        let entries = Set(try ThirdPartyNotices.load().entries)
+        let pins = try Self.pinnedDependencies(in: resolvedFile)
+        #expect(!pins.isEmpty)
+        for pin in pins {
+            #expect(entries.contains(pin), "missing notice for \(pin.name) \(pin.version) in \(resolvedFile)")
+        }
+    }
+
+    /// 文法の固定ファイルのすべての文法が、同じ ref で載っている。
+    @Test func listsEveryImportedGrammar() throws {
+        let entries = Set(try ThirdPartyNotices.load().entries)
+        let grammars = try Self.pinnedGrammars()
+        #expect(!grammars.isEmpty)
+        for grammar in grammars {
+            #expect(entries.contains(grammar), "missing notice for \(grammar.name) \(grammar.version)")
+        }
+    }
+
+    /// 載っているのは依存と文法だけ（古い項目が残っていない）。
+    @Test func listsNothingElse() throws {
+        let expected = try Self.pinnedDependencies(in: Self.resolvedFiles[0]) + Self.pinnedGrammars()
+        #expect(Set(try ThirdPartyNotices.load().entries) == Set(expected))
+    }
+
+    @Test func parsesEntryHeadings() {
+        let separator = String(repeating: "=", count: 80)
+        let text = "\(separator)\nfoo 1.2.3\nhttps://example.com/foo\n\(separator)\n\nLicense text\n"
+            + "\(separator)\nbar v0.1\nhttps://example.com/bar\n\(separator)\n\nMore text\n"
+        #expect(ThirdPartyNotices(text: text).entries == [.init(name: "foo", version: "1.2.3"),
+                                                         .init(name: "bar", version: "v0.1")])
+    }
+
+    @Test func helpMenuShowsAcknowledgments() throws {
+        let mainMenu = MainMenuBuilder(appName: "MiketaReviewer").build()
+        let item = try #require(mainMenu.helpMenu.items.first {
+            $0.action == #selector(AppDelegate.showAcknowledgments(_:))
+        })
+        #expect(item.title == String(localized: "Acknowledgments"))
+        #expect(item.target == nil)
+        #expect(item.isEnabled)
+    }
+
+    @Test func windowShowsReadOnlyNotices() throws {
+        let notices = try ThirdPartyNotices.load()
+        let controller = AcknowledgmentsWindowController(notices: notices)
+        let window = try #require(controller.window)
+        #expect(window.title == String(localized: "Acknowledgments"))
+        #expect(window.accessibilityIdentifier() == AcknowledgmentsWindowController.windowIdentifier)
+        #expect(window.tabbingMode == .disallowed)
+        #expect(controller.textView.string == notices.text)
+        #expect(!controller.textView.isEditable)
+        #expect(controller.textView.isSelectable)
+        #expect(controller.textView.accessibilityIdentifier() == AcknowledgmentsWindowController.textViewIdentifier)
+        #expect(controller.textView.accessibilityLabel() == String(localized: "Acknowledgments"))
+    }
+}

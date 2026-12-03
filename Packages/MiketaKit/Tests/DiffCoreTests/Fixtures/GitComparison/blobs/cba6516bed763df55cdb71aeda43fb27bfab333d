@@ -1,0 +1,82 @@
+import Foundation
+import os
+
+/// DEBUG ビルドでだけ受け付ける起動引数（設計書 10.2）。UI テストで、開くフォルダを指定したり、
+/// ユーザーの状態から隔離したりするために使う。
+///
+/// 形式は UserDefaults の引数ドメインと同じ `-名前 値` の組にする。値を取らない引数は作らない
+/// （真偽値は `YES` / `NO` で渡す）。Release ビルドでは引数を読まず、すべて既定値になる。
+///
+/// 項目を足すときは、プロパティと `parsers` の 1 行を足し、名前と意味をここの一覧に書く。
+///
+/// | 引数 | 値 | 意味 |
+/// |---|---|---|
+/// | `-MiketaOpenFolder` | 絶対パス | 起動時にそのフォルダを開く。複数回指定でき、指定した順に開く |
+/// | `-MiketaUserDefaultsPath` | 絶対パス（`.plist`） | 設定を `UserDefaults.standard` でなく、そのファイルに保存する |
+/// | `-MiketaStateDirectory` | 絶対パス（ディレクトリ） | 状態の保存先のルートを Application Support の代わりにそのディレクトリにする |
+struct DebugLaunchOptions: Equatable {
+    /// `-MiketaOpenFolder`: 起動時に開くフォルダ（指定した順）
+    var foldersToOpen: [URL] = []
+    /// `-MiketaUserDefaultsPath`: 設定の保存先のファイル
+    var userDefaultsFile: URL?
+    /// `-MiketaStateDirectory`: 状態の保存先のルート（設計書 7.1、7.2）
+    var stateDirectory: URL?
+
+    /// すべて既定値（何も指定しない）の起動引数。
+    init() {}
+
+    /// 現在のプロセスの起動引数。Release ビルドでは常に既定値を返す。
+    static func current() -> DebugLaunchOptions {
+        #if DEBUG
+        DebugLaunchOptions(arguments: ProcessInfo.processInfo.arguments)
+        #else
+        DebugLaunchOptions()
+        #endif
+    }
+
+    #if DEBUG
+    /// 起動引数の列を解釈する。知らない引数は無視し、値のない末尾の引数も無視する。
+    init(arguments: [String]) {
+        var index = arguments.startIndex
+        while index < arguments.endIndex {
+            let name = arguments[index]
+            guard let parse = Self.parsers[name], index + 1 < arguments.endIndex else {
+                index += 1
+                continue
+            }
+            let value = arguments[index + 1]
+            if !parse(&self, value) {
+                Self.logger.error("Ignored invalid value for launch argument \(name, privacy: .public)")
+            }
+            index += 2
+        }
+    }
+
+    /// 引数の名前から、値を解釈して自分に反映する処理への対応。値が不正なら false を返す。
+    private static let parsers: [String: (inout DebugLaunchOptions, String) -> Bool] = [
+        "-MiketaOpenFolder": { options, value in
+            guard let url = absoluteFileURL(value, isDirectory: true) else { return false }
+            options.foldersToOpen.append(url)
+            return true
+        },
+        "-MiketaUserDefaultsPath": { options, value in
+            guard let url = absoluteFileURL(value, isDirectory: false) else { return false }
+            options.userDefaultsFile = url
+            return true
+        },
+        "-MiketaStateDirectory": { options, value in
+            guard let url = absoluteFileURL(value, isDirectory: true) else { return false }
+            options.stateDirectory = url
+            return true
+        },
+    ]
+
+    /// 絶対パスだけを受け付ける。相対パスは作業ディレクトリに依存するので受け付けない。
+    private static func absoluteFileURL(_ path: String, isDirectory: Bool) -> URL? {
+        guard path.hasPrefix("/") else { return nil }
+        return URL(filePath: path, directoryHint: isDirectory ? .isDirectory : .notDirectory)
+    }
+
+    private static let logger = Logger(subsystem: AppLog.subsystem, category: "App.launch")
+    #endif
+}

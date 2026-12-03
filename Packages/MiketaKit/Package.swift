@@ -12,7 +12,7 @@ let package = Package(
     platforms: [.macOS("27.2"), .iOS("27.2")],
     products: [
         // 全 OS。iOS でのビルド検査はこのプロダクトだけを対象にする（設計書 1.3）
-        .library(name: "MiketaCore", targets: ["WorkspaceKit", "SyntaxKit"]),
+        .library(name: "MiketaCore", targets: ["DiffCore", "WorkspaceKit", "SyntaxKit"]),
         // macOS 専用
         .library(name: "MiketaMac", targets: ["ProcessKit", "LocalHost"]),
     ],
@@ -23,7 +23,12 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "DiffCore",
+            swiftSettings: commonSwiftSettings
+        ),
+        .target(
             name: "WorkspaceKit",
+            dependencies: ["DiffCore"],
             swiftSettings: commonSwiftSettings
         ),
         .target(
@@ -44,6 +49,12 @@ let package = Package(
                 .product(name: "SwiftTreeSitter", package: "swift-tree-sitter"),
                 .product(name: "MiketaGrammars", package: "MiketaGrammars"),
             ],
+            swiftSettings: commonSwiftSettings
+        ),
+        .testTarget(
+            name: "DiffCoreTests",
+            dependencies: ["DiffCore"],
+            resources: [.copy("Fixtures")],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
@@ -69,7 +80,7 @@ let package = Package(
         // 性能テスト（設計書 10.3）。MIKETA_PERF=1 のときだけ動く。`-c release` で実行する
         .testTarget(
             name: "PerformanceTests",
-            dependencies: ["SyntaxKit", "WorkspaceKit", "LocalHost"],
+            dependencies: ["DiffCore", "SyntaxKit", "WorkspaceKit", "LocalHost"],
             swiftSettings: commonSwiftSettings
         ),
     ],

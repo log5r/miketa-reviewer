@@ -1,0 +1,211 @@
+import Foundation
+import Observation
+import os
+
+/// 1 つのワークスペース（開いたフォルダ）の状態を束ねるモデル（設計 2.2、2.5）。
+///
+/// ウィンドウごとに 1 つ作り、ウィンドウ内の部品は初期化時にこれを受け取る。ホスト、監視の購読、ファイルツリー、
+/// 開いている文書の一覧（T11）、ファイル名の索引（T20）を持つ。外部変更の反映（T13）は、同じ変化の流れを受け取る部品として後から足す。
+///
+/// 信頼の状態（`trust`。仕様 WS-07、設計 2.5）も持つ。git の実行（フェーズ 2）とエージェントのセッションの開始
+/// （フェーズ 3）は、`isTrusted` が真のときだけ行う。
+@MainActor
+@Observable
+public final class WorkspaceSession {
+    /// ワークスペースのルートのフォルダ。ウィンドウのタイトルとプロキシアイコンに使う。
+    ///
+    /// 呼び出し側がシンボリックリンクを解決した絶対パスのファイル URL を渡す。本型は検証も正規化もしない。
+    public let rootURL: URL
+    /// ワークスペースのホスト
+    public let host: any WorkspaceHost
+    /// ファイルツリーのモデル
+    public let fileTree: FileTree
+    /// 開いている文書の一覧（T11）。ファイルを開く要求の既定の受け手
+    public let documents: OpenDocuments
+    /// ファイル名の索引（T20、クイックオープン）。`start()` で作り始め、`close()` で止める
+    public let fileIndex: FileNameIndex
+    /// 監視の状態
+    public private(set) var watchStatus: WatchStatus = .idle
+    /// 信頼の状態（仕様 WS-07）。`.trusted` 以外は制限モードとして扱う
+    public private(set) var trust: WorkspaceTrust = .undetermined
+
+    /// 信頼済みか。git の実行（状態の取得を含む）とエージェントのセッションの開始は、これが真のときだけ行う
+    public var isTrusted: Bool {
+        trust == .trusted
+    }
+    /// ファイルを開く要求の受け手（設計 2.5）。1 つだけで、弱く持つ。初期化時に `documents` を設定する
+    @ObservationIgnored public weak var fileOpenHandler: (any FileOpenRequestHandling)?
+
+    @ObservationIgnored private let startFeed: @Sendable () async throws -> AsyncStream<WorkspaceChange>
+    @ObservationIgnored private var changeReceivers: [any WorkspaceChangeReceiving] = []
+    @ObservationIgnored private var lifecycleTask: Task<Void, Never>?
+    /// 信頼の記録の読み書き先。nil なら記録を読まず、判定はメモリ上だけで変える
+    @ObservationIgnored private let trustBinding: WorkspaceTrustBinding?
+    /// `decideTrust(_:)` を呼んだか。呼んだ後に読み終えた記録で状態を上書きしない
+    @ObservationIgnored private var hasDecidedTrust = false
+
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.session")
+
+    /// - Parameters:
+    ///   - clock: 変化をまとめる時計。テストでは手で進める時計を渡す
+    ///   - coalescing: 変化をまとめる間隔（NFR-03）
+    ///   - trust: 信頼の記録の読み書き先（設計 7.3）。nil なら記録を読み書きしない
+    ///   - makeTextDocument: 開いた文書のバッファを作る（アプリの textStorage。設計 2.5、8.1）
+    public init<C: Clock<Duration>>(
+        rootURL: URL,
+        host: any WorkspaceHost,
+        clock: C,
+        coalescing: CoalescingPolicy = .default,
+        trust: WorkspaceTrustBinding? = nil,
+        makeTextDocument: @escaping TextDocumentFactory
+    ) {
+        self.rootURL = rootURL
+        self.host = host
+        trustBinding = trust
+        let feed = FileChangeFeed(watcher: host, clock: clock, policy: coalescing)
+        startFeed = { try await feed.start() }
+        fileTree = FileTree(listing: host)
+        documents = OpenDocuments(content: host, makeTextDocument: makeTextDocument)
+        fileIndex = FileNameIndex(listing: host)
+        fileOpenHandler = documents
+    }
+
+    public convenience init(
+        rootURL: URL,
+        host: any WorkspaceHost,
+        trust: WorkspaceTrustBinding? = nil,
+        makeTextDocument: @escaping TextDocumentFactory
+    ) {
+        self.init(rootURL: rootURL, host: host, clock: ContinuousClock(), trust: trust, makeTextDocument: makeTextDocument)
+    }
+
+    isolated deinit {
+        lifecycleTask?.cancel()
+        fileTree.cancelLoading()
+        documents.cancelLoading()
+        fileIndex.stop()
+    }
+
+    /// 監視を始めてからルートを読む（設計 3.5）。2 回目からは何もしない
+    public func start() {
+        guard watchStatus == .idle else { return }
+        watchStatus = .starting
+        let startFeed = startFeed
+        // セッションを強く持たない。閉じずに解放されたときは isolated deinit が Task を止める
+        lifecycleTask = Task { [weak self] in
+            let changes: AsyncStream<WorkspaceChange>?
+            do {
+                changes = try await startFeed()
+            } catch {
+                if !(error is CancellationError) {
+                    Self.logger.error("監視を始められなかった: \(String(describing: error))")
+                }
+                changes = nil
+            }
+            // 閉じられていれば、受け取った流れは捨てる（捨てると監視が止まる）
+            guard !Task.isCancelled, let changes = self?.didStartWatching(changes) else { return }
+            for await change in changes {
+                guard let session = self else { return }
+                session.dispatch(change)
+            }
+            if !Task.isCancelled {
+                self?.watchDidEnd()
+            }
+        }
+    }
+
+    /// 監視と読み込みを止める。ウィンドウを閉じるときに呼ぶ
+    public func close() {
+        guard watchStatus != .closed else { return }
+        watchStatus = .closed
+        lifecycleTask?.cancel()
+        fileTree.cancelLoading()
+        documents.cancelLoading()
+        fileIndex.stop()
+    }
+
+    /// `close()` の後、監視の Task が終わるまで待つ（テスト用）
+    public func waitUntilClosed() async {
+        await lifecycleTask?.value
+    }
+
+    /// ファイルを開く要求を受け手に渡す（設計 2.5）。受け手がいなければ捨てる。
+    /// ツリー、クイックオープン、検索は、受け手の有無を見ずにここへ出す
+    public func requestOpen(_ request: FileOpenRequest) {
+        fileOpenHandler?.handleOpenRequest(request)
+    }
+
+    /// 変化を受け取る部品を足す。ファイルツリーの後に、足した順に渡す。索引（`fileIndex`）はセッションが最後に渡す（設計 2.5、3.5）
+    public func addChangeReceiver(_ receiver: any WorkspaceChangeReceiving) {
+        changeReceivers.append(receiver)
+    }
+
+    // MARK: - 信頼（仕様 WS-07、設計 2.5）
+
+    /// 信頼の記録を読んで `trust` を決める。記録がないか読めなければ `.undetermined` のまま（信頼済みにしない）。
+    ///
+    /// 記録の読み書き先がなければ何もしない。`decideTrust(_:)` の後に読み終えた結果は捨てる。
+    public func loadTrust() async {
+        guard let trustBinding, !hasDecidedTrust else { return }
+        let decision = await trustBinding.store.decision(for: trustBinding.workspaceID)
+        guard !hasDecidedTrust else { return }
+        trust = WorkspaceTrust(decision)
+    }
+
+    /// 判定を決める。先に `trust` を変えてから、読み書き先があれば記録する。
+    ///
+    /// - Throws: `WorkspaceError.stateFileFailed`（記録できなかった）。そのときも `trust` は戻さない
+    ///   （このセッションでは選んだとおりにし、次に開くときにまた確認する）
+    public func decideTrust(_ decision: TrustDecision) async throws {
+        hasDecidedTrust = true
+        trust = WorkspaceTrust(decision)
+        guard let trustBinding else { return }
+        try await trustBinding.store.record(decision, for: trustBinding.workspaceID)
+    }
+
+    // MARK: - 監視
+
+    /// 監視を始めた（`changes` が nil なら始められなかった）。ルートを読み始め、索引を作り始めて、受け取る流れを返す。
+    ///
+    /// 索引は、監視を始めた後（作成中の変化を取りこぼさない）、ルートの一覧を頼んだ後に作り始める（設計 2.5）
+    private func didStartWatching(_ changes: AsyncStream<WorkspaceChange>?) -> AsyncStream<WorkspaceChange>? {
+        watchStatus = changes == nil ? .unavailable : .watching
+        fileTree.loadRoot()
+        fileIndex.build()
+        return changes
+    }
+
+    private func watchDidEnd() {
+        guard watchStatus == .watching else { return }
+        Self.logger.error("監視が途中で終わった")
+        watchStatus = .unavailable
+    }
+
+    private func dispatch(_ change: WorkspaceChange) {
+        fileTree.workspaceDidChange(change)
+        for receiver in changeReceivers {
+            receiver.workspaceDidChange(change)
+        }
+        fileIndex.workspaceDidChange(change)
+    }
+}
+
+/// 監視の状態（設計 2.5）
+public enum WatchStatus: Sendable, Hashable {
+    /// まだ始めていない
+    case idle
+    /// 監視を始めている
+    case starting
+    /// 変化を受け取っている
+    case watching
+    /// 監視を始められなかったか、途中で終わった。ツリーは読めるが、自動では更新されない
+    case unavailable
+    /// 閉じた
+    case closed
+}
+
+/// 作業ツリーと `.git` の変化を受け取る部品（設計 2.5）。`WorkspaceSession` がメインアクターで同期に渡す
+@MainActor
+public protocol WorkspaceChangeReceiving: AnyObject {
+    func workspaceDidChange(_ change: WorkspaceChange)
+}

@@ -1,0 +1,523 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "“%@” couldn’t be opened." : {
+      "comment" : "Alert title when a folder couldn't be opened. The argument is the folder or file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を開けませんでした。"
+          }
+        }
+      }
+    },
+    "About %@" : {
+      "comment" : "App menu item. The argument is the app name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ について"
+          }
+        }
+      }
+    },
+    "Acknowledgments" : {
+      "comment" : "Help menu item and title of the window that shows third-party licenses",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "謝辞"
+          }
+        }
+      }
+    },
+    "Bring All to Front" : {
+      "comment" : "Window menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてを手前に移動"
+          }
+        }
+      }
+    },
+    "Cancel" : {
+      "comment" : "Button that closes an alert without doing anything",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャンセル"
+          }
+        }
+      }
+    },
+    "Close" : {
+      "comment" : "File menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閉じる"
+          }
+        }
+      }
+    },
+    "Copy" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー"
+          }
+        }
+      }
+    },
+    "Cut" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カット"
+          }
+        }
+      }
+    },
+    "Delete" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除"
+          }
+        }
+      }
+    },
+    "Do you trust the files in “%@”?" : {
+      "comment" : "Title of the alert shown when a folder is opened for the first time. The argument is the folder name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”内のファイルを信頼しますか？"
+          }
+        }
+      }
+    },
+    "Edit" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集"
+          }
+        }
+      }
+    },
+    "Editor" : {
+      "comment" : "Accessibility label of the center area of the window, and of the code editor's text area",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エディタ"
+          }
+        }
+      }
+    },
+    "Enter Full Screen" : {
+      "comment" : "View menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フルスクリーンにする"
+          }
+        }
+      }
+    },
+    "File" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル"
+          }
+        }
+      }
+    },
+    "Files" : {
+      "comment" : "Name of the navigator that shows the file tree",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル"
+          }
+        }
+      }
+    },
+    "Help" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ヘルプ"
+          }
+        }
+      }
+    },
+    "Hide %@" : {
+      "comment" : "App menu item. The argument is the app name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を隠す"
+          }
+        }
+      }
+    },
+    "Hide Others" : {
+      "comment" : "App menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかを隠す"
+          }
+        }
+      }
+    },
+    "If you trust this folder, MiketaReviewer runs Git in it and lets you start coding agent sessions. Files in the folder, such as Git hooks and configuration, agent hooks, and MCP server settings, can then run any command automatically. Even reading the Git status can run them." : {
+      "comment" : "Explanation in the trust alerts of what trusting a folder allows",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダを信頼すると、MiketaReviewer はこのフォルダで Git を実行し、コーディングエージェントのセッションを開始できるようにします。このとき、Git のフックや設定、エージェントのフック、MCP サーバーの設定など、フォルダ内のファイルによって任意のコマンドが自動で実行されることがあります。Git の状態を読み取るだけでも実行されることがあります。"
+          }
+        }
+      }
+    },
+    "In Restricted Mode, you can view and edit files, but MiketaReviewer doesn’t run Git, and you can’t start agent sessions. You can trust the folder later from the toolbar or the File menu." : {
+      "comment" : "Explanation of Restricted Mode in the alert shown when a folder is opened for the first time",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "制限モードでは、ファイルの閲覧と編集はできますが、MiketaReviewer は Git を実行せず、エージェントのセッションも開始できません。あとからツールバーか「ファイル」メニューでフォルダを信頼できます。"
+          }
+        }
+      }
+    },
+    "Line Numbers" : {
+      "comment" : "Accessibility label of the editor's line number gutter",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行番号"
+          }
+        }
+      }
+    },
+    "Minimize" : {
+      "comment" : "Window menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "しまう"
+          }
+        }
+      }
+    },
+    "Navigator" : {
+      "comment" : "Accessibility label of the left sidebar area",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ナビゲータ"
+          }
+        }
+      }
+    },
+    "No File Open" : {
+      "comment" : "Shown in the center of the window when no file is open",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開いているファイルはありません"
+          }
+        }
+      }
+    },
+    "Only folders can be opened. To open a file, open the folder that contains it." : {
+      "comment" : "Alert detail when a file was given instead of a folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開けるのはフォルダだけです。ファイルを開くには、そのファイルを含むフォルダを開いてください。"
+          }
+        }
+      }
+    },
+    "Only folders on this Mac can be opened." : {
+      "comment" : "Alert detail when the URL is not a local file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開けるのは、この Mac 上のフォルダだけです。"
+          }
+        }
+      }
+    },
+    "Open in Restricted Mode" : {
+      "comment" : "Default button of the alert shown when a folder is opened for the first time",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "制限モードで開く"
+          }
+        }
+      }
+    },
+    "Open…" : {
+      "comment" : "File menu item that opens a folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開く…"
+          }
+        }
+      }
+    },
+    "Paste" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペースト"
+          }
+        }
+      }
+    },
+    "Quit %@" : {
+      "comment" : "App menu item. The argument is the app name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を終了"
+          }
+        }
+      }
+    },
+    "Redo" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "やり直す"
+          }
+        }
+      }
+    },
+    "Restricted Mode" : {
+      "comment" : "Toolbar item shown while the folder is open in Restricted Mode",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "制限モード"
+          }
+        }
+      }
+    },
+    "Select All" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてを選択"
+          }
+        }
+      }
+    },
+    "Services" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サービス"
+          }
+        }
+      }
+    },
+    "Show All" : {
+      "comment" : "App menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてを表示"
+          }
+        }
+      }
+    },
+    "Show Sidebar" : {
+      "comment" : "View menu item. AppKit changes it to Hide Sidebar while the sidebar is shown",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイドバーを表示"
+          }
+        }
+      }
+    },
+    "The folder doesn’t exist, or you don’t have permission to access it." : {
+      "comment" : "Alert detail when the folder is missing or inaccessible",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダが存在しないか、アクセス権がありません。"
+          }
+        }
+      }
+    },
+    "The operation couldn’t be completed." : {
+      "comment" : "Alert title for an unexpected error",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作を完了できませんでした。"
+          }
+        }
+      }
+    },
+    "This folder is open in Restricted Mode. MiketaReviewer doesn’t run Git, and you can’t start agent sessions. Click to trust the folder." : {
+      "comment" : "Tooltip of the Restricted Mode toolbar item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダは制限モードで開いています。MiketaReviewer は Git を実行せず、エージェントのセッションも開始できません。クリックするとフォルダを信頼できます。"
+          }
+        }
+      }
+    },
+    "Trust" : {
+      "comment" : "Button in the trust alerts that trusts the folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信頼する"
+          }
+        }
+      }
+    },
+    "Trust Folder…" : {
+      "comment" : "File menu item that switches the folder from Restricted Mode to trusted",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを信頼…"
+          }
+        }
+      }
+    },
+    "Trust “%@”?" : {
+      "comment" : "Title of the alert shown before switching a folder from Restricted Mode to trusted. The argument is the folder name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を信頼しますか？"
+          }
+        }
+      }
+    },
+    "Undo" : {
+      "comment" : "Edit menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取り消す"
+          }
+        }
+      }
+    },
+    "View" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "表示"
+          }
+        }
+      }
+    },
+    "Window" : {
+      "comment" : "Menu title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウインドウ"
+          }
+        }
+      }
+    },
+    "Wrap Lines" : {
+      "comment" : "View menu item that toggles line wrapping in the editor",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行を折り返す"
+          }
+        }
+      }
+    },
+    "Zoom" : {
+      "comment" : "Window menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拡大／縮小"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
