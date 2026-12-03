@@ -204,6 +204,11 @@ final class EditorTabItemView: NSView {
         didSet {
             guard item != oldValue else { return }
             applyItem()
+            // 読み上げの名前（編集済み、ディスク上にない）と役割の説明（プレビュー）の変化を VoiceOver に知らせる（NFR-09）
+            if item.name != oldValue.name || item.isEdited != oldValue.isEdited
+                || item.isMissingOnDisk != oldValue.isMissingOnDisk || item.isPreview != oldValue.isPreview {
+                postAccessibilityNotification(.titleChanged)
+            }
         }
     }
 
@@ -211,8 +216,13 @@ final class EditorTabItemView: NSView {
         didSet {
             guard isSelected != oldValue else { return }
             applyAppearance()
+            // 選択（値）の変化を VoiceOver に知らせる（⇧⌘] などでフォーカスの外から選んだときも読み直させる。NFR-09）
+            postAccessibilityNotification(.valueChanged)
         }
     }
+
+    /// アクセシビリティの通知を出す（テストでは記録に替える）
+    var postAccessibilityNotification: @MainActor (NSAccessibility.Notification) -> Void = { _ in }
 
     /// 右端に区切り線を引くか（最後のタブでは引かない）
     var showsTrailingSeparator = true {
@@ -252,6 +262,10 @@ final class EditorTabItemView: NSView {
         editedMarkView = NSImageView(image: markImage)
         // 幅 0 で作ると、並べる前のレイアウトで中の制約（余白、アイコン、名前）と自動の制約がぶつかる。最小幅で作る
         super.init(frame: NSRect(x: 0, y: 0, width: EditorTabBarView.minimumTabWidth, height: EditorTabBarView.height))
+        postAccessibilityNotification = { [weak self] notification in
+            guard let self else { return }
+            NSAccessibility.post(element: self, notification: notification)
+        }
         closeButton.target = self
         closeButton.action = #selector(closeButtonClicked(_:))
         closeButton.isBordered = false

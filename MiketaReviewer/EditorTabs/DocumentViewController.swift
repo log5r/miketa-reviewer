@@ -126,8 +126,9 @@ final class DocumentViewController: NSViewController {
         bannerStack.setHuggingPriority(.required, for: .vertical)
         bannerStack.translatesAutoresizingMaskIntoConstraints = false
         contentContainer.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(contentContainer)
+        // アクセシビリティの子の順（VoiceOver が読む順）を、上から下の見た目の順に揃える
         view.addSubview(bannerStack)
+        view.addSubview(contentContainer)
         let emptyBannerHeight = bannerStack.heightAnchor.constraint(equalToConstant: 0)
         emptyBannerHeight.priority = .defaultLow
         NSLayoutConstraint.activate([
@@ -352,12 +353,14 @@ final class DocumentViewController: NSViewController {
     private func updateLineEndingBanner(for textDocument: TextDocument) {
         let statistics = textDocument.lineEndingStatistics
         if statistics.isMixed, !dismissedBanners.contains(.mixedLineEndings) {
+            // 出たときだけ読み上げる（再読み込みで文言を差し替えるたびには読まない。NFR-09）
+            let isNew = !hasBanner(of: .mixedLineEndings)
             showBanner(EditorBannerView(
                 kind: .mixedLineEndings,
                 style: .information,
                 message: LineEndingBannerText.message(for: statistics, newLineEnding: textDocument.newLineEnding),
                 onClose: { [weak self] banner in self?.dismissBanner(banner) }
-            ))
+            ), announcing: isNew)
         } else {
             removeBanner(of: .mixedLineEndings)
         }
