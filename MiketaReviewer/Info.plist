@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Folder</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.folder</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>MiketaReviewer needs access to your Desktop folder to open folders there, and so that the git and coding agent commands it runs can read and edit files in them.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>MiketaReviewer needs access to your Documents folder to open folders there, and so that the git and coding agent commands it runs can read and edit files in them.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>MiketaReviewer needs access to your Downloads folder to open folders there, and so that the git and coding agent commands it runs can read and edit files in them.</string>
+	<key>NSFileProviderDomainUsageDescription</key>
+	<string>MiketaReviewer needs access to files managed by cloud storage and other file providers to open folders there, and so that the git and coding agent commands it runs can read and edit files in them.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>The git and coding agent commands that MiketaReviewer runs may connect to servers on your local network, such as Git hosts and development servers.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>MiketaReviewer needs access to network volumes to open folders there, and so that the git and coding agent commands it runs can read and edit files in them.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>MiketaReviewer needs access to removable volumes to open folders there, and so that the git and coding agent commands it runs can read and edit files in them.</string>
+</dict>
+</plist>

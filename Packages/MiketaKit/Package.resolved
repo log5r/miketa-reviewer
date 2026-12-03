@@ -1,5 +1,5 @@
 {
-  "originHash" : "3735899ccff479b7587feb0d7f7510c371a66cccb12cd3780ccc0c73b9655d88",
+  "originHash" : "524bd0efe6534ff28cf64e08b1ef7a1f2cb8693d4e9e31632c29605796d56c2a",
   "pins" : [
     {
       "identity" : "swift-subprocess",
@@ -17,6 +17,24 @@
       "state" : {
         "revision" : "640e5755b5826f4437eaeedd366fd776737db62c",
         "version" : "1.9.0"
+      }
+    },
+    {
+      "identity" : "swift-tree-sitter",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tree-sitter/swift-tree-sitter.git",
+      "state" : {
+        "revision" : "f97df585296977d8fcaf644cbde567151d1367b8",
+        "version" : "0.10.0"
+      }
+    },
+    {
+      "identity" : "tree-sitter",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tree-sitter/tree-sitter",
+      "state" : {
+        "revision" : "da6fe9beb4f7f67beb75914ca8e0d48ae48d6406",
+        "version" : "0.25.10"
       }
     }
   ],
