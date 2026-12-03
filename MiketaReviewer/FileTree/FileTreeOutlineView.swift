@@ -118,9 +118,12 @@ final class FileTreeCellView: NSTableCellView {
         }
     }
 
-    /// 項目を表示する
-    func configure(name: String, icon: NSImage) {
+    /// 項目を表示する。`identifier` は UI テストが行を引くための相対パス（NFR-09）
+    func configure(name: String, icon: NSImage, identifier: String) {
         nameField.stringValue = name
         iconView.image = icon
+        // 表の行とセルのビューに付けた識別子はアクセシビリティに出ない。名前の文字の要素（テキストフィールドのセル）は
+        // そのまま出るので、そこに付ける（設計書 2.5）
+        nameField.cell?.setAccessibilityIdentifier(identifier)
     }
 }

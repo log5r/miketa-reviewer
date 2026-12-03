@@ -84,9 +84,12 @@ final class FileNavigatorTests {
         await fixture.expandAsUser("Sources")
         fixture.outlineView.layoutSubtreeIfNeeded()
 
+        // 行とセルのビューの識別子はアクセシビリティに出ないので、名前の文字の要素に付ける（設計書 2.5）
         let row = fixture.row(of: "Sources/main.swift")
-        let rowView = try #require(fixture.outlineView.rowView(atRow: row, makeIfNecessary: true))
-        #expect(rowView.accessibilityIdentifier() == "Sources/main.swift")
+        let cell = try #require(fixture.outlineView.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)
+        let nameCell = try #require(cell.textField?.cell)
+        #expect(nameCell.accessibilityIdentifier() == "Sources/main.swift")
+        #expect(nameCell.accessibilityValue() as? String == "main.swift")
     }
 
     // MARK: - 外部の変化（FT-04）

@@ -11,7 +11,7 @@ import WorkspaceKit
 ///   固定、キーボードで選択を移したときは選択が止まってからプレビュー）。受け手は開いている文書の一覧（T11）
 /// - コマンド（Finder に表示、Quick Look、パスのコピー）は、メインメニューとコンテキストメニューから同じセレクタで届く
 final class FileNavigatorViewController: NSViewController {
-    /// UI テストでツリーを探すための識別子（NFR-09）。行の識別子は項目の相対パス
+    /// UI テストでツリーを探すための識別子（NFR-09）。行の名前の要素の識別子は項目の相対パス
     static let outlineAccessibilityIdentifier = "file-tree"
 
     let session: WorkspaceSession
@@ -419,15 +419,8 @@ extension FileNavigatorViewController: NSOutlineViewDataSource, NSOutlineViewDel
         let cell = outlineView.makeView(withIdentifier: FileTreeCellView.reuseIdentifier, owner: self) as? FileTreeCellView
             ?? FileTreeCellView(frame: .zero)
         // アイコンは見えている行についてだけ、種類ごとのキャッシュから取る
-        cell.configure(name: node.name, icon: iconProvider.icon(for: node.entry))
+        cell.configure(name: node.name, icon: iconProvider.icon(for: node.entry), identifier: node.path.description)
         return cell
-    }
-
-    func outlineView(_ outlineView: NSOutlineView, didAdd rowView: NSTableRowView, forRow row: Int) {
-        // UI テストが相対パスで行を引けるように（NFR-09）
-        if let node = node(atRow: row) {
-            rowView.setAccessibilityIdentifier(node.path.description)
-        }
     }
 
     func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
