@@ -65,7 +65,7 @@ public final class DiffDocument {
     /// 閾値を超えたファイルで「差分を表示」を押した（計画 2 の K10）
     public internal(set) var allowsLargeFile = false
     /// 計算の世代。古い結果を捨てる
-    @ObservationIgnored public internal(set) var generation: UInt64 = 0
+    @ObservationIgnored public private(set) var generation: UInt64 = 0
 
     init(comparison: DiffComparison) {
         self.comparison = comparison
@@ -74,6 +74,29 @@ public final class DiffDocument {
     /// 計算できた内容
     public var loadedContent: DiffTabContent? {
         if case .loaded(let content) = content { content } else { nil }
+    }
+
+    /// 計算を始める（`DiffLoading` の実装が呼ぶ）。世代を進め、まだ内容がなければ計算中にする
+    /// （計算し直しの間は前の内容のまま）。返した世代を `deliver(_:generation:)` に渡す
+    public func beginLoading() -> UInt64 {
+        generation &+= 1
+        if loadedContent == nil {
+            content = .loading
+        }
+        return generation
+    }
+
+    /// 計算の結果を写す。`generation` が今の世代でなければ（後から計算し直した、止めた）捨てる。写したら true
+    @discardableResult
+    public func deliver(_ content: DiffDocumentContent, generation: UInt64) -> Bool {
+        guard generation == self.generation else { return false }
+        self.content = content
+        return true
+    }
+
+    /// 計算を止めた。遅れて届いた結果を捨てる
+    public func cancelLoading() {
+        generation &+= 1
     }
 
     /// まだ計算していない

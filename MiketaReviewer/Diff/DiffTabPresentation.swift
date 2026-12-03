@@ -1,0 +1,202 @@
+import AppKit
+import DiffCore
+import GitKit
+import WorkspaceKit
+
+/// 差分のタブの見せ方（T43。設計書 2.5 の「差分のタブ」。仕様 DF-13、DF-17）。中身から出すものを決める純粋な関数
+enum DiffTabPresentation {
+    /// 中身の代わりに出す案内
+    struct Notice: Equatable {
+        var title: String
+        var message: String
+        /// 案内のボタン（「差分を表示」）。なければ nil
+        var actionTitle: String?
+    }
+
+    /// タブに出すもの
+    enum Display {
+        /// 計算中（初めての計算）
+        case loading
+        /// 差分ビュー
+        case diff(DiffViewContent)
+        case notice(Notice)
+    }
+
+    static func display(of content: DiffDocumentContent, title: String) -> Display {
+        switch content {
+        case .notLoaded, .loading:
+            return .loading
+        case .failed(let error):
+            return .notice(Notice(title: cannotShowTitle, message: failureMessage(error), actionTitle: nil))
+        case .loaded(let content):
+            switch content.body {
+            case .text(let diff):
+                return .diff(DiffViewContent(title: title, diff: diff.diff, oldLines: diff.oldLines, newLines: diff.newLines))
+            case .identical:
+                return .notice(Notice(
+                    title: String(localized: "No Changes", comment: "Title shown in a diff tab when both sides are the same"),
+                    message: String(localized: "The contents are the same on both sides.", comment: "Message shown in a diff tab when both sides are the same"),
+                    actionTitle: nil
+                ))
+            case .binary(let oldSize, let newSize):
+                return .notice(Notice(
+                    title: String(localized: "Binary File", comment: "Title shown in a diff tab for a binary file"),
+                    message: String(localized: "A text diff isn’t shown for binary files.", comment: "Message shown in a diff tab for a binary file")
+                        + sizeSuffix(old: oldSize, new: newSize),
+                    actionTitle: nil
+                ))
+            case .tooLarge(let oldSize, let newSize):
+                return .notice(Notice(
+                    title: String(localized: "Large File", comment: "Title shown in a diff tab for a file too large to compare automatically"),
+                    message: String(
+                        localized: "This file is large, so its diff isn’t computed automatically.",
+                        comment: "Message shown in a diff tab for a file too large to compare automatically"
+                    ) + sizeSuffix(old: oldSize, new: newSize),
+                    actionTitle: showDiffTitle
+                ))
+            case .submodule(let old, let new, let workingTreeChanged):
+                return .notice(Notice(
+                    title: String(localized: "Submodule", comment: "Title shown in a diff tab for a submodule"),
+                    message: submoduleMessage(old: old, new: new, workingTreeChanged: workingTreeChanged),
+                    actionTitle: nil
+                ))
+            }
+        }
+    }
+
+    static var showDiffTitle: String {
+        String(localized: "Show Diff", comment: "Button in a diff tab that computes the diff of a large file")
+    }
+
+    static var cannotShowTitle: String {
+        String(localized: "Can’t Show Diff", comment: "Title shown in a diff tab when the diff can't be computed")
+    }
+
+    static func failureMessage(_ error: any Error) -> String {
+        if error as? RepositoryError == .notAvailable {
+            return String(
+                localized: "The Git repository isn’t available. Trust the folder, or check that Git is installed.",
+                comment: "Message shown in a diff tab when the repository isn't loaded"
+            )
+        }
+        return String(localized: "Git couldn’t read the contents to compare.", comment: "Message shown in a diff tab when reading the contents failed")
+    }
+
+    /// 両側の大きさ（「（旧 1.2 MB、新 1.3 MB）」）
+    static func sizeSuffix(old: Int?, new: Int?) -> String {
+        let format = { (size: Int?) -> String in
+            size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+                ?? noneText
+        }
+        return " " + String(
+            localized: "(Old: \(format(old)), New: \(format(new)))",
+            comment: "Sizes of the two sides of a diff. The arguments are file sizes such as 1.2 MB"
+        )
+    }
+
+    static func shortID(_ id: ObjectID?) -> String {
+        id.map { String($0.hex.prefix(7)) } ?? noneText
+    }
+
+    /// 片側がないときの大きさとコミット
+    static var noneText: String {
+        String(localized: "None", comment: "Shown for the size or commit of a side of a diff that has no contents")
+    }
+
+    static func submoduleMessage(old: ObjectID?, new: ObjectID?, workingTreeChanged: Bool) -> String {
+        if workingTreeChanged {
+            return String(
+                localized: "The submodule points to a different commit than \(shortID(old)).",
+                comment: "Message shown in a diff tab for a submodule whose working tree is at another commit. The argument is a short commit ID"
+            )
+        }
+        return String(
+            localized: "The submodule commit changed from \(shortID(old)) to \(shortID(new)).",
+            comment: "Message shown in a diff tab for a submodule whose recorded commit changed. The arguments are short commit IDs"
+        )
+    }
+
+    // MARK: - 注記（DF-17）
+
+    static func text(of note: DiffNote) -> String {
+        switch note {
+        case .renamed(let from, let similarity?):
+            String(
+                localized: "Renamed from \(from.string) (\(similarity)% similar)",
+                comment: "Note in a diff tab. The arguments are the original path and the similarity percentage"
+            )
+        case .renamed(let from, nil):
+            String(localized: "Renamed from \(from.string)", comment: "Note in a diff tab. The argument is the original path")
+        case .modeChanged(let old, let new):
+            String(
+                localized: "File mode changed from \(old.description) to \(new.description)",
+                comment: "Note in a diff tab. The arguments are Git file modes such as 100644"
+            )
+        case .encodingDiffers(let old, let new):
+            String(
+                localized: "Encoding changed from \(name(of: old)) to \(name(of: new))",
+                comment: "Note in a diff tab. The arguments are encoding names such as UTF-8 or Shift_JIS"
+            )
+        case .lineEndingDiffers(let old, let new):
+            String(
+                localized: "Line endings changed from \(LineEndingBannerText.name(of: old)) to \(LineEndingBannerText.name(of: new))",
+                comment: "Note in a diff tab. The arguments are line ending names such as LF or CRLF"
+            )
+        case .lfsPointer:
+            String(
+                localized: "Git LFS pointer. The contents of the large file aren’t compared.",
+                comment: "Note in a diff tab for a Git LFS pointer file"
+            )
+        case .approximate:
+            String(
+                localized: "This diff is approximate because computing it took too long.",
+                comment: "Note in a diff tab when the diff computation was cut short"
+            )
+        }
+    }
+
+    /// エンコーディングと BOM の名前（「UTF-8 (BOM)」）
+    static func name(of format: TextFormat) -> String {
+        let name = UnsavedChangesAlert.displayName(of: format.encoding)
+        return format.hasByteOrderMark
+            ? String(localized: "\(name) with BOM", comment: "Encoding name with a byte order mark. The argument is an encoding name such as UTF-8")
+            : name
+    }
+
+    // MARK: - 比較対象（DF-13）
+
+    static func title(of comparison: DiffComparison) -> String {
+        switch comparison {
+        case .workingTreeToIndex:
+            String(localized: "Working Tree vs. Index", comment: "Comparison in a diff tab: the file on disk compared with the staged version")
+        case .indexToHead:
+            String(localized: "Index vs. HEAD", comment: "Comparison in a diff tab: the staged version compared with the last commit")
+        case .workingTreeToHead:
+            String(localized: "Working Tree vs. HEAD", comment: "Comparison in a diff tab: the file on disk compared with the last commit")
+        }
+    }
+
+    static var comparisonLabel: String {
+        String(localized: "Comparison", comment: "Accessibility label of the pop-up button that chooses what a diff tab compares")
+    }
+
+    /// 未保存の変更のバナー（K8）
+    static var unsavedChangesMessage: String {
+        String(
+            localized: "This file has unsaved changes. The diff compares the file on disk.",
+            comment: "Banner in a diff tab when the file has unsaved changes in an editor tab"
+        )
+    }
+
+    /// 作業ツリー側を含む比較で、エディタのタブに未保存の変更があるか
+    static func showsUnsavedBanner(comparison: DiffComparison, editorHasUnsavedChanges: Bool) -> Bool {
+        comparison.includesWorkingTree && editorHasUnsavedChanges
+    }
+
+    // MARK: - タブ
+
+    /// タブの読み上げのラベル（「a.txt、差分」）
+    static func tabAccessibilityLabel(name: String) -> String {
+        String(localized: "\(name), Diff", comment: "Accessibility label of a diff tab. The argument is the file name")
+    }
+}

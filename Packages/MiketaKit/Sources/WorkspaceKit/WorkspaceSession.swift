@@ -284,14 +284,10 @@ extension WorkspaceSession: DiffLoading {
         guard let diff = document.diff else { return }
         let key = ObjectIdentifier(document)
         diffTasks.removeValue(forKey: key)?.cancel()
-        diff.generation &+= 1
-        let generation = diff.generation
+        let generation = diff.beginLoading()
         guard case .loaded(let snapshot) = repository.state else {
-            diff.content = .failed(RepositoryError.notAvailable)
+            diff.deliver(.failed(RepositoryError.notAvailable), generation: generation)
             return
-        }
-        if diff.loadedContent == nil {
-            diff.content = .loading
         }
         let repoPath = snapshot.mapping.repoPath(for: document.path)
         let entry = snapshot.status.entries.first { $0.path == repoPath }
@@ -319,17 +315,17 @@ extension WorkspaceSession: DiffLoading {
             self.diffTasks[key] = nil
             switch result {
             case .success(let content):
-                diff.content = .loaded(content)
+                diff.deliver(.loaded(content), generation: generation)
             case .failure(let error):
                 Self.logger.error("差分を計算できなかった: \(String(describing: error), privacy: .private)")
-                diff.content = .failed(error)
+                diff.deliver(.failed(error), generation: generation)
             }
         }
     }
 
     public func cancelDiff(of document: OpenDocument) {
         diffTasks.removeValue(forKey: ObjectIdentifier(document))?.cancel()
-        document.diff?.generation &+= 1
+        document.diff?.cancelLoading()
     }
 
     /// 差分の計算が落ち着くまで待つ（テスト用）

@@ -181,6 +181,43 @@ struct ChangesNavigatorTests {
         #expect(controller.validateMenuItem(NSMenuItem(title: "", action: #selector(ChangesNavigatorViewController.showInFinder(_:)), keyEquivalent: "")))
     }
 
+    /// クリックした行の差分を開く。比較対象はグループの既定（K5）。シングルクリックはプレビュー、ダブルクリックは固定（DF-13）
+    @Test func clickingRowOpensDiffWithGroupDefault() throws {
+        let (controller, folder) = try makeController()
+        defer {
+            controller.session.close()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        controller.apply(.list(Self.list([
+            Self.tracked("a.txt", staged: .modified, unstaged: .modified),
+            .untracked(RepoPath("n.txt")),
+        ]), refreshFailed: false))
+        let outline = controller.outlineView
+        let documents = controller.session.documents
+        // 0: ステージ済み、1: a.txt、2: 未ステージ、3: a.txt、4: 未追跡、5: n.txt
+        outline.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        controller.openDiff(atRow: 1, presentation: .preview)
+        let staged = try #require(documents.diffDocument(at: WorkspacePath("a.txt")!))
+        #expect(staged.diff?.comparison == .indexToHead)
+        #expect(staged.isPreview)
+
+        outline.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
+        controller.openDiff(atRow: 3, presentation: .pinned)
+        #expect(documents.diffDocument(at: WorkspacePath("a.txt")!) === staged)
+        #expect(staged.diff?.comparison == .workingTreeToIndex)
+        #expect(!staged.isPreview)
+
+        controller.openDiff(atRow: 5, presentation: .pinned)
+        #expect(documents.diffDocument(at: WorkspacePath("n.txt")!)?.diff?.comparison == .workingTreeToIndex)
+
+        // グループの行と、複数選択のシングルクリックでは開かない
+        let count = documents.documents.count
+        controller.openDiff(atRow: 0, presentation: .pinned)
+        outline.selectRowIndexes(IndexSet([1, 3]), byExtendingSelection: false)
+        controller.openDiff(atRow: 1, presentation: .preview)
+        #expect(documents.documents.count == count)
+    }
+
     /// 状態の表示では一覧を隠す。変更がなければ一覧の上に「変更はありません」
     @Test func placeholderReplacesList() throws {
         let (controller, folder) = try makeController()
