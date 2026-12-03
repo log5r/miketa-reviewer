@@ -338,4 +338,111 @@ struct FileOperationTests {
             try await session.trashItem(at: path("a.txt"))
         }
     }
+
+    // MARK: - 移動とコピー（T15。仕様 FT-02、ED-04）
+
+    /// フォルダを別のフォルダへ移すと、配下のタブがすべて追従する。未保存の変更とアンドゥの履歴は同じ文書のまま残る
+    @Test func movingAFolderIntoAnotherKeepsItsTabsUnsavedChangesAndUndo() async throws {
+        host.addDirectory("src")
+        host.addDirectory("src/core")
+        addFile("src/a.swift", "a\n")
+        addFile("src/core/b.swift", "b\n")
+        host.addDirectory("lib")
+        let (a, aText) = try await open("src/a.swift")
+        let (b, _) = try await open("src/core/b.swift")
+        try #require(aText.buffer as? FakeTextBuffer).undoableReplace(0..<0, with: "X")
+        session.fileTree.restoreExpandedPaths([path("src"), path("src/core")])
+
+        let move = try await session.moveItem(at: path("src"), into: path("lib"))
+        await documents.waitForPendingDiskChecks()
+
+        #expect(move == PathMove(source: path("src"), destination: path("lib/src")))
+        #expect(host.operations == [.move(path("src"), path("lib/src"))])
+        #expect(a.path == path("lib/src/a.swift"))
+        #expect(b.path == path("lib/src/core/b.swift"))
+        #expect(a.textDocument === aText)
+        #expect(a.hasUnsavedChanges)
+        #expect(aText.undoManager.canUndo)
+        #expect([a, b].allSatisfy { $0.diskStatus == .present })
+        #expect(session.fileTree.expandedPaths == [path("lib/src"), path("lib/src/core")])
+    }
+
+    /// 同じ場所への移動は何もしない。移動先に同じ名前があれば、上書きせずに itemExists（大文字小文字違いも）
+    @Test func movingIntoAFolderDoesNotOverwrite() async throws {
+        addFile("a.txt")
+        host.addDirectory("lib")
+        addFile("lib/A.txt")
+
+        #expect(try await session.moveItem(at: path("a.txt"), into: .root) == nil)
+        await #expect(throws: WorkspaceError.itemExists(path("lib/a.txt"))) {
+            try await session.moveItem(at: path("a.txt"), into: path("lib"))
+        }
+        #expect(host.operations.isEmpty)
+    }
+
+    /// 自分自身と配下へは、ディスクに触れずに断る
+    @Test func movingOrCopyingIntoItselfIsRejected() async throws {
+        host.addDirectory("src")
+        host.addDirectory("src/core")
+
+        await #expect(throws: WorkspaceError.fileSystemFailed(path("src/core"), errno: EINVAL)) {
+            try await session.moveItem(at: path("src"), into: path("src/core"))
+        }
+        await #expect(throws: WorkspaceError.fileSystemFailed(path("src"), errno: EINVAL)) {
+            try await session.copyItem(at: path("src"), into: path("src"), copyWord: "copy")
+        }
+        #expect(host.operations.isEmpty)
+    }
+
+    /// 移動先を開いている古いタブに未保存の変更があれば、別のフォルダへの移動も断る（T14 と同じ）
+    @Test func unsavedTabAtTheDestinationBlocksTheMoveIntoAFolder() async throws {
+        addFile("a.txt", "a\n")
+        host.addDirectory("lib")
+        addFile("lib/a.txt", "old\n")
+        let (stale, staleText) = try await open("lib/a.txt")
+        staleText.buffer.replaceCharacters(in: 0..<0, with: "X")
+        host.remove("lib/a.txt")
+        contents.remove("lib/a.txt")
+
+        await #expect(throws: WorkspaceError.itemExists(path("lib/a.txt"))) {
+            try await session.moveItem(at: path("a.txt"), into: path("lib"))
+        }
+        #expect(host.operations.isEmpty)
+        #expect(!stale.isClosed)
+    }
+
+    /// コピーは、同じ名前がなければ同じ名前、あれば複製と同じ名前の付け方（上書きしない）
+    @Test func copyingIntoAFolderNamesLikeADuplicateOnlyWhenTaken() async throws {
+        host.addDirectory("src")
+        addFile("src/a.txt", "a\n")
+        host.addDirectory("lib")
+        addFile("lib/A.txt", "other\n")
+        host.addDirectory("docs")
+
+        let plain = try await session.copyItem(at: path("src/a.txt"), into: path("docs"), copyWord: "copy")
+        let taken = try await session.copyItem(at: path("src/a.txt"), into: path("lib"), copyWord: "copy")
+        let same = try await session.copyItem(at: path("src/a.txt"), into: path("src"), copyWord: "copy")
+        let folder = try await session.copyItem(at: path("src"), into: path("lib"), copyWord: "のコピー")
+
+        #expect(plain == path("docs/a.txt"))
+        #expect(taken == path("lib/a copy.txt"))
+        #expect(same == path("src/a copy.txt"))
+        #expect(folder == path("lib/src"))
+        #expect(contents.data(at: "lib/a copy.txt") == Data("a\n".utf8))
+        #expect(contents.data(at: "lib/A.txt") == Data("other\n".utf8))
+        await #expect(throws: WorkspaceError.itemNotFound(path("missing.txt"))) {
+            try await session.copyItem(at: path("missing.txt"), into: path("lib"), copyWord: "copy")
+        }
+    }
+
+    /// 検証の後に同じ名前が作られたら、名前を決め直す
+    @Test func copyRetriesWhenTheNameIsTakenMeanwhile() async throws {
+        addFile("a.txt")
+        host.addDirectory("lib")
+        host.beforeNextOperation { [host] in host.addFile("lib/a.txt") }
+
+        let copy = try await session.copyItem(at: path("a.txt"), into: path("lib"), copyWord: "copy")
+
+        #expect(copy == path("lib/a copy.txt"))
+    }
 }

@@ -60,18 +60,44 @@ extension WorkspaceSession {
     /// - Parameter copyWord: 名前に足す語。ユーザーに見える文字列なので、アプリが渡す（設計 9 章）
     public func duplicateItem(at path: WorkspacePath, copyWord: String) async throws -> WorkspacePath {
         guard let parent = path.parent else { throw WorkspaceError.permissionDenied(path) }
-        guard let entry = try await host.entry(at: path) else { throw WorkspaceError.itemNotFound(path) }
+        // 同じフォルダでは元の名前と必ず重なるので、複製の名前になる
+        return try await copyItem(at: path, into: parent, copyWord: copyWord)
+    }
+
+    /// `directory` の直下へ移す（T15）。名前は変えない。同じ名前があれば `itemExists`（上書きしない）。
+    /// すでに `directory` の直下なら何もせず nil を返す。手順は `moveItem(at:to:)` と同じ（保存を待ち、パスを付け替える）。
+    /// `directory` が `source` 自身か配下なら、ディスクに触れずに `fileSystemFailed(directory, errno: EINVAL)` を投げる
+    @discardableResult
+    public func moveItem(at source: WorkspacePath, into directory: WorkspacePath) async throws -> PathMove? {
+        guard !source.isRoot else { throw WorkspaceError.permissionDenied(source) }
+        guard !directory.isSelfOrDescendant(of: source) else { throw WorkspaceError.fileSystemFailed(directory, errno: EINVAL) }
+        guard source.parent != directory else { return nil }
+        return try await moveItem(at: source, to: directory.appending(source.name))
+    }
+
+    /// `directory` の直下へコピーし、コピーのパスを返す（T15、複製）。同じ名前がなければ同じ名前、
+    /// あれば `FileNameRules.duplicateName`（「a copy.txt」。同じフォルダなら複製と同じ名前）。上書きしない。
+    /// `directory` が `source` 自身か配下なら、ディスクに触れずに `fileSystemFailed(directory, errno: EINVAL)` を投げる
+    ///
+    /// - Parameter copyWord: 名前に足す語。ユーザーに見える文字列なので、アプリが渡す（設計 9 章）
+    public func copyItem(at source: WorkspacePath, into directory: WorkspacePath, copyWord: String) async throws -> WorkspacePath {
+        guard !source.isRoot else { throw WorkspaceError.permissionDenied(source) }
+        guard !directory.isSelfOrDescendant(of: source) else { throw WorkspaceError.fileSystemFailed(directory, errno: EINVAL) }
+        guard let entry = try await host.entry(at: source) else { throw WorkspaceError.itemNotFound(source) }
         let isDirectory = entry.kind == .directory
         var attempt = 0
         while true {
             attempt += 1
-            let (siblings, caseSensitive) = try await siblingNames(in: parent)
-            let name = FileNameRules.duplicateName(
-                of: path.name, isDirectory: isDirectory, copyWord: copyWord, siblings: siblings, caseSensitive: caseSensitive
-            )
-            let destination = parent.appending(name)
+            let (siblings, caseSensitive) = try await siblingNames(in: directory)
+            let taken = siblings.contains { FileNameRules.namesCollide(source.name, $0, caseSensitive: caseSensitive) }
+            let name = taken
+                ? FileNameRules.duplicateName(
+                    of: source.name, isDirectory: isDirectory, copyWord: copyWord, siblings: siblings, caseSensitive: caseSensitive
+                )
+                : source.name
+            let destination = directory.appending(name)
             do {
-                try await host.copyItem(at: path, to: destination)
+                try await host.copyItem(at: source, to: destination)
                 return destination
             } catch WorkspaceError.itemExists where attempt < Self.maximumNamingAttempts {
                 continue

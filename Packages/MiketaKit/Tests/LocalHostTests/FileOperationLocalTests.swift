@@ -43,6 +43,39 @@ struct FileOperationLocalTests {
         #expect(dir.contents("src/b.txt") == "a")
     }
 
+    /// 別のフォルダへの移動とコピー（T15）。移動は配下ごと移り、同じ名前があれば上書きしない。
+    /// コピーは同じ名前がなければ同じ名前、あれば複製の名前で、元はそのまま残る
+    @Test func movesAndCopiesIntoFoldersOnDisk() async throws {
+        let dir = try TemporaryDirectory()
+        dir.makeDirectory("src")
+        dir.makeDirectory("src/core")
+        dir.write("src/core/a.txt", "a")
+        dir.write("b.txt", "b")
+        dir.makeDirectory("lib")
+        dir.write("lib/b.txt", "other")
+        let session = try makeSession(dir)
+
+        let move = try await session.moveItem(at: path("src"), into: path("lib"))
+        #expect(move == PathMove(source: path("src"), destination: path("lib/src")))
+        #expect(!dir.exists("src"))
+        #expect(dir.contents("lib/src/core/a.txt") == "a")
+        await #expect(throws: WorkspaceError.itemExists(path("lib/b.txt"))) {
+            try await session.moveItem(at: path("b.txt"), into: path("lib"))
+        }
+        #expect(dir.contents("b.txt") == "b")
+        #expect(dir.contents("lib/b.txt") == "other")
+
+        let copy = try await session.copyItem(at: path("b.txt"), into: path("lib"), copyWord: "copy")
+        let folderCopy = try await session.copyItem(at: path("lib/src"), into: .root, copyWord: "copy")
+        #expect(copy == path("lib/b copy.txt"))
+        #expect(dir.contents("lib/b copy.txt") == "b")
+        #expect(dir.contents("lib/b.txt") == "other")
+        #expect(folderCopy == path("src"))
+        #expect(dir.contents("src/core/a.txt") == "a")
+        #expect(dir.contents("lib/src/core/a.txt") == "a")
+        #expect(dir.contents("b.txt") == "b")
+    }
+
     /// 大文字小文字だけの名前変更（このボリュームが区別しなくてもできる）と、ほかの項目との大文字小文字違いの衝突
     @Test func renamesOnlyTheCaseThroughTheSession() async throws {
         let dir = try TemporaryDirectory()
