@@ -417,16 +417,22 @@ final class FileNavigatorViewController: NSViewController {
             (FileCommandTitles.duplicate, #selector(duplicateFileItems(_:))),
             (FileCommandTitles.moveToTrash, #selector(moveFileItemsToTrash(_:))),
             nil,
+            // 編集メニューの「コピー」「ペースト」と同じセレクタ（T15）。Finder と同じくコンテキストメニューにも置く（G57）
+            (FileCommandTitles.copy, #selector(copyFileItems(_:))),
+            (FileCommandTitles.paste, #selector(pasteFileItems(_:))),
+            nil,
             (FileCommandTitles.copyPath, #selector(copyPath(_:))),
             (FileCommandTitles.copyRelativePath, #selector(copyRelativePath(_:))),
         ])
     }
 
-    /// 行のない場所のコンテキストメニュー。ルートに作る（T14）
+    /// 行のない場所のコンテキストメニュー。ルートに作る（T14）、ルートに貼り付ける（T24）
     private func makeBackgroundMenu() -> NSMenu {
         makeMenu([
             (FileCommandTitles.newFile, #selector(createFile(_:))),
             (FileCommandTitles.newFolder, #selector(createFolder(_:))),
+            nil,
+            (FileCommandTitles.paste, #selector(pasteFileItems(_:))),
         ])
     }
 

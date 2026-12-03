@@ -226,14 +226,9 @@ struct MainMenuBuilder {
             title: String(localized: "Cut", comment: "Edit menu item"),
             action: #selector(NSText.cut(_:)), key: "x"
         )
-        menu.addItem(
-            title: String(localized: "Copy", comment: "Edit menu item"),
-            action: #selector(NSText.copy(_:)), key: "c"
-        )
-        menu.addItem(
-            title: String(localized: "Paste", comment: "Edit menu item"),
-            action: #selector(NSText.paste(_:)), key: "v"
-        )
+        // ツリーでは項目のコピー＆ペースト（T15）。同じ名前をツリーのコンテキストメニューでも使う
+        menu.addItem(title: FileCommandTitles.copy, action: #selector(NSText.copy(_:)), key: "c")
+        menu.addItem(title: FileCommandTitles.paste, action: #selector(NSText.paste(_:)), key: "v")
         menu.addItem(
             title: String(localized: "Delete", comment: "Edit menu item"),
             action: #selector(NSText.delete(_:))
@@ -254,6 +249,22 @@ struct MainMenuBuilder {
         )
         menu.addItem(.separator())
         menu.addSubmenuItem(makeFindMenu())
+        // TextEdit の並びのうち、コードエディタで働くもの（設計書 2.1）。スペルと文法、自動置換はエディタで切っているので置かない
+        menu.addSubmenuItem(makeSpeechMenu())
+        return menu
+    }
+
+    /// 編集 > スピーチ（TextEdit と同じ）。受け手は `NSTextView`（エディタ、検索バーやシートの欄）の標準のアクション
+    private func makeSpeechMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "Speech", comment: "Edit menu item that opens the Speech submenu"))
+        menu.addItem(
+            title: String(localized: "Start Speaking", comment: "Edit > Speech menu item that reads the selected text, or all the text, aloud"),
+            action: #selector(NSTextView.startSpeaking(_:))
+        )
+        menu.addItem(
+            title: String(localized: "Stop Speaking", comment: "Edit > Speech menu item"),
+            action: #selector(NSTextView.stopSpeaking(_:))
+        )
         return menu
     }
 

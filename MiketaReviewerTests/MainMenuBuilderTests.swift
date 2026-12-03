@@ -252,11 +252,51 @@ struct MainMenuBuilderTests {
         #expect(TextEditingKeys.isShadowed(by: item) == sample.shadows)
     }
 
+    /// 全項目（隠した ⇧⌘W の「ウインドウを閉じる」と、⌥ で出る代替の「すべてを保存」を含む）のキー等価が重ならない（T24）。
+    /// Shift を含む文字（大文字、`{` など）は、Shift と元のキーに直して比べる（⌘{ と ⇧⌘[ は同じキー）
     @Test func everyKeyEquivalentIsUnique() {
-        let shortcuts = allItems(in: mainMenu.menu)
-            .filter { !$0.keyEquivalent.isEmpty }
-            .map { "\($0.keyEquivalentModifierMask.rawValue)-\($0.keyEquivalent)" }
-        #expect(Set(shortcuts).count == shortcuts.count)
+        let items = allItems(in: mainMenu.menu).filter { !$0.keyEquivalent.isEmpty }
+        // 隠した項目と代替の項目も比べる対象に入っている
+        #expect(items.contains { $0.action == #selector(NSWindow.performClose(_:)) && $0.allowsKeyEquivalentWhenHidden })
+        #expect(items.contains { $0.isAlternate })
+        let shortcuts = Dictionary(grouping: items, by: KeyShortcut.init(item:))
+        let duplicates = shortcuts.filter { $0.value.count > 1 }.map { "\($0.key): \($0.value.map(\.title))" }
+        #expect(duplicates.isEmpty, "\(duplicates)")
+        // ⌘W と ⇧⌘W は別のキー
+        let closeTab = KeyShortcut(key: "w", modifiers: .command)
+        let closeWindow = KeyShortcut(key: "w", modifiers: [.command, .shift])
+        #expect(shortcuts[closeTab]?.map(\.action) == [#selector(AppDelegate.closeTabOrWindow(_:))])
+        #expect(shortcuts[closeWindow]?.map(\.action) == [#selector(NSWindow.performClose(_:))])
+    }
+
+    /// 比べ方の見本: Shift を含む文字と、Shift と元のキーの組は同じキー
+    @Test func keyShortcutNormalizesShiftedCharacters() {
+        func item(_ key: String, _ modifiers: NSEvent.ModifierFlags) -> NSMenuItem {
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            return item
+        }
+        #expect(KeyShortcut(item: item("{", .command)) == KeyShortcut(item: item("[", [.command, .shift])))
+        #expect(KeyShortcut(item: item("W", .command)) == KeyShortcut(item: item("w", [.command, .shift])))
+        #expect(KeyShortcut(item: item("!", .command)) == KeyShortcut(item: item("1", [.command, .shift])))
+        #expect(KeyShortcut(item: item("w", .command)) != KeyShortcut(item: item("w", [.command, .shift])))
+        #expect(KeyShortcut(item: item("s", .command)) != KeyShortcut(item: item("s", [.command, .option])))
+    }
+
+    /// 編集 > スピーチ（T24）。TextEdit と同じ置き場で、受け手は NSTextView の標準のアクション
+    @Test func editMenuHasSpeechSubmenuAfterFind() throws {
+        let editMenu = try submenu(at: 2)
+        let titles = editMenu.items.map(\.title)
+        let find = try #require(titles.firstIndex(of: String(localized: "Find")))
+        let speech = try #require(titles.firstIndex(of: String(localized: "Speech")))
+        #expect(speech == find + 1)
+        let items = try #require(editMenu.items[speech].submenu).items
+        #expect(items.map(\.action) == [#selector(NSTextView.startSpeaking(_:)), #selector(NSTextView.stopSpeaking(_:))])
+        #expect(items.allSatisfy { $0.keyEquivalent.isEmpty && $0.target == nil })
+        // スペルと文法、自動置換はエディタで切っているので置かない（設計書 2.1）
+        let actions = allItems(in: editMenu).compactMap(\.action)
+        #expect(!actions.contains(#selector(NSTextView.showGuessPanel(_:))))
+        #expect(!actions.contains(#selector(NSTextView.orderFrontSubstitutionsPanel(_:))))
     }
 
     @Test func everyCommandIsSentThroughTheResponderChain() {
@@ -315,5 +355,47 @@ enum TextEditingKeys {
             return primary == .control
         }
         return false
+    }
+}
+
+/// メニューのキー等価を、押すキーで比べるための値（T24）。
+///
+/// AppKit はキー等価の文字に Shift を含めてよい（`W` は ⇧⌘W、`{` は US 配列の ⇧⌘[）。比べるときは、Shift を含む文字を
+/// Shift と元のキーに直す。修飾キーは ⌘・⌥・⌃・⇧ だけを見る
+struct KeyShortcut: Hashable, CustomStringConvertible {
+    /// US 配列で Shift を押して入る記号と、元のキー
+    private static let shiftedSymbols: [Character: Character] = [
+        "{": "[", "}": "]", "<": ",", ">": ".", "?": "/", ":": ";", "\"": "'", "|": "\\", "+": "=", "_": "-", "~": "`",
+        "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
+    ]
+
+    let key: String
+    let modifiers: UInt
+
+    init(key: String, modifiers: NSEvent.ModifierFlags) {
+        var modifiers = modifiers.intersection([.command, .option, .control, .shift])
+        var key = key
+        if key.count == 1, let character = key.first {
+            if let base = Self.shiftedSymbols[character] {
+                key = String(base)
+                modifiers.insert(.shift)
+            } else if character.isUppercase {
+                key = key.lowercased()
+                modifiers.insert(.shift)
+            }
+        }
+        self.key = key
+        self.modifiers = modifiers.rawValue
+    }
+
+    @MainActor
+    init(item: NSMenuItem) {
+        self.init(key: item.keyEquivalent, modifiers: item.keyEquivalentModifierMask)
+    }
+
+    var description: String {
+        let flags = NSEvent.ModifierFlags(rawValue: modifiers)
+        let symbols: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return symbols.filter { flags.contains($0.0) }.map(\.1).joined() + key.uppercased()
     }
 }

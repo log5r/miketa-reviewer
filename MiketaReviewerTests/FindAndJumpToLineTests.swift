@@ -97,10 +97,12 @@ final class FindAndJumpToLineTests {
         #expect(menu.items.prefix(5).map(\.tag) == [1, 12, 2, 3, 7])
     }
 
-    @Test func findSubmenuIsTheLastItemOfTheEditMenu() throws {
+    /// 「検索」は区切り線の後に置き、後ろには「スピーチ」だけが続く（TextEdit と同じ並び。設計書 2.1）
+    @Test func findSubmenuFollowsASeparatorNearTheEndOfTheEditMenu() throws {
         let editMenu = try editMenu
-        #expect(editMenu.items.last?.submenu?.title == String(localized: "Find"))
-        #expect(editMenu.items.dropLast().last?.isSeparatorItem == true)
+        let find = try #require(editMenu.items.firstIndex { $0.submenu?.title == String(localized: "Find") })
+        #expect(editMenu.items[find - 1].isSeparatorItem)
+        #expect(editMenu.items[(find + 1)...].map(\.title) == [String(localized: "Speech")])
     }
 
     // MARK: - 検索バー

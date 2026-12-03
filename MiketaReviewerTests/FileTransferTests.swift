@@ -330,6 +330,36 @@ final class FileTransferTests {
         try #require(fixture.controller.nameEditing).cell.nameField.currentEditor()?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     }
 
+    /// 行のない場所のコンテキストメニューの「ペースト」（T24。計画 8.3 の G57）は、選択にかかわらずルートに貼り付ける。
+    /// 行のコンテキストメニューの「コピー」「ペースト」は、編集メニューと同じセレクタでこのビューコントローラに送る
+    @Test func contextMenusCopyAndPasteWithTheEditMenuSelectors() async throws {
+        defer { tearDown() }
+        let fixture = try await makeFixture(["Sources/a.txt", "Lib/"])
+        await fixture.expandAsUser("Sources")
+        let rowMenu = try #require(fixture.outlineView.menu)
+        let rowCopy = try #require(rowMenu.items.first { $0.action == #selector(NSText.copy(_:)) })
+        let rowPaste = try #require(rowMenu.items.first { $0.action == #selector(NSText.paste(_:)) })
+        #expect(rowCopy.title == FileCommandTitles.copy)
+        #expect(rowPaste.title == FileCommandTitles.paste)
+        #expect(rowCopy.target === fixture.controller && rowPaste.target === fixture.controller)
+        #expect(rowCopy.keyEquivalent.isEmpty && rowPaste.keyEquivalent.isEmpty)
+
+        fixture.select(["Sources/a.txt"])
+        #expect(fixture.controller.validateMenuItem(rowCopy))
+        fixture.controller.copyFileItems(rowCopy)
+        #expect(FileTreePasteboard.fileURLs(in: fixture.pasteboard) == [fixture.controller.locator.fileURL(for: path("Sources/a.txt"))])
+
+        let backgroundMenu = try #require(fixture.outlineView.backgroundMenu)
+        let backgroundPaste = try #require(backgroundMenu.items.first { $0.action == #selector(NSText.paste(_:)) })
+        #expect(backgroundPaste.title == FileCommandTitles.paste)
+        #expect(fixture.controller.validateMenuItem(backgroundPaste))
+        fixture.controller.pasteFileItems(backgroundPaste)
+        await fixture.controller.fileOperationTask?.value
+
+        #expect(contents("a.txt", in: fixture) == "x")
+        #expect(!exists("Sources/a \(FileOperationStrings.copyWord).txt", in: fixture))
+    }
+
     /// ペーストボードのファイル URL をワークスペースのパスに直す（ディスクを読まず、要素で比べる）
     @Test func locatorMapsFileURLsLexically() {
         let locator = WorkspaceFileLocator(rootPath: "/private/tmp/Project")

@@ -61,6 +61,16 @@ enum FileCommandTitles {
         String(localized: "Quick Look", comment: "File menu and file tree context menu item that toggles the Quick Look panel")
     }
 
+    /// 編集メニューの標準の「コピー」と同じ項目（ツリーでは選んだ項目をコピーする。T15、T24）
+    static var copy: String {
+        String(localized: "Copy", comment: "Edit menu and file tree context menu item")
+    }
+
+    /// 編集メニューの標準の「ペースト」と同じ項目（ツリーではコピーした項目を貼り付ける。T15、T24）
+    static var paste: String {
+        String(localized: "Paste", comment: "Edit menu and file tree context menu item")
+    }
+
     static var copyPath: String {
         String(localized: "Copy Path", comment: "Edit menu and file tree context menu item that copies the absolute paths of the selected files")
     }

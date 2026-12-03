@@ -354,9 +354,21 @@ final class FileNavigatorTests {
             #selector(FileNavigatorViewController.createFile(_:)), #selector(FileNavigatorViewController.createFolder(_:)),
             #selector(FileNavigatorViewController.renameFileItem(_:)), #selector(FileNavigatorViewController.duplicateFileItems(_:)),
             #selector(FileNavigatorViewController.moveFileItemsToTrash(_:)),
+            // 編集メニューの「コピー」「ペースト」と同じ標準のセレクタ（T24。計画 8.3 の G57）
+            #selector(NSText.copy(_:)), #selector(NSText.paste(_:)),
             Self.fileCommands[1], Self.fileCommands[2],
         ])
         #expect(menu.items.first?.title == FileCommandTitles.openInTab)
+        // 区切りでまとめる（Finder・Xcode と同じく、種類ごとの塊）
+        let groups = menu.items.split(whereSeparator: \.isSeparatorItem).map { $0.map(\.title) }
+        #expect(groups == [
+            [FileCommandTitles.openInTab],
+            [FileCommandTitles.showInFinder, FileCommandTitles.quickLook],
+            [FileCommandTitles.newFile, FileCommandTitles.newFolder],
+            [FileCommandTitles.rename, FileCommandTitles.duplicate, FileCommandTitles.moveToTrash],
+            [FileCommandTitles.copy, FileCommandTitles.paste],
+            [FileCommandTitles.copyPath, FileCommandTitles.copyRelativePath],
+        ])
         #expect(menu.items.filter { $0.action != nil }.allSatisfy { $0.target === fixture.controller })
     }
 }

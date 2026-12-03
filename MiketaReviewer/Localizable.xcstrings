@@ -100,6 +100,17 @@
         }
       }
     },
+    "Copy" : {
+      "comment" : "Edit menu and file tree context menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー"
+          }
+        }
+      }
+    },
     "Dark" : {
       "comment" : "Appearance option in Settings",
       "localizations" : {
@@ -353,6 +364,17 @@
         }
       }
     },
+    "Paste" : {
+      "comment" : "Edit menu and file tree context menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペースト"
+          }
+        }
+      }
+    },
     "Save to Re-create" : {
       "comment" : "Banner button that saves the editor's contents to the original path of a file that no longer exists",
       "localizations" : {
@@ -415,6 +437,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "スペース"
+          }
+        }
+      }
+    },
+    "Speech" : {
+      "comment" : "Edit menu item that opens the Speech submenu",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スピーチ"
+          }
+        }
+      }
+    },
+    "Start Speaking" : {
+      "comment" : "Edit > Speech menu item that reads the selected text, or all the text, aloud",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み上げを開始"
+          }
+        }
+      }
+    },
+    "Stop Speaking" : {
+      "comment" : "Edit > Speech menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み上げを停止"
           }
         }
       }
@@ -679,17 +734,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ウインドウを閉じる"
-          }
-        }
-      }
-    },
-    "Copy" : {
-      "comment" : "Edit menu item",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "コピー"
           }
         }
       }
@@ -1064,17 +1108,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "開く…"
-          }
-        }
-      }
-    },
-    "Paste" : {
-      "comment" : "Edit menu item",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ペースト"
           }
         }
       }

@@ -234,7 +234,7 @@ final class FileOperationsTests {
         #expect(FileManager.default.fileExists(atPath: created, isDirectory: &isDirectory) && isDirectory.boolValue)
     }
 
-    /// 行のない場所のコンテキストメニューは新規ファイルと新規フォルダだけで、選択にかかわらずルートに作る
+    /// 行のない場所のコンテキストメニューは新規ファイルと新規フォルダ（とペースト。T24）で、選択にかかわらずルートに作る
     @Test func backgroundMenuCreatesAtTheRoot() async throws {
         defer { tearDown() }
         let fixture = try await makeFixture(["Sources/a.txt"])
@@ -243,9 +243,10 @@ final class FileOperationsTests {
         let menu = try #require(fixture.outlineView.backgroundMenu)
         #expect(menu.items.map(\.action) == [
             #selector(FileNavigatorViewController.createFile(_:)), #selector(FileNavigatorViewController.createFolder(_:)),
+            nil, #selector(NSText.paste(_:)),
         ])
-        #expect(menu.items.allSatisfy { $0.target === fixture.controller })
-        let newFolder = try #require(menu.items.last)
+        #expect(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.target === fixture.controller })
+        let newFolder = try #require(menu.items.first { $0.action == #selector(FileNavigatorViewController.createFolder(_:)) })
         #expect(fixture.controller.validateMenuItem(newFolder))
 
         fixture.controller.createFolder(newFolder)
