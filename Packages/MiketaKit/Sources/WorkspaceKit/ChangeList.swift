@@ -142,12 +142,14 @@ public enum ChangeAction: Sendable, Hashable, CaseIterable {
         !targets(in: selection).isEmpty
     }
 
-    /// ステージ・アンステージに渡すパス。名前変更とコピーの元も含める（アンステージで元の削除が残らないように）。重複は除く
+    /// ステージ・アンステージに渡すパス。名前変更の元も含める（元の削除は名前変更の一部なので、アンステージで残らないように）。
+    /// コピーの元は含めない（元は変わっておらず、元にある別の変更までステージ・アンステージしてしまう）。重複は除く
     public static func paths(of items: [ChangeItem]) -> [RepoPath] {
         var seen = Set<RepoPath>()
         var paths: [RepoPath] = []
         for item in items {
-            for path in [item.originalPath, item.path].compactMap(\.self) where seen.insert(path).inserted {
+            let original = item.kind == .renamed ? item.originalPath : nil
+            for path in [original, item.path].compactMap(\.self) where seen.insert(path).inserted {
                 paths.append(path)
             }
         }

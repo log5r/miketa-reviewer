@@ -93,6 +93,18 @@ struct FileGitStatusTests {
         #expect(map.status(of: Self.path("builder.txt")) == nil)
     }
 
+    /// 無視したディレクトリそのものを開いたときは、配下がすべて無視になる
+    @Test func ignoredWorkspaceRootCoversEverything() throws {
+        let mapping = try #require(RepositoryPathMapping(
+            workspaceRoot: URL(filePath: "/repo/build", directoryHint: .isDirectory),
+            workTree: URL(filePath: "/repo", directoryHint: .isDirectory)
+        ))
+        let map = Self.map([.ignored(RepoPath("build/"))], mapping: mapping)
+
+        #expect(map.status(of: Self.path("app.o")) == .ignored)
+        #expect(map.status(of: Self.path("out/lib.a")) == .ignored)
+    }
+
     // MARK: - フォルダ
 
     /// 配下に変更があるフォルダは、すべての祖先が「変更を含む」。無視だけのフォルダは含まない

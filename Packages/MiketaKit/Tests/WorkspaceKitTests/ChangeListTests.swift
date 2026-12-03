@@ -121,6 +121,18 @@ struct ChangeListTests {
         #expect(ChangeAction.paths(of: [staged, unstaged]) == [RepoPath("old.txt"), RepoPath("new.txt")])
     }
 
+    /// コピーの元は含めない（元にある別のステージ済みの変更をアンステージしない）
+    @Test func pathsExcludeCopySources() {
+        let list = Self.list([
+            Self.tracked("copy.txt", staged: .copied, unstaged: nil, from: "source.txt"),
+            Self.tracked("source.txt", staged: .modified, unstaged: nil),
+        ])
+        let copy = try! #require(Self.item(list, .staged, "copy.txt"))
+
+        #expect(copy.originalPath == RepoPath("source.txt"))
+        #expect(ChangeAction.paths(of: [copy]) == [RepoPath("copy.txt")])
+    }
+
     /// 破棄の項目は、未追跡ならゴミ箱へ、未ステージならインデックスの内容へ
     @Test func discardItems() {
         let list = Self.list([

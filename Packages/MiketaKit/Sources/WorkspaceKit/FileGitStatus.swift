@@ -60,8 +60,9 @@ public struct FileGitStatusMap: Sendable, Equatable {
             return status
         }
         guard !directoryStatuses.isEmpty else { return nil }
+        // ルートも見る（無視したディレクトリそのものをワークスペースとして開いたとき、その項目はルートになる）
         var parent = path.parent
-        while let directory = parent, !directory.isRoot {
+        while let directory = parent {
             if let status = directoryStatuses[directory] {
                 return status
             }
