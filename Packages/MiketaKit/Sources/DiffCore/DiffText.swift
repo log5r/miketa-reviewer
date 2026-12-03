@@ -50,6 +50,11 @@ public struct DiffText: Sendable, Hashable {
         bytes[byteRange(ofLine: line)]
     }
 
+    /// 最後の行が改行で終わるか。空のテキストは真（印を付ける行がない）
+    public var endsWithLineBreak: Bool {
+        lineCount == 0 || lineBreak(ofLine: lineCount - 1) != nil
+    }
+
     private static let lineFeed: UInt8 = 0x0A
     private static let carriageReturn: UInt8 = 0x0D
 

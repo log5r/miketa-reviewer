@@ -331,6 +331,17 @@
         }
       }
     },
+    "MiketaReviewer stops running Git in this folder and returns to Restricted Mode. Git operations you already started finish first. You’ll be asked again the next time you open the folder." : {
+      "comment" : "Explanation in the alert shown before revoking trust in a folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダで Git を実行するのをやめ、制限モードに戻ります。すでに始めた Git の操作は、終わるまで続きます。次にフォルダを開くときに、もう一度確認します。"
+          }
+        }
+      }
+    },
     "No Matches" : {
       "comment" : "Shown in the Open Quickly panel when no file matches what was typed",
       "localizations" : {
@@ -371,6 +382,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ペースト"
+          }
+        }
+      }
+    },
+    "Revoke Folder Trust…" : {
+      "comment" : "File menu item that revokes trust in the folder and returns to Restricted Mode",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダの信頼を取り消す…"
+          }
+        }
+      }
+    },
+    "Revoke Trust" : {
+      "comment" : "Button in the alert that revokes trust in a folder",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信頼を取り消す"
+          }
+        }
+      }
+    },
+    "Revoke trust in “%@”?" : {
+      "comment" : "Title of the alert shown before revoking trust in a folder. The argument is the folder name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”の信頼を取り消しますか?"
           }
         }
       }

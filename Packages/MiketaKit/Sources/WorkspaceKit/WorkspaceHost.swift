@@ -1,4 +1,5 @@
 import Foundation
+import GitKit
 
 // ワークスペースのホストのファイル系の API（設計 3.5）。
 // 要件には @concurrent を付けない（設計 3.1 の設定で nonisolated(nonsending) になる）。
@@ -49,9 +50,36 @@ public protocol FileChangeWatching: Sendable {
 /// ファイル系の領域の合成
 public typealias WorkspaceFileSystem = FileListing & FileContentAccessing & FileManaging & FileChangeWatching
 
-/// ワークスペースのホスト。フェーズ 1 はファイル系だけ。
-/// GitClient を返す口（設計 5.1）は、フェーズ 2 で領域のプロトコルとして足し、この合成に加える
-public typealias WorkspaceHost = WorkspaceFileSystem
+/// Git の口（設計 3.5、5.1）。リポジトリを開いて `GitClient` を返す
+public protocol GitRepositoryOpening: Sendable {
+    /// ワークスペースのリポジトリを開く。git の実行ファイルの探索と版の検査（設計 4.3、4.4）、リポジトリの検出（設計 5.2）を行う。
+    ///
+    /// `TrustedGitAccess` は `RepositoryModel` が信頼済みのときだけ作る。これがなければ呼べないので、
+    /// 制限モードでは `GitClient` を得られない（仕様 WS-07、NFR-11）。
+    /// - Returns: リポジトリでなければ `.notRepository`
+    /// - Throws: git が使えない（ローカルのホストでは `GitError`）、`CancellationError`
+    func openGitRepository(_ access: TrustedGitAccess) async throws -> GitRepositoryAvailability
+
+    /// ルートで `git init` を実行する（仕様 GIT-10。T37）。リポジトリがないときの操作なので、`GitClient` ではなくここに置く
+    func initializeGitRepository(_ access: TrustedGitAccess) async throws
+}
+
+/// 信頼済みのワークスペースで git を使うことの証（設計 3.5）。
+///
+/// 初期化子は `WorkspaceKit` の内部にあり、`RepositoryModel` が `session.trust` が `.trusted` のときだけ作る
+public struct TrustedGitAccess: Sendable {
+    init() {}
+}
+
+/// リポジトリを開いた結果（設計 3.5）
+public enum GitRepositoryAvailability: Sendable {
+    case repository(any GitClient, RepositoryLocation)
+    /// リポジトリでない（仕様 WS-06）
+    case notRepository
+}
+
+/// ワークスペースのホスト。ファイル系と Git の口（T34）の合成
+public typealias WorkspaceHost = WorkspaceFileSystem & GitRepositoryOpening
 
 /// 監視のイベント。「このパスが変わったかもしれないので見直す」という意味だけを持つ（設計 3.5）
 public struct FileSystemEvent: Sendable, Hashable {

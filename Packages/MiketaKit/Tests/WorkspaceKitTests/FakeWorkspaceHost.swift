@@ -1,4 +1,5 @@
 import Foundation
+import GitKit
 import Synchronization
 import WorkspaceKit
 
@@ -42,8 +43,21 @@ final class FakeWorkspaceHost: WorkspaceHost {
     /// ファイルの読み書きとスタンプを任せる先。nil なら読み書きを失敗させる
     let fileContents: FakeFileContents?
 
+    /// Git の口（T34）。既定はリポジトリでない
+    let git = FakeGitOpener()
+
     init(fileContents: FakeFileContents? = nil) {
         self.fileContents = fileContents
+    }
+
+    // MARK: - GitRepositoryOpening（T34）
+
+    func openGitRepository(_ access: TrustedGitAccess) async throws -> GitRepositoryAvailability {
+        try await git.open()
+    }
+
+    func initializeGitRepository(_ access: TrustedGitAccess) async throws {
+        try git.initialize()
     }
 
     // MARK: - 内容

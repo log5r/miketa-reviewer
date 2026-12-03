@@ -669,6 +669,31 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         !session.isTrusted && !isPresentingTrustPrompt
     }
 
+    /// ファイル > フォルダの信頼を取り消す… の受け手（T34。設計書 2.2）。確認してから、記録を消して制限モードにする。
+    ///
+    /// git の状態の読み取りは、リポジトリの状態のモデルが信頼の変化を受けて止める
+    @objc func revokeWorkspaceTrust(_ sender: Any?) {
+        guard canRevokeTrust, case .ask(_, let prompter) = trustPolicy, let window else { return }
+        isPresentingTrustPrompt = true
+        let folderName = window.title
+        Task {
+            let confirmed = await prompter.confirmRevoke(folderName: folderName, on: window)
+            isPresentingTrustPrompt = false
+            guard confirmed else { return }
+            do {
+                try await session.revokeTrust()
+            } catch {
+                // 記録を消せなくても、このウィンドウは制限モードになっている。次に開くときは信頼済みのまま開く
+                Self.trustLogger.error("Could not remove the trust decision: \(String(describing: error), privacy: .private)")
+            }
+        }
+    }
+
+    /// 信頼を取り消せるか（信頼済みで、確認のシートを出していない）
+    var canRevokeTrust: Bool {
+        session.isTrusted && !isPresentingTrustPrompt
+    }
+
     /// 判定を記録する。記録に失敗しても、このウィンドウでは選んだとおりにする（ログに残し、知らせない）
     private func decide(_ decision: TrustDecision) async {
         do {
@@ -723,7 +748,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 }
 
 extension WorkspaceWindowController: NSMenuItemValidation {
-    /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効。タブを移るコマンドはタブが 2 つ以上のときだけ。
+    /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効。フォルダの信頼を取り消す… は信頼済みのときだけ。タブを移るコマンドはタブが 2 つ以上のときだけ。
     /// 行へ移動と検索の項目は選択中のタブがエディタを出しているときだけ（T19。検索の項目はさらにエディタの標準の検証に従う）。
     /// 保存は選択中のタブがテキストのとき、すべてを保存は未保存の文書があるときだけ（T12）。
     /// 新規ファイル・新規フォルダ（フォーカスがツリーの外のとき）は、このウィンドウがキーで、ファイル操作を始められるときだけ（T14）
@@ -731,6 +756,8 @@ extension WorkspaceWindowController: NSMenuItemValidation {
         switch menuItem.action {
         case #selector(trustWorkspace(_:)):
             canSwitchToTrusted
+        case #selector(revokeWorkspaceTrust(_:)):
+            canRevokeTrust
         case #selector(selectNextEditorTab(_:)), #selector(selectPreviousEditorTab(_:)):
             canSwitchEditorTabs
         case #selector(jumpToLine(_:)):

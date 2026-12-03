@@ -12,9 +12,9 @@ let package = Package(
     platforms: [.macOS("27.2"), .iOS("27.2")],
     products: [
         // 全 OS。iOS でのビルド検査はこのプロダクトだけを対象にする（設計書 1.3）
-        .library(name: "MiketaCore", targets: ["DiffCore", "WorkspaceKit", "SyntaxKit"]),
+        .library(name: "MiketaCore", targets: ["DiffCore", "GitKit", "WorkspaceKit", "SyntaxKit"]),
         // macOS 専用
-        .library(name: "MiketaMac", targets: ["ProcessKit", "LocalHost"]),
+        .library(name: "MiketaMac", targets: ["ProcessKit", "LocalHost", "GitCLI"]),
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.2"),
@@ -27,8 +27,13 @@ let package = Package(
             swiftSettings: commonSwiftSettings
         ),
         .target(
-            name: "WorkspaceKit",
+            name: "GitKit",
             dependencies: ["DiffCore"],
+            swiftSettings: commonSwiftSettings
+        ),
+        .target(
+            name: "WorkspaceKit",
+            dependencies: ["DiffCore", "GitKit"],
             swiftSettings: commonSwiftSettings
         ),
         .target(
@@ -39,8 +44,13 @@ let package = Package(
             swiftSettings: commonSwiftSettings
         ),
         .target(
+            name: "GitCLI",
+            dependencies: ["GitKit", "DiffCore", "ProcessKit"],
+            swiftSettings: commonSwiftSettings
+        ),
+        .target(
             name: "LocalHost",
-            dependencies: ["WorkspaceKit", "ProcessKit"],
+            dependencies: ["WorkspaceKit", "ProcessKit", "GitCLI"],
             swiftSettings: commonSwiftSettings
         ),
         .target(
@@ -58,8 +68,14 @@ let package = Package(
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
+            name: "GitKitTests",
+            dependencies: ["GitKit"],
+            resources: [.copy("Fixtures")],
+            swiftSettings: commonSwiftSettings
+        ),
+        .testTarget(
             name: "WorkspaceKitTests",
-            dependencies: ["WorkspaceKit"],
+            dependencies: ["WorkspaceKit", "GitKit", "DiffCore"],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
@@ -68,8 +84,13 @@ let package = Package(
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
+            name: "GitCLITests",
+            dependencies: ["GitCLI", "GitKit", "ProcessKit", "DiffCore"],
+            swiftSettings: commonSwiftSettings
+        ),
+        .testTarget(
             name: "LocalHostTests",
-            dependencies: ["LocalHost", "WorkspaceKit", "ProcessKit"],
+            dependencies: ["LocalHost", "WorkspaceKit", "ProcessKit", "GitCLI", "GitKit", "DiffCore"],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
@@ -80,7 +101,7 @@ let package = Package(
         // 性能テスト（設計書 10.3）。MIKETA_PERF=1 のときだけ動く。`-c release` で実行する
         .testTarget(
             name: "PerformanceTests",
-            dependencies: ["DiffCore", "SyntaxKit", "WorkspaceKit", "LocalHost"],
+            dependencies: ["DiffCore", "SyntaxKit", "WorkspaceKit", "LocalHost", "GitCLI", "GitKit", "ProcessKit"],
             swiftSettings: commonSwiftSettings
         ),
     ],

@@ -138,6 +138,11 @@ struct MainMenuBuilder {
             title: String(localized: "Trust Folder…", comment: "File menu item that switches the folder from Restricted Mode to trusted"),
             action: #selector(WorkspaceWindowController.trustWorkspace(_:))
         )
+        // 受け手はワークスペースのウィンドウ。信頼済みのときだけ有効（T34。設計書 2.2）。「フォルダを信頼…」とは片方だけが有効
+        menu.addItem(
+            title: String(localized: "Revoke Folder Trust…", comment: "File menu item that revokes trust in the folder and returns to Restricted Mode"),
+            action: #selector(WorkspaceWindowController.revokeWorkspaceTrust(_:))
+        )
         menu.addItem(.separator())
         // 受け手はファイルツリー（T08）。選択にファイルがなければ無効。キー等価は付けない。⌘↓ はテキスト編集の
         // 「文末へ移動」なので、ツリーが最初の応答者のときのキー入力として受ける（Finder と同じ。設計書 2.1、2.5）

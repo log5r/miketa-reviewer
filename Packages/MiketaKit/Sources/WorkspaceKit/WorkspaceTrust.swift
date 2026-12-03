@@ -177,6 +177,37 @@ public final class WorkspaceTrustStore {
             throw error
         }
     }
+
+    /// `id` のフォルダの記録を消す（信頼の取り消し。設計 2.2）。ファイルを読み直し、その項目だけを消して書く。
+    /// 記録がなければ書かない。
+    ///
+    /// - Throws: `WorkspaceError.stateFileFailed`。書けなかったか、既存のファイルが読めなかった
+    public func removeDecision(for id: WorkspaceID) async throws {
+        let file = file
+        let previous = lastOperation
+        let operation = Task { () throws -> Void in
+            await previous?.value
+            let current = await file.load()
+            switch current.outcome {
+            case .missing:
+                return
+            case .failed:
+                throw WorkspaceError.stateFileFailed(errno: EIO)
+            default:
+                break
+            }
+            var records = current.value
+            guard records.workspaces.removeValue(forKey: id.normalizedPath) != nil else { return }
+            try await file.save(records)
+        }
+        lastOperation = Task { _ = await operation.result }
+        do {
+            try await operation.value
+        } catch {
+            stateLogger.error("Could not remove workspace trust: \(String(describing: error), privacy: .private)")
+            throw error
+        }
+    }
 }
 
 /// 1 つのワークスペースの信頼の記録の読み書き先（設計書 7.3）。`WorkspaceSession` に渡す

@@ -60,6 +60,12 @@ public enum LineDiffer {
         if lines.old.count > nextOld || lines.new.count > nextNew {
             changes.append(LineChange(old: nextOld..<lines.old.count, new: nextNew..<lines.new.count))
         }
+        if options.slidesChanges {
+            budget = engine.budget
+            changes = try ChangeSlider(old: oldText, new: newText, lines: lines)
+                .slide(changes, budget: &budget)
+        }
+
         // 比較の回数が確かめる間隔に届かずに終わったときも、キャンセルされた要求の結果は返さない
         try Task.checkCancellation()
         return LineDiff(changes: changes, approximation: engine.hitCostLimit ? .costLimited : nil)

@@ -246,6 +246,38 @@ struct WorkspaceTrustStoreTests {
         #expect(await another.decision(for: Self.project) == .restricted)
     }
 
+    // MARK: - 取り消し（T34）
+
+    /// 記録を消すと未確認に戻る。ほかのフォルダの記録は残る
+    @Test func removingDecisionKeepsOtherEntries() async throws {
+        try await store.record(.trusted, for: Self.project)
+        try await store.record(.restricted, for: Self.other)
+
+        try await store.removeDecision(for: Self.project)
+
+        #expect(await store.decision(for: Self.project) == nil)
+        #expect(await store.decision(for: Self.other) == .restricted)
+    }
+
+    /// 記録もファイルもなければ、何も書かない
+    @Test func removingMissingDecisionDoesNotWrite() async throws {
+        try await store.removeDecision(for: Self.project)
+        #expect(readTrustFile() == nil)
+    }
+
+    /// 読めないファイルは、消すときも上書きしない
+    @Test func removingFromUnreadableFileFailsWithoutOverwriting() async throws {
+        try write("{}")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: storage.trustFileURL.path(percentEncoded: false))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: storage.trustFileURL.path(percentEncoded: false)) }
+
+        await #expect(throws: WorkspaceError.self) {
+            try await store.removeDecision(for: Self.project)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: storage.trustFileURL.path(percentEncoded: false))
+        #expect(readTrustFile() == "{}")
+    }
+
     @Test func trustStateFromDecision() {
         #expect(WorkspaceTrust(nil) == .undetermined)
         #expect(WorkspaceTrust(.restricted) == .restricted)
@@ -366,6 +398,44 @@ struct WorkspaceSessionTrustTests {
         let reopened = makeSession(binding: WorkspaceTrustBinding(store: failingStore, workspaceID: id))
         await reopened.loadTrust()
         #expect(reopened.trust == .undetermined)
+    }
+
+    /// 取り消すと制限モードになり、記録が消える（次に開くときは未確認。設計 2.2）。
+    @Test func revokingTrustRestrictsAndRemovesRecord() async throws {
+        let session = makeSession()
+        try await session.decideTrust(.trusted)
+
+        try await session.revokeTrust()
+
+        #expect(session.trust == .restricted)
+        #expect(!session.isTrusted)
+        #expect(await store.decision(for: id) == nil)
+        let reopened = makeSession()
+        await reopened.loadTrust()
+        #expect(reopened.trust == .undetermined)
+    }
+
+    /// 取り消しの後に読み終えた記録で、状態を上書きしない。
+    @Test func loadingAfterRevokeDoesNotOverrideIt() async throws {
+        try await store.record(.trusted, for: id)
+        let session = makeSession()
+        try await session.revokeTrust()
+
+        await session.loadTrust()
+        #expect(session.trust == .restricted)
+    }
+
+    /// 記録を消せなくても、このセッションは制限モードにする。
+    @Test func failureToRemoveRecordStillRestricts() async throws {
+        let session = makeSession()
+        try await session.decideTrust(.trusted)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: storage.trustFileURL.path(percentEncoded: false))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: storage.trustFileURL.path(percentEncoded: false)) }
+
+        await #expect(throws: WorkspaceError.self) {
+            try await session.revokeTrust()
+        }
+        #expect(session.trust == .restricted)
     }
 
     /// 記録の読み書き先がなければ、記録を読まず、判定はメモリ上だけで変える。

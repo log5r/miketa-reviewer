@@ -116,3 +116,63 @@ private extension LineDiff {
         changes.reduce(0) { $0 + $1.old.count + $1.new.count }
     }
 }
+
+/// 行モデルの組み立ての時間（設計書 8.2、10.3、NFR-02、T29）。
+///
+/// 展開のクリックと表示の切り替えのたびにメインアクターで組み立て直すので、1 万行は 60 Hz の 1 フレーム
+/// （16 ミリ秒）の半分の 8 ミリ秒を上限にする。10 万行はその 10 倍の 80 ミリ秒にする（設計書 10.3）。
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["MIKETA_PERF"] == "1"))
+struct DiffRowPerformanceTests {
+    enum Data: String, CaseIterable, CustomTestStringConvertible {
+        case tenThousand = "1 万行・30% 変更"
+        case hundredThousand = "10 万行・30% 変更"
+
+        var testDescription: String { rawValue }
+
+        var limit: Double {
+            switch self {
+            case .tenThousand: 8
+            case .hundredThousand: 80
+            }
+        }
+
+        func make() -> (DiffText, DiffText) {
+            var random = SeededRandomNumberGenerator(seed: 2026)
+            switch self {
+            case .tenThousand: return DiffPerformanceTests.Data.changed(lineCount: 10_000, using: &random)
+            case .hundredThousand: return DiffPerformanceTests.Data.changed(lineCount: 100_000, using: &random)
+            }
+        }
+    }
+
+    /// 文脈 3 行と、すべて展開した場合（行の数が最も多い）
+    enum Folding: String, CaseIterable, CustomTestStringConvertible {
+        case context = "文脈 3 行"
+        case expanded = "すべて展開"
+
+        var testDescription: String { rawValue }
+    }
+
+    @Test(arguments: Data.allCases, Folding.allCases)
+    func buildRows(data: Data, folding: Folding) async throws {
+        let (old, new) = data.make()
+        let diff = FileDiff(old: old, new: new, lines: try await LineDiffer.diff(from: old, to: new))
+        var expansions = DiffExpansions()
+        if folding == .expanded {
+            for row in DiffRowBuilder.rows(for: diff, layout: .inline, context: 3).rows {
+                if case .collapsed(let gap) = row { expansions.expand(gap, .all) }
+            }
+        }
+        for layout in DiffLayout.allCases {
+            var count = 0
+            let elapsed = try await medianMilliseconds {
+                count = DiffRowBuilder.rows(for: diff, layout: layout, context: 3, expansions: expansions).rows.count
+            }
+            print("""
+                DiffRowPerformanceTests \(data.rawValue) \(folding.rawValue) \(layout): \(twoDecimals(elapsed)) ms \
+                (limit \(twoDecimals(data.limit)) ms, rows \(count))
+                """)
+            #expect(elapsed <= data.limit)
+        }
+    }
+}

@@ -10,6 +10,19 @@
 | タスク | テスト | 理由 | 済んだこと |
 |---|---|---|---|
 | T26 | アプリのユニットテスト（`xcodebuild test … -only-testing:MiketaReviewerTests`） | 実装した機械の macOS が 27.0.1 で、テストのターゲットの配置先（macOS 27.2）より古く、xcodebuild が実行を断った | アプリのビルドと `build-for-testing` は通った。T26 はアプリのコードを変えていない（パッケージに `DiffCore` を足し、`MiketaCore` に加えただけ） |
+| T27 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T27 はアプリのコードを変えていない（`DiffCore` の中だけ） |
+| T28 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T28 はアプリのコードを変えていない（`DiffCore` の中だけ） |
+| T29 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T29 はアプリのコードを変えていない（`DiffCore` の中だけ） |
+| T30 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T30 はアプリのコードを変えていない（`DiffCore` の中だけ） |
+| T31 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T31 はアプリのコードを変えていない（パッケージに `GitKit` を足し、`MiketaCore` に加えただけ） |
+| T32 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T32 はアプリのコードを変えていない（パッケージに `GitCLI` を足し、`MiketaMac` に加え、`ProcessKit` に進捗を受け取りながらの実行を足しただけ） |
+| T33 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T33 はアプリのコードを変えていない（`GitKit` と `GitCLI` の中だけ） |
+| T34 | 同上（T34 で足したのは `WorkspaceTrustTests` の取り消しの 5 本と、`AppLaunchConfigurationTests` の `-MiketaIsolateGitConfig` の 2 本） | 同上 | アプリのビルドと `build-for-testing` は通った。T34 はアプリのコードを変えた（ホストに git の設定を渡す、DEBUG の起動引数、ファイルメニューの「フォルダの信頼を取り消す…」と確認のシート）ので、ユニットテストの実行が要る |
+| T35 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T35 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ） |
+| T36 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T36 で変えたアプリのコードは、ホストにスナップショットの除外のファイルの場所を渡す 1 か所だけで、足したアプリのテストはない |
+| T37 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T37 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit`、`LocalHost` の中だけ） |
+| T38 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T38 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ） |
+| T39 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T39 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ）。リモートはどれも一時ディレクトリの bare リポジトリか偽の ssh で、外へ通信しない |
 
 ## UI テスト
 
@@ -17,4 +30,6 @@
 
 ## 手で確かめる項目
 
-いま、手で確かめる項目はない。
+| タスク | 項目 | 手順 | 期待する結果 |
+|---|---|---|---|
+| T34 | 信頼の取り消しの確認のシート | 信頼済みのフォルダを開き、「ファイル」>「フォルダの信頼を取り消す…」を選ぶ。英語と日本語の両方で、Return、Esc、「信頼を取り消す」のクリックを試す | Return は「キャンセル」で、何も変わらない。「信頼を取り消す」は赤い文字で、選ぶとツールバーに制限モードの表示が出て、「フォルダを信頼…」が有効になる。Esc の動き（シートが閉じるか）を記録する（キャンセルに Return を割り当てたので、Esc に当たるボタンはない） |

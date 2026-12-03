@@ -24,6 +24,21 @@ public struct ProcessRunner: ProcessRunning {
         try await Self.execute(spec, limits: limits, timeout: timeout, gracePeriod: terminationGracePeriod)
     }
 
+    public func run(
+        _ spec: CommandSpec,
+        limits: OutputLimits,
+        timeout: Duration?,
+        onStandardErrorLine: @escaping @Sendable (Data) -> Void
+    ) async throws -> CommandResult {
+        try await Self.execute(
+            spec,
+            limits: limits,
+            timeout: timeout,
+            gracePeriod: terminationGracePeriod,
+            onStandardErrorLine: onStandardErrorLine
+        )
+    }
+
     /// 標準の 3 つのほかに記述子を子プロセスへ渡して実行する（シェル環境の取得の結果を受ける記述子。設計書 4.2）。
     ///
     /// - Parameter descriptors: 子プロセスでの番号（3 以上）から、親の記述子への対応。親の記述子は
@@ -77,7 +92,8 @@ extension ProcessRunner {
         limits: OutputLimits,
         timeout: Duration?,
         gracePeriod: Duration,
-        passing descriptors: [CInt: FileDescriptor] = [:]
+        passing descriptors: [CInt: FileDescriptor] = [:],
+        onStandardErrorLine: (@Sendable (Data) -> Void)? = nil
     ) async throws -> CommandResult {
         try Task.checkCancellation()
 
@@ -98,7 +114,13 @@ extension ProcessRunner {
                 logger.debug(
                     "Started process \(pid, privacy: .public): \(spec.executable.path(percentEncoded: false), privacy: .private) with \(spec.arguments.count, privacy: .public) arguments"
                 )
-                return await supervise(execution, limits: limits, timeout: timeout, gracePeriod: gracePeriod)
+                return await supervise(
+                    execution,
+                    limits: limits,
+                    timeout: timeout,
+                    gracePeriod: gracePeriod,
+                    onStandardErrorLine: onStandardErrorLine
+                )
             }
         } catch {
             throw launchError(error, spec: spec)
@@ -315,7 +337,8 @@ extension ProcessRunner {
         _ execution: Execution<FileDescriptorInput, SequenceOutput, SequenceOutput>,
         limits: OutputLimits,
         timeout: Duration?,
-        gracePeriod: Duration
+        gracePeriod: Duration,
+        onStandardErrorLine: (@Sendable (Data) -> Void)?
     ) async -> Outcome {
         let pid = execution.processIdentifier.value
         return await withTaskGroup(of: Event.self) { group in
@@ -323,7 +346,7 @@ extension ProcessRunner {
                 await readHead(of: execution.standardOutput, limit: limits.standardOutput)
             }
             group.addTask {
-                await readTail(of: execution.standardError, limit: limits.standardError)
+                await readTail(of: execution.standardError, limit: limits.standardError, onLine: onStandardErrorLine)
             }
             if let timeout {
                 group.addTask {
@@ -402,14 +425,27 @@ extension ProcessRunner {
         }
     }
 
-    /// 標準エラーを終わりまで読み、末尾だけを残す
-    private static func readTail(of sequence: SubprocessOutputSequence, limit: Int) async -> Event {
+    /// 標準エラーを終わりまで読み、末尾だけを残す。`onLine` があれば、行に分けて渡す（設計書 4.1）
+    private static func readTail(
+        of sequence: SubprocessOutputSequence,
+        limit: Int,
+        onLine: (@Sendable (Data) -> Void)?
+    ) async -> Event {
         var tail = TailBuffer(limit: limit)
+        var splitter = LineSplitter()
         do {
             for try await buffer in sequence {
-                buffer.withUnsafeBytes { tail.append($0) }
+                buffer.withUnsafeBytes { bytes in
+                    tail.append(bytes)
+                    if let onLine {
+                        splitter.append(bytes, emit: onLine)
+                    }
+                }
             }
             tail.finish()
+            if let onLine {
+                splitter.finish(emit: onLine)
+            }
             return .standardError(tail)
         } catch {
             return .readFailed(errno: (error as? SubprocessError)?.underlyingError?.rawValue)

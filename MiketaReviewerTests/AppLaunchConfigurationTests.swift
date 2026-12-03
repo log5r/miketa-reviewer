@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import GitCLI
+import LocalHost
 @testable import MiketaReviewer
 import ProcessKit
 import Testing
@@ -148,6 +150,29 @@ struct AppLaunchConfigurationTests {
             let resolved = try await shellEnvironment.resolved()
             #expect(resolved.environment.variables == environment)
         }
+    }
+
+    /// `-MiketaIsolateGitConfig YES` のときだけ、アプリが実行する git にユーザーとシステムの設定を読ませない（T34）
+    @Test func isolateGitConfigTakesYesOrNo() {
+        #expect(!DebugLaunchOptions().isolatesGitConfig)
+        #expect(DebugLaunchOptions(arguments: ["app", "-MiketaIsolateGitConfig", "YES"]).isolatesGitConfig)
+        #expect(!DebugLaunchOptions(arguments: ["app", "-MiketaIsolateGitConfig", "NO"]).isolatesGitConfig)
+        #expect(!DebugLaunchOptions(arguments: ["app", "-MiketaIsolateGitConfig", "1"]).isolatesGitConfig)
+    }
+
+    @Test func gitConfigurationIsolatesOnlyWithTheArgument() {
+        let shellEnvironment = ShellEnvironment(fixed: ProcessEnvironment(["PATH": "/usr/bin"]))
+        let normal = AppLaunchConfiguration(isUnitTestHost: false, debugOptions: DebugLaunchOptions())
+            .makeGitConfiguration(shellEnvironment: shellEnvironment)
+        #expect(normal.executor.environmentOverrides.isEmpty)
+        #expect(normal.gitOverride == nil)
+        #expect(normal.shellEnvironment === shellEnvironment)
+
+        let isolated = AppLaunchConfiguration(
+            isUnitTestHost: false,
+            debugOptions: DebugLaunchOptions(arguments: ["app", "-MiketaIsolateGitConfig", "YES"])
+        ).makeGitConfiguration(shellEnvironment: shellEnvironment)
+        #expect(isolated.executor.environmentOverrides == ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"])
     }
 
     /// 通常の起動では、ログインシェルから取得する。作っただけでは取得を始めない（始めるのは AppDelegate）

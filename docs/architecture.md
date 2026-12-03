@@ -144,7 +144,7 @@ AppDelegate
 - 確認の前と確認中は `.undetermined` で、制限モードと同じに扱う（git を実行しない、セッションを開始しない。2.5）。シートの後ろでファイルの一覧は読む（制限モードでもできることなので）。
 - 制限モードの表示は、ツールバーの状態の表示（`WorkspaceToolbar.statusItemIdentifiers`）の項目 `restrictedMode` にする。盾の記号と「制限モード」の文字のボタンで、`trust` が `.trusted` 以外の間だけ出す（`NSToolbarItem.isHidden`）。`Observations` で `session.trust` を購読して切り替える（2.4）。
 - 信頼済みへの切り替え: ツールバーの項目と「ファイル」>「フォルダを信頼…」は、同じセレクタ `trustWorkspace(_:)`（受け手は `WorkspaceWindowController`）を送る。確認のシート（「信頼する」が既定、「キャンセル」が Esc）で信頼を選ぶと `session.decideTrust(.trusted)` を呼ぶ。項目は `trust` が `.trusted` 以外で、確認のシートを出していないときだけ有効にする。
-- 信頼の取り消し（フェーズ 2。仕様 WS-07）: 「ファイル」>「フォルダの信頼を取り消す…」がセレクタ `revokeWorkspaceTrust(_:)`（受け手は `WorkspaceWindowController`）を送る。確認のシート（「取り消す」と「キャンセル」。「キャンセル」が既定で Esc）で取り消すと、記録を消して `session.trust` を制限モードに戻す。`GitClient` は `Observations { session.trust }` で変化を受けて手放す（実行中の操作の扱いは T34 でここに書く）。項目は `trust` が `.trusted` のときだけ有効にする。「フォルダを信頼…」とは `trust` の値で片方だけが有効になる。2026-12-03 に決定。
+- 信頼の取り消し（フェーズ 2。仕様 WS-07）: 「ファイル」>「フォルダの信頼を取り消す…」がセレクタ `revokeWorkspaceTrust(_:)`（受け手は `WorkspaceWindowController`）を送る。確認のシート（「キャンセル」（既定。Return）と「信頼を取り消す」。取り消しは既定にしない。NSAlert は 1 つ目のボタンのキーを題名の言語で変えるので、キーは明示する）で取り消すと、記録を消して `session.trust` を制限モードに戻す。`GitClient` は `RepositoryModel`（2.5）が `Observations { session.trust }` で変化を受けて手放す。実行中の状態の読み取りはキャンセルする（プロセスグループごと終わる。4.1）。ユーザーが始めた書き込みの操作（ステージ、コミットなど。T35 以降）は途中で止めずに終わらせ（止めるとインデックスが中途の形で残りうるため）、その後は新しい操作を始めない。記録は `WorkspaceTrustStore.removeDecision(for:)` で消し、`trust` は `.restricted` にする（次に開くときにまた確認する）。項目は `trust` が `.trusted` のときだけ有効にする。「フォルダを信頼…」とは `trust` の値で片方だけが有効になる。2026-12-03 に決定。
 - 信頼の記録はフォルダの正規化パス（7.1。記録の API は 7.3）に結び付く。信頼したフォルダを消して同じパスに別のものを置いても、信頼済みのままにする（2026-12-03 に決定）。
 - 記録に失敗しても、そのウィンドウの状態は選んだとおりにする。失敗はログ（カテゴリ `App.trust`）に残し、ユーザーには知らせない。次に開くときに確認が出る（安全側）。
 
@@ -589,6 +589,42 @@ public func requestOpen(_ request: FileOpenRequest)              // 受け手に
 - `loadTrust()` は、初期化時に渡した `WorkspaceTrustBinding`（記録のストアと、照合に使う `WorkspaceID`）で記録を読み、`trust` を決める。記録がない、記録が読めない（7.3）ときは `.undetermined` のまま。binding が nil なら何もしない。`decideTrust(_:)` を呼んだ後に読み終えた結果は捨てる（読み込みが判定を上書きしない）。
 - `decideTrust(_:)` は、先に `trust` を変えてから、binding があれば記録する。記録に失敗したら `WorkspaceError.stateFileFailed` を投げるが、`trust` は戻さない（このセッションではユーザーの選んだとおりにし、次に開くときにまた確認する）。binding が nil のときはメモリ上だけで変える（DEBUG の `.assumeTrusted`。2.2）。
 - フェーズ 2・3 が判定を読む形: git の実行（状態の取得を含む）と `GitClient` の取得（5.1）、エージェントのセッションの開始（6.4）は、`isTrusted` が真のときだけ行う。信頼済みへの切り替えは `Observations { session.trust }` で受け、その時点で `GitClient` を得る。判定をほかの場所（`WorkspaceHost`、`TurnCoordinator`、アプリの UI）に写して持たない。
+- `revokeTrust()`（T34）は、`trust` を `.restricted` にしてから、binding があれば記録を消す（`WorkspaceTrustStore.removeDecision(for:)`）。消せなければ `WorkspaceError.stateFileFailed` を投げるが、`trust` は戻さない。
+
+リポジトリの状態（T34。仕様 GIT-01、WS-06、WS-07、NFR-03、NFR-11）:
+
+```swift
+@MainActor @Observable public final class RepositoryModel {   // WorkspaceSession.repository
+    public private(set) var state: RepositoryState
+    public private(set) var isRefreshing: Bool         // 読み込み済みの後の読み直しの最中
+    public private(set) var lastRefreshError: (any Error)?   // 最後の読み直しの失敗。状態は前の読み込み済みのまま
+    public func refresh()                              // 読み直しを頼む（読み込み済みと、使えない・リポジトリでないときのやり直し）
+}
+public enum RepositoryState: Sendable {
+    case unchecked                     // 未確認。始める前と、信頼が未確認（.undetermined）の間
+    case restricted                    // 制限モード（.restricted）。git を実行しない
+    case notRepository                 // リポジトリでない（WS-06。git init の提案）
+    case unavailable(any Error)        // git が使えない、リポジトリを読めない。理由は GitError など（9 章）
+    case loading                       // 最初の読み込みの最中
+    case loaded(RepositorySnapshot)
+}
+public struct RepositorySnapshot: Sendable {
+    public var location: RepositoryLocation
+    public var mapping: RepositoryPathMapping
+    public var status: RepositoryStatus      // includeIgnored: true（FT-03 の淡色）
+}
+```
+
+- `WorkspaceSession` が初期化時に作り、`start()` の後、監視を始めたところで（始められなかったときも）動かし始め、`close()` で止める。`Observations { session.trust }` で信頼の変化を受ける（初めの値も受ける）。`.trusted` になったら `.loading` にしてホストからリポジトリを開き（3.5 の `openGitRepository(_:)`）、状態を読む。`.trusted` 以外になったら、実行中の読み取りをキャンセルし、`GitClient` を手放して、`.unchecked` か `.restricted` にする。`isTrusted` が偽の間は、ホストの Git の口を呼ばず、git を 1 回も実行しない。
+- 監視を始められなかったとき（`watchStatus` が `.unavailable`）も、信頼済みなら開いたときに 1 回は状態を読む。その後の自動の読み直しは監視に依存する。
+- 変化の受け方: セッションは、ファイルツリーと受け手（`addChangeReceiver`）の後、索引の前に、`.workTree` と `.repository` の両方を渡す。変化は `FileChangeFeed` が既にまとめている（NFR-03）ので、モデルでは時間でまとめない。ただし、1 回のまとめで `.repository` と `.workTree` の 2 つが続けて届くので、読み直しの Task を作ってから git を呼ぶまでの間に来た要求は、その Task にまとめる（これから最新の状態を読むため）。2 つが別のメインアクターの処理で届き、間に読み取りが始まったときは、次の段落のとおりキャンセルして読み直す。読み込み済みと読み込み中なら読み直す。読み直しの途中で次の変化が来たら、実行中の読み直しをキャンセルし（古い結果は捨てる）、新しく読み直す。結果は、最後に始めた読み直しのものだけを当てる。リポジトリでないときは `.repository` の変化（`.git` ができた）でだけ開き直す。使えないときは自動ではやり直さない（`refresh()` で頼む）。
+- 変化が状態の読み取りより短い間隔で続くと、読み直しがキャンセルされ続けて状態が古いままになる。まとめの上限（`maximumDelay` 0.5 秒）より読み取りが長いリポジトリで、作業ツリーの変化が続くとき（ビルドの出力など）に起きうる。既知の限界とする（11 章）。
+- 読み直しの失敗は、読み込み済みの状態を残して `lastRefreshError` に置く。最初の読み込みの失敗は `.unavailable` にする。
+- エラー: ホストの Git の口は `GitCLI` の `GitError` をそのまま投げる（`WorkspaceKit` は型を知らない。文言にするのはアプリの `ErrorPresenter`。9 章）。`RepositoryPathMapping` を作れない（作業ツリーの根がワークスペースのルートを含まない）ときは `RepositoryError.workspaceOutsideWorkTree` にする。
+- 書き込みの入口（T35）: `stage(_:)`、`unstage(_:)`、`writeIndexEntry(_:path:expected:)`、`lineEditingSupport(for:)`。信頼済みで開けているときだけ `GitClient` に渡し、そうでなければ `RepositoryError.notAvailable` を投げる。終わったら（失敗しても）状態を読み直す。書き込みは実行中の読み直しと違って、信頼の取り消しや次の変化でキャンセルしない（2.2）。
+- 破棄の入口（T36）: `discard(_ items: [DiscardItem]) async throws -> Snapshot`。項目は、追跡中のファイル（`.trackedFile`）、未追跡のファイル（`.untrackedFile`）、選択した行（`.lines(path:diff:selection:order:)`。差分は作業ツリー対インデックスで、新側はディスクのバイト列）の 3 種類である。手順は、(1) 未追跡と選択した行のパスをワークスペースのパスに変え、変えられなければ何もせずに `RepositoryError.outsideWorkspace` を投げる、(2) `pre-discard` のスナップショットを記録し、失敗したら何も破棄せずに投げる、(3) 追跡中のファイルをまとめて `GitClient.discard(_:)` で戻す、(4) 未追跡のファイルをホストの `trashItem` でゴミ箱へ移す、(5) 選択した行は、ホストでファイルを読み、差分の新側と同じバイト列のときだけ `IndexEdit.discard` の結果を `.unchanged(スタンプ)` の前提で書く。違えば `RepositoryError.workingTreeChanged` を投げる。途中で失敗したら、そこで止めて投げる（記録したスナップショットから戻せる）。終わったら（失敗しても）状態を読み直す。記録したスナップショットを返す（除外したファイルを UI に出すため）。破棄は作業ツリーとインデックスの差だけを対象にし、ステージ済みの変更は戻さない（計画 2 の 8.4 の H1）。
+- コミットと進行中の操作の入口（T37）: `commit(_:)`、`control(_:_:)` は書き込みと同じく、終わったら読み直す。`headCommitMessage()`、`mergeMessage()` は読むだけ。`initializeRepository()` は `.notRepository` のときだけホストの `initializeGitRepository` を呼び、開き直す（それ以外は `RepositoryError.notAvailable`）。
+- テストは、偽のホストと偽の `GitClient`（呼ばれた回数を数える）で行う（`WorkspaceKitTests`）。
 
 開いている文書の一覧（T11。仕様 ED-01、ED-06、ED-10、FT-01、WS-05）:
 
@@ -910,7 +946,9 @@ FSEvents（latency 0.1 秒）─→ 分類（3.5）
 ```
 
 - `.git` 内の `objects/`、`*.lock`、`FETCH_HEAD`、`COMMIT_EDITMSG`、`miketa/`（スナップショットの一時インデックス）は無視する。自分の操作で再読込が繰り返されないようにするためである。
-- `MustScanSubDirs` を受けたら、そのサブツリーを走査し直す。ワークツリーでは `.git` がファイルになるので、実体の git ディレクトリも監視する。
+- `MustScanSubDirs` を受けたら、そのサブツリーを走査し直す。
+- git ディレクトリがルートの外にあるとき（ワークツリーやサブモジュールで `.git` がファイルのとき、サブフォルダを開いたとき）は、ローカルのホストがその git ディレクトリと共通の git ディレクトリも監視し、そこでの変化をルート直下の `.git` の配下のパス（`.git/<git ディレクトリからの相対パス>`）として流す（T34）。分類（3.5）はルートの `.git` と同じに扱い、`objects/` や `*.lock` を捨てる。git ディレクトリは、監視を始めるときに、ルートから上へ `.git`（ディレクトリかファイル）を探して決める。ファイルなら `gitdir: <パス>` を読み、その中の `commondir` で共通の git ディレクトリを得る。git を実行しないので、制限モードでも同じに監視する（監視は git を実行しない）。上へ探す範囲は git の既定と同じく、ファイルシステムの境界を越えない。`GIT_DIR` などの環境変数と `GIT_CEILING_DIRECTORIES` は見ない。
+- サブフォルダを開いたとき、ワークスペースの外の作業ツリーの変化は届かないので、それだけでは読み直さない（インデックスと参照の変化は git ディレクトリの監視で届く）。既知の限界とする（11 章）。
 - FSEvents に `IgnoreSelf` は付けない。アプリ自身の保存やファイル操作も含め、すべての変化をこの経路 1 本でファイルツリーと文書に反映する。例外は、アプリ内の名前変更・移動（仕様 FT-02）で開いている文書のパスを付け替えることで、これは操作の結果から行う。監視からは名前変更が削除と新規作成として届き、追従先を決められないためである（仕様 ED-04）。アプリ自身の保存を外部変更と誤認しないよう、文書モデルが書き込んだ直後の指紋を記録して照合する（8.1）。
 - 制限モード（仕様 WS-07）のワークスペースでは、`.git` 内の変化を受けても git を実行しない（5.1）。
 
@@ -945,7 +983,7 @@ public protocol FileChangeWatching: Sendable {
     func watchChanges(excluding directories: [WorkspacePath]) async throws -> AsyncStream<[FileSystemEvent]>
 }
 public typealias WorkspaceFileSystem = FileListing & FileContentAccessing & FileManaging & FileChangeWatching
-/// フェーズ 1 はファイル系だけ。GitClient を返す口（5.1）は、フェーズ 2 で領域のプロトコルとして足し、この合成に加える
+/// フェーズ 2 で Git の口（GitRepositoryOpening。T34）を足した
 public typealias WorkspaceHost = WorkspaceFileSystem
 ```
 
@@ -1031,6 +1069,32 @@ public struct CoalescingPolicy: Sendable { public var quietPeriod: Duration; pub
 - シンボリックリンク: `WorkspacePath` はリンクを解決しない論理的なパスである。FSEvents は実体のパスを返す（実機。`/var/…` を監視しても `/private/var/…` で届く）ので、`LocalWorkspaceHost` は正規化したルートを要素単位で取り除いて変換し、ルートの外のパスは捨てる。リンク先のディレクトリの中の変化は、リンク先がワークスペース内なら実体のパスで届き、外なら届かない。ホストはこの対応を取らない（11 章）。`SymbolicLinkTarget.pathInWorkspace` は、モデルが展開の循環を見つけるのに使う。
 - 開いている文書は `WorkspacePath` で識別する。アトミックな保存はファイルの識別子（inode）を変えるためである（T12）。
 - Git 層の `RepoPath`（5.2）とは別の型にする。`RepoPath` はリポジトリのルートからのバイト列で、ワークスペースのルートと一致するとは限らない（サブフォルダを開いた場合、7.12）。変換はフェーズ 2 で `WorkspaceKit` に置く（`WorkspaceKit` が `GitKit` に依存する向き。1.1）。
+
+Git の口とパスの変換（T34。5.1、仕様 WS-06、WS-07）:
+
+```swift
+public typealias WorkspaceHost = WorkspaceFileSystem & GitRepositoryOpening
+public protocol GitRepositoryOpening: Sendable {
+    /// ワークスペースのリポジトリを開く。git の実行ファイルの探索（4.3、4.4 の版の検査）と検出（5.2）を行う
+    func openGitRepository(_ access: TrustedGitAccess) async throws -> GitRepositoryAvailability
+}
+public struct TrustedGitAccess: Sendable {}   // init は WorkspaceKit の internal。RepositoryModel が信頼済みのときだけ作る
+public enum GitRepositoryAvailability: Sendable {
+    case repository(any GitClient, RepositoryLocation)
+    case notRepository
+}
+public struct RepositoryPathMapping: Sendable, Hashable {
+    public init?(workspaceRoot: URL, workTree: URL)   // どちらも realpath の形。ルートが作業ツリーの外なら nil
+    public var workspacePrefix: [String] { get }       // 作業ツリーの根からワークスペースのルートまで。一致すれば空
+    public func repoPath(for path: WorkspacePath) -> RepoPath
+    public func workspacePath(for path: RepoPath) -> WorkspacePath?   // ワークスペースの外、UTF-8 でないパスは nil
+}
+```
+
+- `TrustedGitAccess` は、`.trusted` 以外では `GitClient` を得られないことを型で保つためのものである（5.1）。初期化子が `WorkspaceKit` の internal なので、`LocalHost` もアプリも作れない。作るのは `RepositoryModel` だけで、`session.trust` が `.trusted` のときに限る。偽のホストを使うテストは `@testable import` で作る。
+- `LocalWorkspaceHost` は `init(folder:trashDirectory:git:)` で `LocalGitConfiguration`（解決済みのシェル環境の `ShellEnvironment`、設定の git のパス（SET-05）、`GitRepositoryExecutor.Configuration`）を受け取る。省くと（テストのホストなど）`openGitRepository` は `GitError.gitNotFound(nil)` を投げる。開くたびに、シェル環境を await し、`GitRepositoryExecutor.locateGit` で探して版を確かめ、`GitRepository.open(folder: rootURL, …)` で検出する。結果はキャッシュしない（`RepositoryModel` が持つ）。
+- パスの変換: `repoPath(for:)` は `workspacePrefix` とワークスペースのパスの要素を `/` でつなぎ、NFC にしてバイト列にする（macOS の git は `core.precomposeunicode` が既定で真で、パスを NFC で記録するため）。`workspacePath(for:)` は、UTF-8 として解釈できて、`workspacePrefix` の配下にあるものだけを返す。末尾の `/`（無視したディレクトリ。5.2）は除く。サブフォルダを開いたとき（K6）、ワークスペースの外の変更は `RepoPath` のまま一覧に出し、差分だけを開ける（T43）。
+- 比べるのは `realpath` の形どうしである（`rootURL` は呼び出し側が正規化する。`rev-parse --show-toplevel` も実体のパスを返す）。大文字小文字を区別しないボリュームで、両者の大文字小文字が食い違うことは考えない。
 - 手元の URL との変換は、`LocalWorkspaceHost` の具体型だけが持つ（`rootURL`、`fileURL(for:)`、`workspacePath(for:)`）。アプリはこれを Quick Look、Finder に表示、NSWorkspace、ペーストボード、パスのコピーに使う。プロトコルには入れない。絶対パスの文字列を作るときは、`URL.path` でなく、ルートのパスと相対パスの文字列をつなぐ（URL を通すと NFD になるため）。
 
 一覧:
@@ -1184,7 +1248,7 @@ extension ProcessRunning {
 
 - 実装は swift-subprocess 1.0.2 を使う。どちらの実行でも、`PlatformOptions` で `createSession = true`（端末から切り離す）にし、`teardownSequence` に `.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep:)` を指定する。
 - 短命な実行の既定値は、出力の上限が 64 MiB、タイムアウトが 60 秒にする。fetch / pull / push だけは、タイムアウトの代わりにユーザーのキャンセルで止める（`timeout` に nil を渡す）。
-- フェーズ 1 の `ProcessRunning` は `run` だけを持つ。`launch` と `LongRunningProcess` はフェーズ 3 で足す。
+- フェーズ 1 の `ProcessRunning` は `run` だけを持つ。フェーズ 2（T32）で進捗を受け取りながらの `run`（下記）を足す。`launch` と `LongRunningProcess` はフェーズ 3 で足す。
 - 環境: `CommandSpec.environment` が子プロセスの環境の全体で、アプリの環境は継承しない（swift-subprocess の `.custom` で渡す）。`ProcessEnvironment` は解決済みのシェル環境（4.2）から作り、git の共通の環境変数（4.4）は `removeValues(where:)` と添字で足し引きする。アプリの環境（`ProcessInfo`）から作るのは、シェル環境の取得とその退避（4.2）に限る。`description` は変数の数だけを返し、値をログやエラーに出さない。
 - 終了の表し方: 終了コードが 0 以外でも投げずに `CommandResult` で返す（git には 0 以外を正常な結果として返すコマンドがある）。0 以外をエラーにするかは呼び出し側が決める（`GitCLI` の `GitError.commandFailed`）。シグナルで終わったときも `.signaled` で返す。こちらが止めたときは投げる: タイムアウトは `ProcessError.timedOut`、Task のキャンセルは `CancellationError`、出力の上限は `ProcessError.outputLimitExceeded`。
 - 出力の上限: 標準出力は解析に使うので、切り詰めた結果を返さない。上限を超えたらプロセスグループを終了して投げる。標準エラーは人が読む診断なので終わりまで読み、末尾だけを残して `isStandardErrorTruncated` を立てる（4.5 の末尾 64 KiB の記録と GIT-08 の表示は、この末尾を使う）。読むのを止めると、子プロセスが書き込みで止まるか SIGPIPE で終わり、たとえば出力の多いフックでコミットが途中で止まるためである。
@@ -1193,6 +1257,29 @@ extension ProcessRunning {
 - 標準入力: 内容を一時ファイル（作った直後に削除する）に書いて渡す。パイプにすると、子プロセスが読まずに終わったときに、アプリ側の書き込みで SIGPIPE が起きてアプリが終了する（swift-subprocess は SIGPIPE を抑止しない。実機）。フェーズ 3 の長命な実行で標準入力に書くときは、パイプの書き込み側に `F_SETNOSIGPIPE` を付ける。
 - 起動の失敗: swift-subprocess は、実行ファイルがないときも実行権限がないときも `executableNotFound` を返す（ソース）。失敗した後にファイルの有無と実行権限を確かめて、`executableNotFound` と `executableNotRunnable` に分ける。作業ディレクトリに移れないときは `workingDirectoryUnavailable` にする。
 - `run` の処理は `@concurrent` の関数で行い、メインアクターから呼んでもメインスレッドを塞がない（3.1）。
+
+進捗を受け取りながらの短命な実行（T32。GIT-08 の fetch・pull・push の進捗に使う）:
+
+```swift
+public protocol ProcessRunning: Sendable {
+    /// run と同じく終了を待って結果を返し、その間、標準エラーを 1 行ずつ onStandardErrorLine に渡す
+    func run(
+        _ spec: CommandSpec, limits: OutputLimits, timeout: Duration?,
+        onStandardErrorLine: @escaping @Sendable (Data) -> Void
+    ) async throws -> CommandResult
+}
+extension ProcessRunning {
+    /// 既定の実装。run の結果の標準エラーを、終わってからまとめて行に分けて渡す（テストの偽物用）
+    public func run(_:limits:timeout:onStandardErrorLine:) async throws -> CommandResult
+}
+```
+
+- 行の区切りは `\n` と `\r` のどちらでもよい。git の進捗は同じ行を `\r` で書き換えるためである。区切りの文字は行に含めず、空の行は渡さない（`\r\n` は 1 つの区切りになる）。出力の最後の、区切りのない行も渡す。
+- 区切りが来ないまま 64 KiB を超えた行は、64 KiB ごとに分けて渡す。
+- 標準エラーは行に分けて渡したうえで、`run` と同じく末尾を `CommandResult.standardError` に残す。出力の上限、タイムアウト、キャンセル、投げるエラーも `run` と同じである。
+- `onStandardErrorLine` は、標準エラーを読む Task から 1 行ずつ順に呼ぶ。メインアクターには移らないので、UI に渡すのは呼び出し側が行う。すべての呼び出しは `run` が戻る（または投げる）前に終わる。
+- フェーズ 3 の `launch` は、別に作る（長命な実行は標準入力に書き、標準出力も行で読むので、形が違う）。
+
 - ログのカテゴリは `ProcessKit.exec` にする。起動、終了の状態、所要時間、タイムアウト、キャンセルを記録する。実行ファイルのパスは既定の private のままにし、引数、環境変数、標準入力、出力は記録しない。
 
 ### 4.2 シェル環境の取得（`ShellEnvironment`、アプリ全体で 1 つ）
@@ -1326,12 +1413,111 @@ public struct ExecutableLocator: Sendable {
 
 - フックを止める設定は、スナップショットの記録と復元に限って付ける（5.4）。ユーザーの操作（コミットなど）ではフックを動かす（GIT-26）。
 - credential helper と ssh-agent はユーザーの設定のまま使い、置き換えない（GIT-07）。プロセスを端末から切り離すので、P0 では ssh も端末で問い合わせずに失敗し、アプリは原因と対処を示す。
+- 継承した `GIT_OPTIONAL_LOCKS` は、書き込みでは除く。読み取りでは `0` で上書きする。
+- `GIT_CONFIG_*` を除くので、`GIT_CONFIG_GLOBAL` と `GIT_CONFIG_NOSYSTEM` もシェルの環境からは渡らない。結合テストでユーザーとシステムの設定を読まないようにするとき（10.1）は、除いた後に足す変数（下の `environmentOverrides`）で渡す。
 - GIT-33（P1）では、askpass ヘルパーを `Contents/Helpers` に同梱する（Developer ID と Hardened Runtime で署名）。git の実行に `GIT_ASKPASS` と `SSH_ASKPASS`（ヘルパー）、`SSH_ASKPASS_REQUIRE=force`、`DISPLAY=:0`、起動ごとのトークンとソケットのパスを足す。ヘルパーはユーザー専用ディレクトリの 0600 の Unix ソケットでアプリに問い合わせ、アプリはそのウィンドウのシートで尋ねる。起点が `.background` の実行（4.5）ではヘルパーを渡さず、尋ねずに失敗させる。答えは保存しない（NFR-12）。
+
+git の実行の API（T32、`GitCLI`）:
+
+```swift
+public struct GitCommand: Sendable {
+    public enum Access: Sendable, Hashable {
+        case read    // 状態の読み取り。並行に走らせ、GIT_OPTIONAL_LOCKS=0 を付ける
+        case write   // インデックス、作業ツリー、参照を変える操作とスナップショット。直列にする
+    }
+    public var arguments: [String]                // 共通の引数（--no-pager など）は含めない
+    public var access: Access
+    public var origin: CommandRecord.Origin
+    public var standardInput: Data?
+    public var acceptedExitCodes: Set<Int32>      // これ以外の終了は commandFailed
+    public var timeout: Duration?                 // fetch・pull・push は nil
+    public var limits: OutputLimits
+    public var onProgress: (@Sendable (Data) -> Void)?   // 標準エラーの行（4.1）
+    public init(
+        _ arguments: [String], access: Access, origin: CommandRecord.Origin = .user, standardInput: Data? = nil,
+        acceptedExitCodes: Set<Int32> = [0], timeout: Duration? = ProcessRunner.defaultTimeout,
+        limits: OutputLimits = .standard, onProgress: (@Sendable (Data) -> Void)? = nil
+    )
+}
+public struct GitOutput: Sendable {
+    public var exitCode: Int32
+    public var standardOutput: Data
+    public var standardError: Data
+    public var record: CommandRecord
+}
+public actor GitRepositoryExecutor {
+    public struct Configuration: Sendable {
+        public var indexLockRetryCount: Int = 5               // index.lock で失敗したときのやり直しの回数
+        public var indexLockRetryInterval: Duration = .milliseconds(200)
+        public var environmentOverrides: [String: String] = [:]   // 共通の環境を作った後に足す（テストの分離、P1 の askpass）
+        public init()
+    }
+    /// git の実行ファイルを探す（4.3）。override は設定の git のパス（SET-05）
+    public static func locateGit(
+        override: URL?, environment: ProcessEnvironment, locator: ExecutableLocator = ExecutableLocator()
+    ) async throws -> LocatedExecutable
+    /// repository はワークツリーのルート。environment は解決済みのシェル環境（4.2）
+    public init(
+        repository: URL, git: URL, environment: ProcessEnvironment,
+        runner: any ProcessRunning = ProcessRunner(), configuration: Configuration = Configuration()
+    )
+    public func run(_ command: GitCommand) async throws -> GitOutput
+    /// 共通の環境変数と引数（4.4）を加えた CommandSpec。テストで中身を確かめる
+    nonisolated func makeSpec(for command: GitCommand) -> CommandSpec
+}
+public enum GitError: Error, Sendable, Hashable {
+    case gitNotFound(URL?)          // nil は PATH にもシムにもない（シムを確かめられないときを含む）。URL は手動指定のパスがない
+    case gitNotRunnable(URL)        // 手動指定のパスが実行できない、手動指定のシムを確かめられない
+    case gitUnsupported(URL, version: String?)   // 最低版（2.38）より古い、または版を確かめられない。version は --version の行
+    case commandFailed(CommandRecord)                 // acceptedExitCodes 以外の終了、シグナルでの終了
+    case processFailed(ProcessError, CommandRecord)   // 起動の失敗、タイムアウト、出力の上限
+    case parseFailed(GitParseError)                   // 出力を解析できない（T33）
+}
+```
+
+- 直列化: `write` はアクター内の待ち行列で 1 つずつ実行する。前の `write` が終わるまで次の `write` は子プロセスを起動しない。`read` は待たずに走らせるので、`write` と重なることがある。待っている間に Task がキャンセルされたら、順番が来たところで子プロセスを起動せずに `CancellationError` を投げる。
+- 複数のコマンドで 1 つの書き込みになる操作（選択単位のステージ。5.3）は、`withWriteAccess(_:)` で順番を 1 つ取ったまま、渡された `WriteScope` の `run(_:)` でコマンドを実行する（T35）。`WriteScope` の `run` は順番を取り直さない（取り直すと自分を待って止まる）。`withWriteAccess` の中では、`GitRepositoryExecutor.run` で `.write` のコマンドを実行しない。
+- 1 回の実行に限って足す環境変数（`GitCommand.environment`）と git の設定（`GitCommand.configuration`）を持てる（T36。スナップショットの記録の `GIT_INDEX_FILE`、作者とコミッタ、`core.hooksPath` など。5.4）。環境変数は共通の環境と `environmentOverrides` の後に足す。設定は `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>` で渡し、`environmentOverrides` に既にあれば番号を続ける。
+- `index.lock` のやり直し: 終了コードが 0 以外で、標準エラーに `index.lock': File exists` を含むとき、`indexLockRetryInterval` だけ待ってやり直す。`indexLockRetryCount` 回やり直しても同じなら、最後の実行の `commandFailed` を投げる。ロックを取れずに失敗した git はインデックスを変えていないので、`write` でもやり直してよい。`read` にも同じ扱いをする。
+- Task のキャンセルは、`ProcessRunning` がプロセスグループを終了して `CancellationError` を投げる（4.1）。`GitRepositoryExecutor` は `CancellationError` をそのまま投げ、`GitError` にしない（9 章）。
+- 探索の対応: `ExecutableLocator.locate` が nil を返したら `gitNotFound(nil)`、手動指定の `ProcessError.executableNotFound(url)` は `gitNotFound(url)`、`.executableNotRunnable(url)` は `gitNotRunnable(url)` にする。
+- 版の検査（仕様 SET-05。2026-12-03 に決定）: 見つけた git の `--version` の行を `GitVersion` にし、`GitVersion.minimum`（2.38.0）より古ければ `gitUnsupported(url, version:)` を投げる。版を取れない、または解釈できないときも、使えることを確かめられないので `gitUnsupported` にする（`version` は取れた行か nil）。2.38 は、`GitCLI` が使うオプションのうち最も新しいもの（`cat-file --batch -z` と `--batch-check -z`。NUL で区切った名前を標準入力で受ける）が入った版である（2026-12-04 に 2.31 から変更。2.31 は `rev-parse --path-format`、`ls-files --deduplicate` と `GIT_CONFIG_COUNT` の版で、`-z` を見落としていた）。使うオプションを足すときは、最低版を見直す。
+
+```swift
+public struct GitVersion: Sendable, Hashable, Comparable, CustomStringConvertible {
+    public var major, minor, patch: Int
+    public init(major: Int, minor: Int, patch: Int = 0)
+    /// `git version 2.54.0 (Apple Git-157)`、`git version 2.45.2.windows.1`、`git version 2.31.0.rc1` など。
+    /// `git version ` の後の、ドットで区切った先頭の数字（2 つか 3 つ）を読む。読めなければ nil
+    public init?(versionLine: String)
+    public static let minimum: GitVersion   // 2.38.0
+}
+```
+- ログのカテゴリは `GitCLI.exec` にする。開始と終了、終了の状態、所要時間、やり直しを記録する。引数とパスは private のままにする。
 
 ### 4.5 実行したコマンドの記録（GIT-24）
 
-- git の実行はすべて `CommandRecord`（開始時刻、所要時間、実行ファイル、引数、作業ディレクトリ、終了コード、stdout と stderr の末尾各 64 KiB、起点 `.user` / `.background` / `.snapshot`）として `CommandLog`（ワークスペースごと、直近 1000 件の環状バッファ）に記録する。
-- 環境変数の値と標準入力の内容は記録しない。エージェントの標準入出力もここには記録しない（会話の記録は 6.5）。
+フェーズ 2 は `CommandRecord` だけを作る。GIT-08 の失敗の詳細（9 章の「詳細を表示」）に使う。`CommandLog`（ワークスペースごと、直近 1000 件の環状バッファ）は、表示（GIT-24、P1）とともにフェーズ 4 で作る。
+
+```swift
+public struct CommandRecord: Sendable, Hashable {
+    public enum Origin: Sendable, Hashable { case user, background, snapshot }
+    public var startedAt: Date
+    public var duration: Duration
+    public var executable: URL
+    public var arguments: [String]          // 共通の引数を含め、実行したとおり
+    public var workingDirectory: URL
+    public var status: TerminationStatus?   // 終わる前に止めた（タイムアウト、出力の上限）、起動できなかったときは nil
+    public var standardOutputTail: Data     // 末尾 64 KiB
+    public var standardErrorTail: Data      // 末尾 64 KiB
+    public var isStandardOutputTruncated: Bool
+    public var isStandardErrorTruncated: Bool
+    public var origin: Origin
+}
+```
+
+- `GitRepositoryExecutor` は、実行のたびに `CommandRecord` を作り、成功なら `GitOutput.record` で返し、失敗なら `GitError` に持たせる。`index.lock` でやり直したときは、最後の実行の記録にする。
+- 環境変数（名前も値も）と標準入力の内容は記録しない。エージェントの標準入出力もここには記録しない（会話の記録は 6.5）。
 
 ---
 
@@ -1343,39 +1529,291 @@ public struct ExecutableLocator: Sendable {
 
 ```swift
 public protocol GitStatusReading: Sendable {
-    func status() async throws -> RepositoryStatus     // porcelain v2、ブランチ、ahead/behind、進行中の操作
-    func readBlob(_ source: BlobSource, path: RepoPath) async throws -> Data   // HEAD、インデックス、リビジョン
+    func status(includeIgnored: Bool) async throws -> RepositoryStatus   // porcelain v2、ブランチ、ahead/behind、進行中の操作
+    func readBlob(_ source: BlobSource, path: RepoPath, form: BlobForm) async throws -> Data?   // HEAD、インデックス、リビジョン
+    func listFiles() async throws -> [RepoPath]        // git の一覧（NAV-01）
 }
 public protocol GitIndexWriting: Sendable {
-    func stage(_ paths: [RepoPath]) async throws; func unstage(_ paths: [RepoPath]) async throws
-    func writeIndexEntry(_ entry: IndexEdit.Result, expected: ObjectID?) async throws   // blob 方式（5.3）
-    func discard(_ request: DiscardRequest) async throws
+    func stage(_ paths: [RepoPath]) async throws; func unstage(_ paths: [RepoPath]) async throws   // ファイル単位（5.3 の 4）
+    func lineEditingSupport(for path: RepoPath) async throws -> LineEditingSupport   // 選択単位を許すか（5.3）
+    func writeIndexEntry(_ entry: IndexEdit.Result, path: RepoPath, expected: ObjectID?) async throws   // blob 方式（5.3）
+    func discard(_ paths: [RepoPath]) async throws   // 追跡中のファイルの作業ツリーをインデックスの内容へ戻す（T36。5.3 の手順 6）
 }
 // GitCommitting、GitBranching、GitRemoteOperating も同じ形。fetch / pull / push は進捗の AsyncThrowingStream を返す
 public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting & GitBranching & GitRemoteOperating
+// 領域のプロトコルを作るタスクが合成に足す。T39 で GitStatusReading & GitIndexWriting & SnapshotStore & GitCommitting & GitBranching & GitRemoteOperating（5.4）
 ```
+
+T37 で決めたこと（コミット、`init`、進行中の操作）:
+
+```swift
+public protocol GitCommitting: Sendable {
+    func commit(_ request: CommitRequest) async throws -> ObjectID   // 作ったコミット
+    func headCommitMessage() async throws -> String?   // amend の入力欄に入れる。HEAD がなければ nil
+    func mergeMessage() async throws -> String?        // MERGE_MSG（K12）。マージ中でなければ nil
+    func control(_ operation: InProgressOperation, _ action: OperationAction) async throws -> OperationOutcome   // 続行・中止・スキップ（GIT-09）
+}
+public struct CommitRequest: Sendable, Hashable { public var message: String; public var amend: Bool; public var signOff: Bool }
+public enum OperationAction: Sendable, Hashable, CaseIterable { case `continue`, abort, skip }
+public enum OperationOutcome: Sendable, Hashable { case finished, stopped }   // stopped は、次のコミットで競合したなどで操作が続いている
+public enum GitOperationError: Error, Sendable, Hashable { case unsupported(InProgressOperation, OperationAction) }
+// InProgressOperation.supportedActions: マージは中止だけ（続行はコミットで行う。K12）。リベース、チェリーピック、revert は 3 つとも
+public protocol GitRepositoryOpening: Sendable {   // WorkspaceKit。init はリポジトリがないときの操作なので、GitClient ではなくホストに置く
+    func openGitRepository(_ access: TrustedGitAccess) async throws -> GitRepositoryAvailability
+    func initializeGitRepository(_ access: TrustedGitAccess) async throws   // ルートで git init
+}
+```
+
+- コミットは `commit -F -`（メッセージは標準入力）に、`--amend` と `--signoff` を付ける。`--cleanup` は付けない（`-F` の既定は `whitespace` なので、`#` で始まる行も残る）。フックは動かし、署名は git の設定に従う（GIT-26）。失敗したら、フックの出力を含む標準エラーが `GitError.commandFailed` の記録に入る（git はフックの標準出力を標準エラーへ送る）。成功したら `rev-parse HEAD` で作ったコミットを返す。マージ中のコミットはマージコミットになる（K12 の続行）。
+- `headCommitMessage()` は `cat-file commit HEAD` の空行の後をそのまま返す（末尾の改行を含む）。`mergeMessage()` は `<git ディレクトリ>/MERGE_MSG` から `#` で始まる行を除き、末尾の空白を取り除いて返す（入力欄に入れるため。`core.commentChar` を変えたリポジトリでは除けない）。
+- 続行・中止・スキップは `<操作> --continue`、`--abort`、`--skip`（`merge`、`rebase`、`cherry-pick`、`revert`）。`GIT_EDITOR=true`（4.4）なので、続行ではエディタを開かずに git の既定のメッセージを使う。許さない組み合わせは git を呼ばずに `GitOperationError.unsupported` を投げる。続行とスキップは、次のコミットで競合して止まっても 0 以外で終わる（実機、git 2.54）。そこで、0 以外で終わったときは、当てている途中のコミット（`REBASE_HEAD`、`CHERRY_PICK_HEAD`、`REVERT_HEAD`）が実行の前と違えば、次で止まったとみなして `.stopped` を返す。同じなら（解決していない競合が残っているなど）`GitError.commandFailed` を投げる。0 で終わって操作がまだ続いていれば（リベースの `edit` など）`.stopped`、終わっていれば `.finished` を返す。中止の前にスナップショットは記録しない（フェーズ 2 は `pre-discard` だけ。計画 2 の 8.4 の H2）。
+- `init` は `GitRepository.initialize(folder:…)` が `init` を実行する（既定のブランチ名は git の設定に従う）。`RepositoryModel.initializeRepository()` は、信頼済みでリポジトリでない（`.notRepository`）ときだけホストに頼み、終わったら開き直す。
+
+T38 で決めたこと（ブランチ）:
+
+```swift
+public protocol GitBranching: Sendable {
+    func branches() async throws -> [Ref]                      // refs/heads/ と refs/remotes/（上流と ahead/behind を含む）
+    func isValidBranchName(_ name: String) async throws -> Bool // check-ref-format --branch
+    func switchBranch(_ name: String) async throws              // ローカルのブランチの短い名前
+    func createBranch(_ name: String, switchingTo: Bool) async throws   // HEAD から作る
+}
+public enum GitBranchError: Error, Sendable, Hashable { case invalidName(String) }
+```
+
+- 一覧は `for-each-ref --format=<GitParser.refFormat> refs/heads/ refs/remotes/`（5.2 のパーサ）。現在のブランチは `isHead`、上流が消えたブランチは `tracking == .gone`。detached HEAD では、どのブランチも `isHead` でない（HEAD は状態の `BranchStatus` で分かる）。`refs/remotes/<リモート>/HEAD` は `symbolicTarget` を持つので、UI が除く。
+- 名前は、git を呼ぶ前に `check-ref-format --branch <名前>` で確かめ、0 で終わって出力が名前と同じときだけ使う（`@{-1}` などの展開を受け入れない）。この検査は `-` で始まる名前を断るので、名前が git のオプションとして読まれることはない。不正な名前は `GitBranchError.invalidName` を投げる。
+- 切り替えは `switch --end-of-options <名前>`。ローカルにないがリモートに 1 つだけある名前は、git の既定（`--guess`）で追跡するブランチを作って切り替える。未コミットの変更が上書きされるときは git が断り（`GitError.commandFailed`）、作業ツリーは変わらない（自動の退避は GIT-17、P1）。
+- 作成は、切り替えるなら `switch --create=<名前>`、切り替えないなら `branch <名前>`。どちらも HEAD から作る。
+- `RepositoryModel` の入口（`branches()`、`isValidBranchName(_:)`、`switchBranch(_:)`、`createBranch(_:switchingTo:)`）は、切り替えと作成だけ、終わったら読み直す。
+
+T39 で決めたこと（fetch、pull、push）:
+
+```swift
+public protocol GitRemoteOperating: Sendable {
+    func remotes() async throws -> [String]
+    func fetch() -> AsyncThrowingStream<RemoteEvent, any Error>
+    func pull() -> AsyncThrowingStream<RemoteEvent, any Error>
+    func push(_ request: PushRequest) -> AsyncThrowingStream<RemoteEvent, any Error>
+}
+public enum RemoteEvent: Sendable, Hashable {
+    case progress(RemoteProgress)          // 標準エラーの 1 行（4.1）
+    case stopped(InProgressOperation)      // pull が競合で止まった（マージかリベースが進行中になった）
+}
+public struct RemoteProgress: Sendable, Hashable { public var line: String; public var phase: String?; public var fraction: Double? }
+public struct PushRequest: Sendable, Hashable {
+    public var remote: String; public var branch: String; public var remoteBranch: String?   // nil は同じ名前
+    public var setsUpstream: Bool; public var force: ForcePush   // .none か .withLease(expected: ObjectID?)
+}
+public enum RemoteFailure: Sendable, Hashable {   // GitCLI は GitError.remoteFailed(RemoteFailure, CommandRecord) で投げる
+    case authentication(AuthenticationFailure)   // .httpsCredentials、.sshKey、.hostKey
+    case pushRejected(PushRejection)             // .nonFastForward、.staleLease
+}
+// GitRemotes.defaultPushRemote(among:): リモートが 1 つならそれ、origin があれば origin、どちらでもなければ nil（K11。nil なら UI が選ばせる）
+```
+
+- fetch は `fetch --all --progress`（`remote.<名前>.skipFetchAll` などの設定に従う。`--prune` は付けず、`fetch.prune` の設定に任せる。SET-07）。pull は `pull --progress`（方式は `pull.rebase`、`pull.ff` などの設定に従う。分岐していて方式が未設定なら git のエラーのまま投げる）。push は `push --progress --porcelain [--set-upstream] [--force-with-lease=refs/heads/<相手>:<oid>] --end-of-options <リモート> refs/heads/<ブランチ>:refs/heads/<相手>`。force-with-lease は期待する oid を必ず明示し、期待が nil なら空（相手のブランチがないこと）を渡す。
+- どれも `--progress` を付ける（標準エラーが端末でないと git は進捗を出さない）。進捗は `GitCommand.onProgress` で行ごとに受け、`NN%` があれば割合を読む。タイムアウトは付けず（`timeout: nil`）、ストリームの消費をやめる（Task のキャンセル）とプロセスグループごと終わる（4.1）。消費する側から見ると、キャンセルしたストリームはエラーでなくそこで終わる（`AsyncThrowingStream` の性質）。3 つとも参照（リモート追跡ブランチ、上流の設定、pull では作業ツリー）を変えるので `.write` で実行し、終わるまで他の書き込みは待つ。
+- pull が 0 以外で終わり、実行の前になかった進行中の操作（マージかリベース）があれば、競合で止まったとみなして `.stopped` を流して正常に終える。
+- 失敗の分類は、`CommandRecord` の標準エラーと標準出力の末尾を見る。push の拒否は `--porcelain` の `!` の行（と標準エラー）の `(non-fast-forward)`、`(fetch first)` を `.nonFastForward`、`(stale info)` を `.staleLease` にする。認証は、`could not read Username`、`could not read Password`、`Authentication failed`、`Invalid username or password` を `.httpsCredentials`、`Host key verification failed`、`REMOTE HOST IDENTIFICATION HAS CHANGED`、`host key is known` を `.hostKey`、`Permission denied (publickey`、`Permission denied, please try again`、`Too many authentication failures` を `.sshKey` にする（ホスト鍵を先に見る）。どれにも当たらなければ `GitError.commandFailed` のまま投げる。
+- `RepositoryModel` の `fetch()`、`pull()`、`push(_:)` は、信頼済みでなければ `notAvailable` を投げ、クライアントのストリームを流し直して、終わったら（失敗やキャンセルでも）読み直す。
 
 - フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
 - Git リポジトリでないフォルダと、制限モード（WS-07）のワークスペースでは、`WorkspaceHost` が `GitClient` を返さない（WS-06、WS-07）。制限モードでは状態の取得を含めて git を実行しない。リポジトリ内の設定（`.git/config` の fsmonitor やフィルタなど）によって、状態の取得だけでも任意のコマンドが実行されうるためである。信頼済みに切り替えた時点で `GitClient` を得る。判定は `WorkspaceSession.trust`（2.5）で、`.trusted` 以外（未確認の `.undetermined` を含む）は制限モードとして扱う。`WorkspaceHost` に `GitClient` を得る API を足すとき（フェーズ 2）は、判定を引数で受けるか、`WorkspaceSession` が `isTrusted` を確かめてからだけ呼ぶ形にし、どちらでも `.trusted` 以外では `GitClient` を得られないようにする。
 
 ### 5.2 パーサ
 
-- パーサは入力の `Data` から領域モデルを返す純粋関数にして、`GitKit` に置く。対象は `status --porcelain=v2 -z --branch`、`ls-files -s -z`、`for-each-ref`（区切りは `%00`）、`diff-tree -r -z -M --name-status`、`log -z`（P1）など。
+- パーサは入力の `Data` から領域モデルを返す純粋関数にして、`GitKit` に置く。対象は `status --porcelain=v2 -z --branch`、`ls-files -s -z`、`for-each-ref`（区切りは `%00`）、`diff-tree -r -z -M`（raw 形式）、`log -z`（P1）など。
 - パスは `-z` の出力をバイト列として受け取り、UTF-8 として解釈できないものも失わないように `RepoPath`（生のバイト列と表示用の文字列）で持つ。
 - テストは、実際の git から採った出力の固定例（`Tests/GitKitTests/Fixtures/`）で行う。
+
+領域モデルとパーサ（T31。仕様 GIT-01、DF-17、NFR-14）:
+
+```swift
+public struct RepoPath: Sendable, Hashable, Comparable {   // リポジトリのルートからの相対パス
+    public let bytes: [UInt8]                              // git に渡すときはこれを使う
+    public var string: String { get }                      // 表示用。UTF-8 でないバイトは U+FFFD にする
+    public var isValidUTF8: Bool { get }
+}
+public struct ObjectID: Sendable, Hashable {               // SHA-1（40 桁）か SHA-256（64 桁）の小文字の 16 進
+    public let hex: String
+    public var isZero: Bool { get }                        // 「オブジェクトがない」を表す 0 だけの値
+}
+public struct FileMode: Sendable, Hashable {               // 8 進の値（100644 など）
+    public let rawValue: UInt32
+    public var kind: FileKind? { get }                     // 000000 とツリーと未知の値は nil
+}
+public enum FileKind: Sendable, Hashable { case regular, executable, symbolicLink, submodule }
+
+public enum ChangeKind: Sendable, Hashable { case modified, typeChanged, added, deleted, renamed, copied, unmerged }
+public struct SubmoduleState: Sendable, Hashable { public var commitChanged, hasTrackedChanges, hasUntrackedChanges: Bool }
+public struct TrackedChange: Sendable, Hashable {          // porcelain v2 の「1」と「2」
+    public var path: RepoPath
+    public var originalPath: RepoPath?                     // 名前変更とコピーの元
+    public var similarity: Int?                            // 名前変更とコピーの類似度（0〜100）
+    public var staged: ChangeKind?                         // X。nil は変更なし
+    public var unstaged: ChangeKind?                       // Y
+    public var submodule: SubmoduleState?                  // サブモジュールでなければ nil
+    public var headMode, indexMode, worktreeMode: FileMode
+    public var headID, indexID: ObjectID
+}
+public enum ConflictKind: Sendable, Hashable, CaseIterable {   // XY の 7 通り
+    case bothDeleted, addedByUs, deletedByThem, addedByThem, deletedByUs, bothAdded, bothModified
+}
+public struct Conflict: Sendable, Hashable {               // porcelain v2 の「u」
+    public var path: RepoPath
+    public var kind: ConflictKind
+    public var submodule: SubmoduleState?
+    public var stageModes: [FileMode]                      // ステージ 1〜3（共通の祖先、自分、相手）
+    public var worktreeMode: FileMode
+    public var stageIDs: [ObjectID]
+}
+public enum StatusEntry: Sendable, Hashable {
+    case tracked(TrackedChange), conflict(Conflict), untracked(RepoPath), ignored(RepoPath)
+}
+public struct BranchStatus: Sendable, Hashable {
+    public enum Head: Sendable, Hashable { case branch(String), detached }
+    public var head: Head
+    public var commit: ObjectID?                           // 最初のコミットの前は nil
+    public var upstream: String?
+    public var aheadBehind: AheadBehind?                   // 上流がない、または上流が消えたときは nil
+    public var upstreamGone: Bool { get }                  // 上流を設定しているが、その参照がない
+}
+public struct AheadBehind: Sendable, Hashable { public var ahead, behind: Int }
+public struct RepositoryStatus: Sendable, Hashable {
+    public var branch: BranchStatus
+    public var entries: [StatusEntry]
+}
+public enum InProgressOperation: Sendable, Hashable, CaseIterable { case merge, rebase, cherryPick, revert }
+
+public struct IndexEntry: Sendable, Hashable { public var mode: FileMode; public var id: ObjectID; public var stage: Int; public var path: RepoPath }
+public struct Ref: Sendable, Hashable {
+    public enum Kind: Sendable, Hashable { case localBranch, remoteBranch, tag, other }
+    public enum Tracking: Sendable, Hashable { case inSync, diverged(ahead: Int, behind: Int), gone }
+    public var name: String                                // refs/heads/main など
+    public var kind: Kind { get }
+    public var shortName: String { get }                   // main、origin/main、v1.0
+    public var target: ObjectID
+    public var peeledTarget: ObjectID?                     // 注釈つきタグが指すコミット
+    public var isHead: Bool
+    public var symbolicTarget: String?                     // refs/remotes/origin/HEAD など
+    public var upstream: String?
+    public var tracking: Tracking?                         // 上流がなければ nil
+}
+public struct TreeChange: Sendable, Hashable {             // diff-tree の raw 形式の 1 項目
+    public var kind: ChangeKind
+    public var oldPath, newPath: RepoPath                  // 名前変更とコピー以外は同じ
+    public var oldMode, newMode: FileMode
+    public var oldID, newID: ObjectID
+    public var similarity: Int?
+}
+public struct LFSPointer: Sendable, Hashable { public var oid: String; public var size: Int }
+
+public enum GitParser {                                    // 入力は git の標準出力のバイト列
+    public static func status(_ data: Data) throws(GitParseError) -> RepositoryStatus
+    public static func indexEntries(_ data: Data) throws(GitParseError) -> [IndexEntry]   // ls-files -s -z
+    public static func paths(_ data: Data) throws(GitParseError) -> [RepoPath]            // ls-files -z
+    public static let refFormat: String                    // for-each-ref の --format に渡す（区切りは %00）
+    public static func refs(_ data: Data) throws(GitParseError) -> [Ref]
+    public static func treeChanges(_ data: Data) throws(GitParseError) -> [TreeChange]    // diff-tree -r -z -M
+    public static func lfsPointer(_ content: some Collection<UInt8>) -> LFSPointer?       // 内容を見て判定する
+}
+public struct GitParseError: Error, Sendable, Hashable { public var command: String; public var offset: Int; public var reason: String }
+```
+
+- パーサは入力を最後まで読み、形の合わない入力では `GitParseError` を投げる（途中までの結果は返さない）。クラッシュしない（範囲外の添字を使わない）。知らない種類の項目（新しい版の git が足したもの）もエラーにする。読み落として状態を誤って表示するより、知らせて気付けるほうがよいためである。ただし status の `#` で始まる見出しは、知らないものを読み飛ばす（git の文書が、見出しは指定に応じて増えるとしているため）。
+- 状態の取得は `status --porcelain=v2 -z --branch --untracked-files=all` にする（`--ignored` は無視したファイルを見せるときだけ足す）。名前変更とコピーの検出は git の設定（`status.renames`）に従う（SET-07）。
+- `diff-tree` は `--name-status` ではなく raw 形式にする。モードとオブジェクト ID が出るので、モードの変化、シンボリックリンク、サブモジュールのポインタの変化を判定できる（DF-17）。
+- 参照の名前（ブランチ、上流、タグ）は `String` で持つ。git の参照名は制御文字を含まない（`check-ref-format`）が、UTF-8 でないバイトは表示用と同じく置き換わる（既知の限界）。for-each-ref の 1 項目は改行で区切られ、項目の中は NUL で区切る。
+- LFS のポインタは、内容の長さが 1,024 バイト未満で、`version https://git-lfs.github.com/spec/v1` の行で始まり、`oid sha256:`（64 桁）と `size` の行を持つものとする（LFS の仕様の文書）。
+- 進行中の操作は porcelain の出力に出ないので、`GitKit` は種類の型だけを持ち、git ディレクトリのファイルによる判定は T33（`GitCLI`）で行う。バイナリの判定は `WorkspaceKit`（T09）のものを使い、`GitKit` は `WorkspaceKit` に依存しない（1.1）。
+- 固定例は `scripts/make-git-fixtures.sh` が一時ディレクトリに作ったリポジトリで実際の git を実行して書き出す（ユーザーの設定を読まない。日時と作者を固定する）。テストは書き出したものだけを読み、実行時に git を呼ばない。書き出した git の版を固定例と一緒に置く。APFS は UTF-8 でないファイル名を作れないので、そのパスはインデックスにだけ置いて作る（`update-index --cacheinfo`）。
+
+状態の読み取りと内容の取得（T33。仕様 GIT-01、GIT-09、DF-13、NAV-01）:
+
+```swift
+// GitKit
+public struct RepositoryLocation: Sendable, Hashable {
+    public var workTree: URL                 // 作業ツリーの根（rev-parse --show-toplevel）
+    public var gitDirectory: URL             // この作業ツリーの git ディレクトリ（--absolute-git-dir）
+    public var commonGitDirectory: URL       // 共通の git ディレクトリ（--git-common-dir）
+    public var isLinkedWorktree: Bool { get }   // gitDirectory と commonGitDirectory が違う
+}
+public enum BlobSource: Sendable, Hashable { case head, index, revision(String) }
+public enum BlobForm: Sendable, Hashable {
+    case stored        // 生の blob。インデックス対 HEAD の比較に使う
+    case workingTree   // 作業ツリーの形（改行コード、working-tree-encoding、smudge を通す）。作業ツリーとの比較に使う
+}
+// RepositoryStatus に足す
+public var inProgressOperation: InProgressOperation?   // nil は進行中の操作なし
+
+// GitCLI
+public struct GitRepository: GitStatusReading {
+    public let location: RepositoryLocation
+    public let executor: GitRepositoryExecutor          // 作業ディレクトリは location.workTree
+    /// folder を含むリポジトリを開く。リポジトリでない（git ディレクトリの中、bare を含む）なら nil
+    public static func open(
+        folder: URL, git: URL, environment: ProcessEnvironment,
+        runner: any ProcessRunning = ProcessRunner(),
+        configuration: GitRepositoryExecutor.Configuration = .init()
+    ) async throws -> GitRepository?
+}
+```
+
+- 検出: `folder` で `rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --is-inside-work-tree` を実行する。`not a git repository` で失敗したら nil にする。作業ツリーの中でない（`.git` の中、bare）ときも nil にする（P0 では作業ツリーのないリポジトリを扱わない）。作業ツリーの中なら `rev-parse --show-toplevel` で根を得る。サブフォルダを開いたときは git の上位の探索に任せ、状態と一覧はリポジトリ全体にする（計画 2 の K6）。ワークツリー（`.git` がファイル）では、`gitDirectory` が `<共通>/worktrees/<名前>` になる。
+- 状態: 作業ツリーの根で `status --porcelain=v2 -z --branch --untracked-files=all` を読み取り（`GIT_OPTIONAL_LOCKS=0`）として実行する。未追跡はファイル単位にする。`includeIgnored` のときは `--ignored=matching` を足す。この形では、無視したディレクトリは中を辿らずにディレクトリ 1 つ（末尾が `/` の `RepoPath`）として出るので、FT-03 の淡色はそのディレクトリの下をすべて淡色にすればよい（実機、git 2.54）。
+- 進行中の操作: git ディレクトリ（`gitDirectory`。ワークツリーごと）のファイルで判定する。`rebase-merge/` か `rebase-apply/`（`rebase-apply/applying` があるときは `git am` なので除く）なら `.rebase`、`MERGE_HEAD` なら `.merge`、`CHERRY_PICK_HEAD` なら `.cherryPick`、`REVERT_HEAD` なら `.revert` の順に見る。どれもなく `sequencer/todo` があれば、その最初の命令（`pick` か `revert`）で `.cherryPick` か `.revert` にする（複数のコミットのチェリーピックで、競合を解いてコミットした後）。`git am` は GIT-09 の対象に挙がっていないので、判定しない。
+- 内容の取得: パスは引数に置かず、標準入力で渡す（UTF-8 でないパスを `String` の引数にできないため）。
+  - `.stored`: `cat-file --batch -z` に `HEAD:<p>`、`:<p>`（インデックスのステージ 0）、`<rev>:<p>` を 1 つ渡し、見出しの大きさのとおりに内容を取る。見つからない名前の応答は「要求した名前 + ` missing`」の 1 行で、名前に改行が入りうるので、要求した名前そのものと比べてから見出しを読む（内容が「 missing」で終わる blob と紛れないよう、末尾だけでは判定しない）。
+  - `.workingTree`: まず `cat-file --batch-check -z` でオブジェクト ID を得て、`cat-file --batch -z --filters` に `<oid> <p>` を 1 つ渡す。`--filters` の見出しの大きさは変換の前の大きさなので（実機、git 2.54）、1 回に 1 つだけ渡し、見出しの行の後から最後の改行の前までを内容とする。
+  - `missing`（そのパスがない、リビジョンがない、最初のコミットの前の HEAD）と、blob でないもの（ディレクトリ、サブモジュール）は nil を返す。
+  - 作業ツリーと比べる側は `.workingTree`、インデックス対 HEAD は `.stored` で取る。そうしないと、`core.autocrlf` のリポジトリで全行が改行コードの差として出る。5.3 の手順 1（作業ツリー側の内容は `--path` 付きで書いて git の変換を通す）と対になる。
+  - `--filters` は smudge のフィルタも通す。Git LFS のファイルでは `git-lfs` が実体を取りに行きうる。DF-17 の LFS の扱い（ポインタを見せる）は T43 で決める。
+- git の一覧（NAV-01）: 作業ツリーの根で `ls-files -z --cached --others --exclude-standard --deduplicate` を実行する。追跡中のファイルと、無視されていない未追跡ファイルが入り、無視したファイルは入らない。競合中のパスは 1 回だけ出る。パスはリポジトリ全体のもので、ワークスペースへの絞り込みは呼び出し側（T34 のパスの変換）が行う。
+- 出力を解析できないときは `GitError.parseFailed(GitParseError)` を投げる。
+- 未追跡が多いときの費用（実機、git 2.54、Apple Silicon）: 1,000 のディレクトリに 10 万の未追跡ファイルがあるリポジトリで、ファイル単位の status は中央値 103 ms（`--untracked-files=normal` なら 13 ms）、出力は 1.9 MB、`GitParser.status` の解析は 3 ms（release）だった。`ls-files` の一覧は 91 ms だった。
+- 使うオプションの一部（`cat-file` の `-z`）は git 2.38 以降にある。`locateGit` が 2.38 より古い git を断る（4.4 の版の検査）。
 
 ### 5.3 インデックスへの書き込み（blob 方式）
 
 選択行のステージ・アンステージ（DF-15）は、`DiffCore` の `IndexEdit` で新しいインデックスの内容を丸ごと作り、blob として書く。パッチは使わない。
 
 1. 内容の出どころで書き方を分ける。作業ツリー側の内容は `git hash-object -w --stdin --path=<p>` で書き、git の変換を通す。HEAD とインデックスから作った内容は `--no-filters` で書く。
-2. 書く直前に `git ls-files -s -z -- <p>` を実行し、インデックスの項目が計算時と同じ oid かを確かめる。違えば書かずに `GitError.indexChanged` を返し、UI は差分を計算し直す。
-3. `git update-index --cacheinfo <mode>,<oid>,<p>` で登録する。新規の項目には `--add` を付け、新規ファイルを全部アンステージするときは `--force-remove` を使う。モードは現在の値を保つ。
-4. ファイル単位の操作（新規、削除、名前変更、モード、バイナリ）は、git の通常のコマンド（`add`、`rm --cached`、`restore --staged` など）で行う。
+2. 書く直前に `git ls-files -s -z -- <p>` を実行し、インデックスの項目が計算時と同じ oid かを確かめる。違えば書かずに `GitIndexError.indexChanged` を投げ、UI は差分を計算し直す。
+3. `git update-index -z --index-info` に `<mode> <oid>\t<p>` を標準入力で渡して登録する（新規の項目も同じ。パスを引数にしない）。モードは現在の値を保つ。
+4. ファイル単位の操作（新規、削除、名前変更、モード、バイナリ）は、git の通常のコマンドで行う。ステージは `add --all`、アンステージは `restore --staged`（最初のコミットの前は `rm --cached -f --ignore-unmatch`。HEAD がないと `restore` が失敗するため。`-f` がないと、一部だけステージしたファイルのように、インデックスの内容が作業ツリーとも違うときに断られる）。新規ファイルを全部アンステージするときも、ファイル単位のアンステージにする。
 5. 空白を無視して表示しているときは、表示したハンクの範囲を元のバイト列のまま置き換える。
-6. 破棄（GIT-03、DF-15）は、`pre-discard` のスナップショットを記録したうえで、アプリが作業ツリーのファイルを元のエンコーディングと改行コードのまま書き戻す。
+6. 破棄（GIT-03、DF-15）は、`pre-discard` のスナップショットを記録したうえで、アプリが作業ツリーのファイルを元のエンコーディングと改行コードのまま書き戻す。ファイル単位では、追跡中のファイルは `restore --worktree --pathspec-from-file=- --pathspec-file-nul` でインデックスの内容へ戻し（git の変換を通す）、未追跡のファイルはホストでゴミ箱へ移す。選択単位では、`IndexEdit.discard` の結果をホストで書く。手順は 2.5 の破棄の入口。
 
 手順 2 と 3 の間に外部のプロセスが割り込むと上書きしうる。この窓は狭いので許容し、既知の限界として扱う。
+
+T35 で決めたこと:
+
+```swift
+// GitKit
+public enum LineEditingSupport: Sendable, Hashable {
+    case supported
+    case unsupported(LineEditingLimitation)
+}
+public enum LineEditingLimitation: Sendable, Hashable {
+    case filter(String)      // filter 属性がある（LFS、git-crypt など）。値はドライバの名前
+    case submodule           // インデックスのモードが 160000、または作業ツリーでディレクトリ
+    case symbolicLink        // インデックスのモードが 120000、または作業ツリーでシンボリックリンク
+    case conflict            // 段 1〜3 の項目がある
+    case pathNotUTF8         // `hash-object --path` と `ls-files` に渡せない
+}
+public enum GitIndexError: Error, Sendable, Hashable {
+    case indexChanged(RepoPath)                                 // 手順 2 の照合で食い違った
+    case lineEditingUnsupported(RepoPath, LineEditingLimitation)
+}
+```
+
+- パスは引数にせず標準入力で渡す（UTF-8 でないパスを `String` の引数にできないため。5.2 と同じ）。ファイル単位の操作は `--pathspec-from-file=- --pathspec-file-nul` を使う（`add`、`restore`、`rm` は 2.38 より前から受け付ける）。`ls-files` と `hash-object --path` だけは引数でしか受けないので、選択単位の操作は UTF-8 のパスに限る（`.pathNotUTF8`）。
+- 選択単位を許さない種類（計画 2 の D6）: filter 属性のあるパス（clean と smudge が往復するとは限らず、`%f` で作業ツリーのファイルを直接読むドライバもあるため）、サブモジュール、シンボリックリンク、競合中のパス。`lineEditingSupport(for:)` が `check-attr -z --stdin filter` と `ls-files -s` と作業ツリーの `lstat` で判定し、`writeIndexEntry` も書く前に同じ判定をして、許さないものは `GitIndexError.lineEditingUnsupported` で断る。
+- `expected` は計算に使ったインデックスの項目の oid で、nil は「インデックスに中身がない」こと（項目がない、または intent-to-add の項目）を表す。intent-to-add の項目は、状態（porcelain v2）では oid が 0 で、`ls-files -s` では空の blob の oid で出る。そのため、nil の照合は、項目がないか、空の blob の項目なら通す（中身が同じなので計算の前提は崩れない）。intent-to-add の項目に書くと、その印は消えて通常の項目になる（git の `add -p` と同じ）。
+- 新規の項目（インデックスに項目がない）のモードは、作業ツリーのファイルに実行ビットがあれば 100755、なければ 100644 にする。
+- skip-worktree の項目と、sparse index の畳まれたディレクトリの中のパスは、状態に出ないので選択の対象にならない。sparse index のリポジトリで、畳まれていないパスに書けることは結合テストで確かめる。
+- 1 回の選択単位の書き込み（手順 1〜3）は、`GitRepositoryExecutor.withWriteAccess(_:)` で書き込みの順番を 1 つ取ったまま行い、同じアプリのほかの書き込みが手順の間に入らないようにする（4.4）。
 
 ### 5.4 スナップショット（`SnapshotStore`）
 
@@ -1396,8 +1834,35 @@ public enum SnapshotKind: String, Sendable { case turnStart = "turn-start", turn
 - 記録の手順は次のとおり。`$GITDIR/miketa/` に本物のインデックスの複製を一時インデックスとして作り、`add -u`、未追跡ファイルの `add`、`write-tree`、`commit-tree`（親は HEAD、HEAD がなければ親なし）、`update-ref` の順に実行する。最後に一時インデックスを消す。起動時には、残っている一時インデックスを掃除する。
 - 記録と復元の git 実行に限って、次を付ける: `core.hooksPath=/dev/null`、`core.splitIndex=false`（`GIT_CONFIG_COUNT` で渡す）、作者とコミッタの名前・メール（`MiketaReviewer` / `miketa@invalid`）。LFS のフィルタのために、PATH は解決済みのものを渡す。
 - 未追跡ファイルは `ls-files -z -o --exclude-standard --exclude-from=<アプリ専用の除外>` で列挙し、サイズの上限（既定 10 MB）を超えるものと、末尾が `/` のもの（ネストしたリポジトリ）を除く。除外したファイルはコミットメッセージの trailer に書き、UI に出す。アプリ専用の除外はワークスペースの状態の中（7.1）に置き、ユーザーの `core.excludesFile` には触れない。
-- 比較はツリー同士で行う（`diff-tree -r -M -z --name-status <start> <end>`）。`git diff <snap>` は、ユーザーのインデックスを通すので不正確になり、使わない。
+- 比較はツリー同士で行う（`diff-tree -r -M -z <start> <end>`。raw 形式は 5.2）。`git diff <snap>` は、ユーザーのインデックスを通すので不正確になり、使わない。
 - 復元は次のとおり。ファイル単位は `git restore --source=<snap> --worktree -- <paths>` で行い、スナップショットにもインデックスにもないパスはゴミ箱へ移す。全体の復元では、先に `pre-restore` を記録し、その一時インデックスで `read-tree -m -u <now> <snap>^{tree}` を実行する。
+T36 で決めたこと:
+
+```swift
+// GitKit。フェーズ 2 は record だけ。changes、restore、prune とほかの種類はフェーズ 3 で足す
+public protocol SnapshotStore: Sendable {
+    func record(_ kind: SnapshotKind, scope: SnapshotScope) async throws -> Snapshot
+}
+public enum SnapshotKind: String, Sendable, Hashable { case preDiscard = "pre-discard" }
+public enum SnapshotScope: Sendable, Hashable { case local }   // エージェントのセッションはフェーズ 3
+public struct Snapshot: Sendable, Hashable {
+    public var refName: String; public var commit: ObjectID
+    public var kind: SnapshotKind; public var scope: SnapshotScope
+    public var excluded: [SnapshotExclusion]
+}
+public struct SnapshotExclusion: Sendable, Hashable {
+    public enum Reason: Sendable, Hashable { case tooLarge(size: Int64), nestedRepository }
+    public var path: RepoPath; public var reason: Reason
+}
+```
+
+- `GitCLI` の `GitSnapshotStore` が実装し、`GitRepository` は自分の `GitSnapshotStore` に任せて `SnapshotStore` に準拠する。設定（`GitSnapshotStore.Configuration`）は、未追跡ファイルのサイズの上限（既定 10 MiB）とアプリ専用の除外のファイルの場所で、`GitRepository.open` に渡す。ローカルのホストは、ワークスペースの状態の `snapshot-exclude`（7.1。`StateStorage.snapshotExcludeFileURL(for:)`）を受け取って渡す。ファイルがなければ `--exclude-from` を付けない（アプリはこのファイルを作らない。編集の UI は P1）。
+- 記録は `withWriteAccess` の中で行い、同じアプリのほかの書き込みと重ねない。記録のすべての git 実行に、`core.hooksPath=/dev/null`、`core.splitIndex=false`（4.4 の `GitCommand.configuration`）、作者とコミッタ（`MiketaReviewer` / `miketa@invalid`）を付ける。一時インデックスを使う実行には `GIT_INDEX_FILE` も付ける。
+- 一時インデックスは `<git ディレクトリ>/miketa/index-<pid>-<UUID>` に作る（git ディレクトリはワークツリーごとのもの）。本物のインデックス（`<git ディレクトリ>/index`）があれば複製し、なければ空から始める。終わったら（失敗しても）消す。`GitRepository.open` のときに、`miketa/` の下の一時インデックスのうち、pid のプロセスが動いていないものを消す（起動時の掃除。同じアプリのほかのウィンドウが記録中のものは消さない）。
+- 順に `add -u`、`ls-files -z -o --exclude-standard [--exclude-from=<除外>]`、未追跡ファイルの `add --pathspec-from-file=- --pathspec-file-nul`（0 件なら呼ばない）、`write-tree`、`commit-tree <tree> [-p <HEAD>] -F -`、`update-ref <参照> <コミット> ""` を実行する。未追跡の一覧は、末尾が `/` のもの（ネストしたリポジトリ）と、`lstat` のサイズが上限を超えるものを除く。
+- 参照の連番は、`for-each-ref` で同じ wt-id と scope の参照を読み、先頭の数の最大に 1 を足して 6 桁の 0 埋めにする（`refs/miketa/main/local/000001-pre-discard`）。`update-ref` の古い値に空を渡すので、参照が既にあれば失敗する。そのときは連番を読み直して 3 回までやり直す（ほかのプロセスが同時に記録したとき）。
+- コミットメッセージは、1 行目を `Miketa snapshot: <種類>` にし、空行の後に trailer を置く。`Miketa-Kind`、`Miketa-Scope`、`MERGE_HEAD` があれば `Miketa-Merge-Head`、除外したファイルごとに `Miketa-Excluded: too-large <バイト数> <パス>` か `Miketa-Excluded: nested-repository <パス>` である。パスは、制御文字、`"`、`\`、UTF-8 でないバイトを含むときだけ、git と同じく `"` で囲んで 8 進でエスケープする。
+
 - 掃除（RV-13、P1。P0 の間は参照が溜まるだけで、掃除しない）は次のとおり。参照の削除は `update-ref --stdin` でまとめて行う。保持期間は、ターンのものが 14 日、破棄・reset・復元の前のものが 30 日である。LFS を使うリポジトリでは、どちらも 7 日にする。掃除はワークスペースを開いたときと、開いている間は 1 日 1 回行う。アプリは gc を実行しない。
 
 ---
@@ -1513,7 +1978,7 @@ public actor JSONLineChannel {
    ├─ review-comments.json       レビューコメント（RV-08、P1。P0 はメモリ上だけ）
    ├─ reviewed.json              確認済みマーク（RV-05、P1）
    ├─ buffers/                   未保存バッファの復元用データ（ED-16、P1）
-   └─ snapshot-exclude           スナップショットのアプリ専用の除外（5.4）
+   └─ snapshot-exclude           スナップショットのアプリ専用の除外（5.4。gitignore の形。アプリは作らず、あれば使う）
 ```
 
 - 正規化パスは `realpath(3)` で得た絶対パスにする。`realpath(3)` はシンボリックリンク、`..`、末尾のスラッシュを解決し、大文字小文字を区別しないボリュームでは大文字小文字を実際の名前にそろえる（3.5。実機）。
@@ -1944,9 +2409,9 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 行モデルは `DiffCore` で組み立て、アプリは描画と操作だけを持つ。
 
 ```swift
-public struct DiffRowBuilder: Sendable {   // DiffLayout は .sideBySide / .inline
-    public func rows(for diff: FileDiff, layout: DiffLayout, context: Int,
-                     expansions: ExpansionState, comments: [CommentAnchor]) -> [DiffRow]
+public enum DiffRowBuilder {   // DiffLayout は .sideBySide / .inline。API の全体は下の「行モデル（T29）」
+    public static func rows(for diff: FileDiff, layout: DiffLayout, context: Int,
+                            expansions: DiffExpansions) -> DiffRows
 }
 ```
 
@@ -1969,6 +2434,7 @@ public struct DiffText: Sendable {
     public let bytes: [UInt8]
     public var lineCount: Int { get }
     public func byteRange(ofLine line: Int) -> Range<Int>
+    public var endsWithLineBreak: Bool { get }      // 最後の行が改行で終わるか。空なら真（T29）
 }
 
 public struct LineChange: Sendable, Hashable {     // 行番号は 0 始まり。片側が空なら追加か削除
@@ -1988,6 +2454,7 @@ public struct LineDiffOptions: Sendable, Hashable {
     public var algorithm: DiffAlgorithm = .histogram
     public var myersCostLimit: Int? = 1024          // nil は上限なし（最小の差分。git の --minimal と同じ変更行数）
     public var timeLimit: Duration? = .seconds(5)   // nil は時間切れなし
+    public var slidesChanges = true                 // 後処理（変更のずらし）をするか。false は T27 の前後を比べるテスト用
 }
 
 public enum LineDiffer {
@@ -2006,7 +2473,150 @@ public enum LineDiffer {
 - Myers は論文（Myers 1986）の線形空間の分割統治（中央の snake）で書く。1 回の探索で編集距離が `myersCostLimit` を超えたら、前向きの探索でもっとも進んだ点で範囲を分け、結果を `.costLimited` にする（差分としては正しいが、最小とは限らない）。
 - 全体の時間切れでは、計算をやめて「ファイル全体が変更」（全行を 1 つの `LineChange` にしたもの）を `.timedOut` で返す。キャンセルは `CancellationError` を投げる。時刻とキャンセルは、約 4,096 回の比較ごとに確かめる。行に番号を振るところ（ハッシュと行の比較）も、8 バイトを比較 1 回と数えて確かめるので、数行の長い行だけからなる内容でも止められる。計算を終えたら、返す前にもう一度キャンセルを確かめる（時間切れは確かめない。計算を終えた正確な結果のほうが、ファイル全体を変更とする近似より役に立つため）。時計を受け取る形は、時間切れのテストのためにある。
 - `LineDiff` を旧側に当てると新側になる（性質テストで確かめる）。Swift 標準ライブラリの `difference(from:)` は使わない（打ち切りがない。仕様 10.4）。
+- 後処理（T27。仕様 4.4、10.4）: 片側だけの変更（追加だけか削除だけ）は、同じ行が前後に続く間、位置をずらしても同じ差分を表す（スライダー）。ずらせる範囲は、隣の変更に接するところまでにする。範囲の中で次の順に位置を選ぶ。
+  1. 隣の変更に接する位置があれば、そこにして 1 つの変更にまとめる（反対側の変更と揃う。後ろの変更を前の変更より優先する）。
+  2. なければ、変更の上と下の境目の点数の和がもっとも小さい位置にする。同じなら後ろの位置にする。境目の点数は、ファイルの端なら 0、そうでなければ、境目の前後の行のどちらかが空行なら 0、どちらも空行でなければ 1 に、境目の前の空行でない行と後ろの空行でない行のインデントが違えば 2 を足したもの。関数の本体と閉じ括弧の間（インデントが変わる）を避け、空行のところで切るためである。
+  - 空行は空白（スペースとタブ）と改行だけの行、インデントは行頭の空白の幅（タブは次の 8 の倍数まで）で、UTF-16 のテキストでは 2 バイトの単位で読む。空行でない行は前後とも 20 行まで探し、なければインデントを比べない。
+  - 両側にまたがる変更はずらさない。ずらしてもまとめても変更行数は変わらず、`LineDiff` を旧側に当てると新側になることは保たれる。時間切れの結果には当てない。
+  - 書き方は計画 2 の K14 に従う。参考にしたのは、変更範囲のずらしとインデントのヒューリスティックの公開された説明（git 2.14 のリリースノートなど、文書）だけで、git のソースは読まない。点数の付け方は自前で決め、T26 の固定例との一致率で確かめる。
 - git との突き合わせの固定例は `scripts/make-diff-fixtures.sh` が作り、`Tests/DiffCoreTests/Fixtures/GitComparison/` に置く。このリポジトリ自身の履歴から変更されたテキストファイルの組を取り、git の `--minimal` の変更行数と、histogram の `-U0` のハンクを書き出す。テストの実行時には git を呼ばない。
+
+行内差分（T28。仕様 DF-02、10.4、NFR-04）:
+
+```swift
+public enum InlineGranularity: Sendable, Hashable, CaseIterable { case word, character }
+
+public struct InlineDiffOptions: Sendable, Hashable {
+    public static let defaultSimilarityThreshold = 0.4   // 仮の値（仕様 DF-02）。この 1 か所に置く
+    public static let defaultMaximumLineLength = 1_000    // UTF-16 の単位。性能テストで決めた
+    public var granularity: InlineGranularity
+    public var similarityThreshold: Double
+    public var maximumLineLength: Int
+    public init(granularity: InlineGranularity = .word,
+                similarityThreshold: Double = defaultSimilarityThreshold,
+                maximumLineLength: Int = defaultMaximumLineLength)
+}
+
+public struct InlineDiff: Sendable, Hashable {
+    public var old: [[Range<Int>]?]   // 行ごとの変わった箇所（行の中の UTF-16 の範囲）。nil は行内の強調を出さない
+    public var new: [[Range<Int>]?]
+}
+
+public enum InlineDiffer {
+    @concurrent public static func diff(old: [String], new: [String],
+                                        options: InlineDiffOptions = .init()) async throws -> InlineDiff
+}
+
+public enum InlineTokenizer {   // 分割だけを測る性能テストのために公開する
+    public static func tokenRanges(in line: String, granularity: InlineGranularity) -> [Range<Int>]
+}
+```
+
+- 入力は 1 つの変更ブロック（`LineChange`）の旧側と新側の行の文字列（改行を含まない。復号は呼び出し側）。表示中のブロックだけを、この単位で呼ぶ。
+- 単語単位の分割は仕様 10.4 のとおり、英数字と `_` の連続、空白の連続、漢字・かなは 1 文字ずつ、記号は 1 文字ずつにする。文字は書記素クラスタで数え、絵文字や結合文字を割らない。ASCII でない英字と数字（アクセントつきのラテン文字、キリル文字、ハングルなど）は、ASCII の英数字と同じく連続を 1 つの単語にする（仕様にないので暫定。11 章）。文字単位では、書記素クラスタを 1 つずつトークンにする。
+- 比べ方: ブロックの行をつなぎ、行の間に改行のトークンを挟んだ列にして、両側の列を `DiffEngine` の Myers（計算量の上限は行差分と同じ 1024）で比べ、結果を行ごとに分ける。トークンは文字列ごとに番号を振り、改行のトークンには行の中のどのトークンとも違う番号を使う。`CFStringTokenizer` と `NLTokenizer` は使わない（仕様 10.4）。
+- 吸収: 同じ行の中で、変わった箇所の間にある変わっていない部分が 2 文字以下なら、その部分も変わったことにする（片側ずつ行う）。
+- 抑止: 行ごとに、空白以外の文字のうち変わっていない文字の割合を類似度とし、`similarityThreshold` 未満なら nil にする。類似度は片側ずつ、吸収の前の結果で求める（吸収で類似度が下がって強調が消えることはない）。空白以外の文字がない行は、変わった箇所がなければ空の配列、あれば nil にする。追加だけ・削除だけの行は類似度が 0 なので nil になる。
+- 長さの上限: `maximumLineLength` を超える行は、1 つのトークンとして扱い（何とも一致しない）、nil にする。値は 1,000（UTF-16 の単位）にした。上限の長さで互いに無関係な 2 行を文字単位で比べると約 4 ミリ秒で、2,000 では約 15 ミリ秒と 60 Hz の 1 フレームに近づくためである（T28 の計測。単語単位はどちらもその半分以下）。GitLab の 500 文字より長いが、ミニファイしていない普通のコードの長い行（長い文字列リテラル、URL など）でも強調が出る。
+- キャンセルは `DiffBudget`（キャンセルだけを確かめる）で、分割と比較の両方で確かめる。
+
+行モデル（T29。仕様 DF-01、DF-04、DF-05、DF-06、NFR-02）:
+
+```swift
+public enum DiffLayout: Sendable, Hashable, CaseIterable { case sideBySide, inline }
+
+public struct FileDiff: Sendable, Hashable {
+    public var old: DiffText
+    public var new: DiffText
+    public var lines: LineDiff
+}
+
+public struct DiffGap: Sendable, Hashable {        // 折りたたんだ、変更のない行
+    public var region: Int                         // 変更のない領域の番号（変更 i の前が i、最後の変更の後が変更の数）
+    public var old: Range<Int>                     // 隠れている行
+    public var new: Range<Int>
+}
+
+public struct DiffHunk: Sendable, Hashable {
+    public var old: Range<Int>                     // ハンクが表示する行（文脈を含む）
+    public var new: Range<Int>
+    public var changes: Range<Int>                 // 含む変更（LineDiff.changes の番号）
+    public var precedingRegion: Int?               // 直前の折りたたみの領域。ファイルの先頭から始まるなら nil
+    public var header: String { get }              // 「@@ -1,7 +1,8 @@」（git と同じ書き方）
+}
+
+public enum DiffRow: Sendable, Hashable, Identifiable {
+    case fileHeader
+    case collapsed(DiffGap)
+    case hunkHeader(DiffHunk)
+    case context(old: Int, new: Int)               // 両方の表示
+    case removed(old: Int)                         // インライン
+    case added(new: Int)                           // インライン
+    case pair(old: Int?, new: Int?)                // 並列の変更の行。nil は詰め行
+    public var id: ID { get }
+}
+
+public struct DiffRows: Sendable, Hashable {
+    public var rows: [DiffRow]
+    public var hunks: [DiffHunk]
+    public var changeRows: [Range<Int>]            // 変更ごとの行の範囲（LineDiff.changes と同じ順）
+    public var oldLineWithoutBreak: Int?           // 末尾の改行がない行。印を付ける
+    public var newLineWithoutBreak: Int?
+}
+
+public enum DiffExpansionDirection: Sendable, Hashable { case up, down, all }
+
+public struct DiffExpansions: Sendable, Hashable {
+    public static let defaultStep = 20             // 暫定（11 章）
+    public init()
+    public mutating func expand(_ gap: DiffGap, _ direction: DiffExpansionDirection, step: Int = defaultStep)
+}
+```
+
+- 行番号はどれも 0 始まりで、表示するときに 1 を足す。行の種類は、ファイル見出し、折りたたみ、ハンク見出し、文脈、追加、削除、詰め行（並列の変更の行の nil の側）である。コメントの行（RV-02）はフェーズ 3 で足す（計画 2 の K3）。行内差分の範囲は行モデルに入れず、表示中の行について T28 の API で後から求める。
+- 変更のない領域: 変更 i の前の領域を i、最後の変更の後の領域を変更の数とする。変更の間の領域は 1 行以上ある（`LineDiff` の約束）。領域の中では旧側と新側の行が 1 対 1 に対応する。
+- 文脈と折りたたみ: 各領域で、前に変更があれば先頭から `context` 行、後ろに変更があれば末尾から `context` 行を見せ、展開で見せた行（下記）を足して、残りを 1 つの折りたたみの行にする。見せる行が領域を覆えば、折りたたみの行はなく、前後のハンクは 1 つになる（git が文脈の重なるハンクをまとめるのと同じ）。変更のない（同じ内容の）ファイルは、全体が 1 つの折りたたみの行になる。
+- 並び: 先頭にファイル見出しを置き、ハンクごとに見出し、文脈と変更の行を並べ、ハンクの間と前後に折りたたみの行を置く。変更の行は、インラインでは削除の行を並べた後に追加の行を並べる。並列では、旧側と新側の k 番目の行を 1 つの行にし、短い側の残りを詰め行にする（DF-05）。
+- 展開（DF-04）: `DiffExpansions` は、領域ごとに、上の端と下の端から見せた行の数を持つ。「下へ」（`.down`）は折りたたみの先頭から `step` 行（上のハンクの続き）、「上へ」（`.up`）は末尾から `step` 行（下のハンクの前）、「すべて」は残りすべてを見せる。見せる行は文脈の行に足すので、文脈行数を変えても見せた行は端から続いたままになる。展開の状態は差分の結果に結び付くので、差分を計算し直したら捨てる。1 回に見せる行数 20 は GitHub と同じにした暫定の値（仕様にない。11 章）。
+- 行の識別子（展開で表の差を求めるため）: 文脈と変更の行は両側の行番号、折りたたみの行は領域の番号、ハンク見出しは `precedingRegion` を識別子にする。展開しても識別子は保たれ、内容の行は挿入だけになる。消えるのは、隠れた行がなくなった折りたたみの行と、それによって前のハンクとつながったハンクの見出しの行だけである。折りたたみの行とハンク見出しの内容（隠れた行の数、見出しの範囲）は、同じ識別子のまま変わる。
+- 変更の位置（DF-06）: `changeRows` を、次・前の変更への移動とスクローラの印に使う。
+- 末尾の改行: `DiffText.endsWithLineBreak` が偽の側の最後の行の番号を `oldLineWithoutBreak` と `newLineWithoutBreak` に入れる。行の内容が同じで末尾の改行だけが違えば、その行は変更になる（バイト列で比べるため）ので、印がないと違いが見えない。
+- 組み立ては同期の関数で、メインアクターで呼ぶ（展開のクリックと表示の切り替えの直後に組み立て直すため）。速さは 10.3。
+
+選択からの新しい内容（T30。仕様 DF-15、NFR-14、5.3）:
+
+```swift
+public enum IndexEdit {
+    public struct Selection: Sendable, Hashable {   // 選んだ変更の行（0 始まり）。変更でない行は無視する
+        public var old: Set<Int>
+        public var new: Set<Int>
+        public init(old: Set<Int> = [], new: Set<Int> = [])
+        public init(changes: some Sequence<LineChange>)            // ハンク単位
+        public init(rows: some Sequence<DiffRow>, in diff: LineDiff) // 差分ビューアで選んだ行（並列でもインラインでも）
+    }
+    public enum LineOrder: Sendable, Hashable, CaseIterable {   // 変更の一部の行だけを選んだときの並び（SET-05）
+        case paired               // 既定。旧側と新側の k 番目の行を順に並べる
+        case keptLinesFirst       // git gui と同じ。残す行をすべて先に置き、その後に当てる行を置く
+    }
+    public enum Origin: Sendable, Hashable { case workingTree, repository }   // blob の書き方を決める（5.3 の 1）
+    public struct Result: Sendable, Hashable {
+        public var bytes: [UInt8]
+        public var origin: Origin
+    }
+    // order の既定は .paired
+    public static func stage(_ diff: FileDiff, selection: Selection, order: LineOrder) -> Result     // インデックス → 作業ツリー
+    public static func unstage(_ diff: FileDiff, selection: Selection, order: LineOrder) -> Result   // HEAD → インデックス
+    public static func discard(_ diff: FileDiff, selection: Selection, order: LineOrder) -> [UInt8]  // インデックス → 作業ツリー
+}
+```
+
+- 3 つとも、旧側に選んだ変更の行だけを当てた内容を、行のバイト列をつないで作る（git には触れない。書き込みは T35 と T36）。ステージは選んだ行を当て、アンステージと破棄は選ばなかった変更の行を当てる（選んだ行を元に戻す）。ステージの結果は作業ツリー側の内容として `.workingTree`、アンステージの結果は `.repository` で書く（5.3 の 1）。
+- 当て方: 変更のない行はそのまま残す。変更の中の並びは `order` で選ぶ（仕様 DF-15、SET-05。2026-12-03 に決定）。選び方は行の番号の集合なので、どちらの並びでも、並列とインラインのどちらで選んだかによらず、同じ行を選べば同じ結果になる。
+  - `.paired`（既定）: 旧側と新側の k 番目の行を順に見て、旧側の行は当てないなら残し、新側の行は当てるなら加える（同じ k では旧側の行を先に置く）。並列表示の 1 行を選ぶと、その行の左右がちょうど入れ替わる。アンステージと破棄は、選ばなかった変更の行を同じ並べ方で当てる。
+  - `.keptLinesFirst`（git gui と同じ）: ステージは、残す旧側の行をすべて置いた後に、加える新側の行を置く（git gui がパッチの選ばなかった削除の行を文脈に変え、選ばなかった追加の行を落とすのと同じ）。アンステージと破棄は、git gui が逆向きのパッチを当てるのと同じく、両側を入れ替えた差分（新側 → 旧側）に選んだ行をステージする。残す新側の行をすべて置いた後に、戻す旧側の行を置く。
+- 末尾の改行: 改行で終わらない行（どちらの側でも最後の行だけ）の後に行を続けるときは、間に改行を入れる。改行は、それまでに出した行の最後の改行と同じもの、なければ新側、旧側の最初の改行、どれもなければ LF（単位に合わせた 2 バイト）にする。パッチ方式で内容が壊れた例（仕様 10.4。改行のない行を残して後続の追加だけを選ぶ）は、これで `a\nb\nc\n` になる。全部選んだときと何も選ばないときは、改行を入れる場面がないので、新側と旧側のバイト列にそのまま一致する。
+- 行のバイト列をそのまま使うので、エンコーディングと改行コードは行ごとに保たれる。BOM は 1 行目に含まれるので、1 行目の削除だけを選ぶと BOM も消える（既知の限界）。
+- 両側の `DiffText.unit` は同じでなければならない（前提条件）。
 
 ### 8.3 ハイライタの共有
 
@@ -2159,7 +2769,7 @@ struct SyntaxTheme {
 - テストは Swift Testing で書く。`swift test --package-path Packages/MiketaKit` で回す。このツールチェーンで Swift Testing のテストが `swift test` から実行されることは、実機で確かめた。
 - 純粋なロジックはユニットテストで確かめる。対象は、差分、行モデル、`IndexEdit`、git のパーサ、エージェントのコーデック、文書のエンコーディングと改行コード、`LineIndex`、永続化の形式の版、`WorkspacePath`、監視のイベントの分類とまとめ（3.5）である。
 - 差分エンジンは、git との突き合わせ（`--minimal` の変更行数との一致、histogram のハンク位置）、性質に基づくテスト（全部選ぶと新側、何も選ばないと旧側、2 回に分けてステージしても 1 回と同じ。生成器は種を固定した自前のもの）、バイト列の往復（CRLF、末尾の改行なし、Shift_JIS、UTF-16）で確かめる。
-- git を使う結合テストは、一時ディレクトリに作ったリポジトリで行う。ユーザーのグローバル設定に依存しないように、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、一時の `HOME`、作者の環境変数を設定する。
+- git を使う結合テストは、一時ディレクトリに作ったリポジトリで行う。ユーザーのグローバル設定に依存しないように、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、一時の `HOME`、作者の環境変数を設定する。`GitRepositoryExecutor` は継承した `GIT_CONFIG_*` を除く（4.4）ので、前の 2 つは `Configuration.environmentOverrides` で渡す。リポジトリを作る共通の型（`TemporaryRepository`）を `GitCLITests` に置く。
 - シェル環境の取得（4.2）と実行ファイルの探索（4.3）の結合テストは、一時ディレクトリに置いた偽のシェル、`path_helper`、`xcode-select`、実行ファイルを `Configuration` で注入する。ユーザーのログインシェルと rc、実際の `/usr/bin/git` は実行しない。
 - `TurnCoordinator` と `WorkspaceSession` は、偽の `SnapshotStore`、`AgentSession`、`TextBuffer` でテストする。
 - 実際の CLI を使うテスト（AG-29 の API キーでのログインを含む）は、環境変数 `MIKETA_LIVE_AGENT_TESTS=1` があるときだけ動かす。
@@ -2182,6 +2792,7 @@ struct SyntaxTheme {
 | `-MiketaRecentFoldersFile` | 絶対パス（`.json`） | 最近のフォルダ（2.2）を、ユーザーの最近使った項目（`NSDocumentController`）でなく、そのファイルに読み書きする。中身はフォルダの絶対パスの JSON の配列（新しい順）。ファイルがなければ空の一覧 | T04 |
 | `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピー（FT-05）などで、一般のペーストボードの代わりにその名前のペーストボードに書く。UI テストがユーザーのクリップボードに触れないため | T08 |
 | `-MiketaTrashDirectory` | 絶対パス（ディレクトリ） | ファイルの「ゴミ箱に入れる」（T14）で、ユーザーのゴミ箱の代わりにそのディレクトリへ移す（3.5 の `LocalWorkspaceHost(folder:trashDirectory:)`）。UI テストがユーザーのゴミ箱に項目を残さないため。ゴミ箱に入れる UI テストだけが渡す | T14 |
+| `-MiketaIsolateGitConfig` | `YES` / `NO` | `YES` なら、アプリが実行する git に `GIT_CONFIG_GLOBAL=/dev/null` と `GIT_CONFIG_NOSYSTEM=1` を渡し、ユーザーとシステムの git の設定を読ませない（3.5 の `LocalGitConfiguration`、4.4 の `environmentOverrides`）。git を実行する UI テストが渡す（計画 2 の 8.2 の L3） | T34 |
 
 - システムの検索ペーストボード（`NSPasteboard.Name.find`）はユーザーのすべてのアプリで共有され、`NSTextFinder` には別のペーストボードを使わせる API がない。そのため、ユニットテストは検索バーを出さず、検索・置換・「選択部分を検索に使用」を実行しない（メニューの構成、標準の検証、置換と同じ編集の経路を確かめる。ウィンドウの段で受ける経路は、検索ペーストボードに書かない「検索バーを隠す」で確かめる）。UI テストは検索バーを出す（同じ内容が書き込まれるだけ）が、検索欄と置換欄には入力しない。検索と置換の結果は手で確かめる（T19）。
 - 設定ウィンドウ（2.3）が書くもの（設定の値、最後のペイン、ウィンドウの位置）はすべて `AppServices.userDefaults` に入るので、UI テストでは `-MiketaUserDefaultsPath` のファイルに書かれる。ユニットテストは設定ウィンドウを画面に出さずに作り、大きさの変化はアニメーションなしで確かめ（`animatesResize: false`）、外観の適用（`AppearanceController`）にはホストの `NSApp.appearance` を変えない偽物を渡す。設定の変化が開いているエディタに届くことは、実時間で待たずに、メインアクターを譲る回数の上限で待って確かめる。
@@ -2196,6 +2807,9 @@ struct SyntaxTheme {
 - 上限は、仕様の計測値があるものはその 3 倍にし、ミリ秒を下回るものは 2 ミリ秒より小さくしない（計測する機械と文書の中身で揺れるため）。各計測は 5 回の中央値で比べ、計測値を標準出力に書く。パースとハイライトのクエリ（`SyntaxPerformanceTests`）は、仕様 10.6 の 4 つの値（全体のパース、全体へのクエリ、60 行の範囲へのクエリ、1 文字の編集後の増分パース）を、1 万行と 10 万行の Swift の文書で測る。
 - ファイル名の索引（`FileIndexPerformanceTests`、T20）は、一時ディレクトリに作った 10 万ファイル（と、入らないことを確かめる `node_modules` の 1 万ファイル）で、`LocalWorkspaceHost` の `walk` からの作成と、6 種類の入力での検索 1 回を測り、索引のメモリ（malloc の使用量の差）を書く。作成の上限は 3 秒（T08 で測った 10 万ファイルの走査の約 1 秒の 3 倍）、検索の上限は 16 ミリ秒（60 Hz の 1 フレーム。打鍵ごとに探すため）。作った一時ディレクトリは終わりに消す。
 - ファイルツリーの初期化（`FileTreePerformanceTests`、T25。NFR-01）は、アプリがフォルダを開くときと同じく `LocalWorkspaceHost` の `WorkspaceSession` を `start()` し（監視を始め、ルートを読み、索引を裏で作り始める）、監視が始まってツリーの読み込みが落ち着くまでを測る。形は 2 つで、入れ子（索引の計測と同じ 10 万ファイル。展開を 3 段復元する）と、ルートの直下に 10 万ファイルを置く最悪の形。入れ子の形は、仕様に計測値がないので、上限を NFR-01 の 1 秒にする（ツリーの読み込みは裏で進むが、1 秒を超えればその間ツリーが空に見える）。ルートの直下に 10 万ファイルを置く形は、ルートの一覧の読み込みが T08 で測った 10 万ファイルの一覧の読み込み（約 1 秒）に当たるので、索引の作成と同じく上限をその 3 倍の 3 秒にする（T25 の計測は 0.7〜1.0 秒で、並行するほかの計測で揺れた）。上限とは比べない目安として、初期化の間にメインアクターが塞がれた最長の時間（1 ミリ秒ごとに起きる Task の間隔）も書く。10 万ファイルの一時ディレクトリを作る処理と 5 回の中央値は、索引の計測と共有する（`LargeWorkspace`）。
+- 行内差分（`InlineDiffPerformanceTests`、T28）は、1 万行のコード風の行の分割（上限は仕様 10.4 の 18.6 ミリ秒の 3 倍）、1 万行の変更ブロックの比較、上限の長さの 1 行の比較（8.2）を測る。比較は仕様に計測値がないので、T28 でそのテストを単独で動かした値（5 回の中央値）の約 3 倍を上限にする。ブロックは、30% の行で単語を変えたもの（計測値は単語単位 46 ミリ秒、文字単位 163 ミリ秒。上限 150 と 500）と、互いに無関係な行のもの（360 と 793。上限 1,100 と 2,400）の 2 つ。上限の長さの 1 行は文字単位で 3.9 ミリ秒（上限 12）。無関係なブロックが遅いのは Myers が計算量の上限まで探すためで、行内差分は表示中のブロックだけを裏で計算し、キャンセルできるので、この値を受け入れる。
+- 行モデルの組み立て（`DiffRowPerformanceTests`、T29）は、1 万行と 10 万行の 30% 変更の差分から、文脈 3 行とすべて展開の 2 つの状態で、並列とインラインの行を組み立てる時間を測る。仕様に計測値がないので、上限は NFR-02 から決める。展開のクリックと表示の切り替えのたびにメインアクターで組み立て直すので、1 万行は 60 Hz の 1 フレームの半分の 8 ミリ秒、10 万行はその 10 倍の 80 ミリ秒にする。T29 の計測値は、10 万行・すべて展開で 0.4 ミリ秒だった。
+- スナップショットの記録（`SnapshotPerformanceTests`、T36）は、`LargeWorkspace` の 10 万ファイルをコミットしたリポジトリで、10 ファイルの変更と 10 ファイルの未追跡があるときの `pre-discard` の記録を測る。上限は仕様 10.7 の実測（0.24 秒）の 3 倍の 720 ミリ秒。T36 の計測値は 389 ミリ秒だった（仕様 10.7 の手順より、未追跡の一覧、HEAD の解決、連番の読み取りの git 実行が多い）。
 - `PerformanceTests` の各スイートは Swift Testing の既定で並行して走るので、計測値はほかのスイートと CPU と I/O を取り合った値になる（上限に余裕を持たせる理由の 1 つ）。
 
 ### 10.4 実行コマンド
@@ -2221,6 +2835,8 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 |---|---|---|
 | DF-10 の方式 | 差分ビュー内で編集する方法 | 未決。案は、ハンクの範囲にエディタを一時的に重ねる方式と、エディタのタブで開く方式 |
 | バンドル ID とチーム ID | 現在は仮の値 | 公開配布の前に正式な値へ変える。ログのサブシステム、TCC の許可、Sparkle が依存する |
+| 差分の段階的な展開の行数（8.2） | 仕様 DF-04 は「上へ／下へ／すべて」の展開を定めるが、1 回に見せる行数を定めない | 暫定で 20 行（GitHub と同じ）。`DiffExpansions.defaultStep` の 1 か所に置く |
+| 行内差分の単語の分割（8.2） | 仕様 10.4 の単語の規則は ASCII の英数字と `_`、空白、漢字・かな、記号だけを定め、ASCII でない英字と数字（é、キリル文字、ハングルなど）の扱いがない | 暫定で、ASCII の英数字と同じく連続を 1 つの単語にする（開発者に確認） |
 | 差分の打ち切りの値（8.2） | 全体の時間切れと Myers の計算量の上限の値。仕様 10.4 は手順だけを定める | 暫定で時間切れ 5 秒（VS Code と同じ）、計算量の上限 1024（性能テストで決めた。開発者に確認）。`LineDiffOptions` で変えられる |
 | 並列表示の長い行 | 横スクロールを左右で同期するか、独立させるか、折り返すか | 折り返さず、左右で同期する（2026-12-03 に決定。8.2）。実現の方法は T42 で試作して決める |
 | 差分ビューアの文字選択 | macOS 27 の `NSTextSelectionManager` が使えるか | 未検証 |
@@ -2250,6 +2866,8 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 折り返しの設定の変更と、個別に切り替えたエディタ（8.1） | 表示メニューの「行を折り返す」で切り替えたエディタを、設定の折り返しを変えたときにどうするか（仕様に定めがない） | 暫定で、切り替えたエディタは閉じるまで自分の状態を保つ（開発者に確認）。案は、設定を変えたら個別の切り替えを捨てて設定に揃える |
 | 等幅でないフォント（2.3） | 標準のフォントパネルでは等幅でないフォントも選べる（SET-03 は「フォント」とだけ定める） | 暫定で、選んだフォントをそのまま使う（ターミナルと同じ。開発者に確認）。案は、等幅でないフォントを受け付けない、等幅フォントだけのポップアップにする |
 | `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 の「`LANG` などを補う」の値と範囲 | フェーズ 2 では補わない（2026-12-03 に決定。仕様 10.8 も直した）。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する。エージェントの CLI に要るかはフェーズ 3 で確かめる |
+| 状態の読み直しの飢餓（2.5 の `RepositoryModel`） | 変化が状態の読み取りより短い間隔で続くと、読み直しがキャンセルされ続け、状態が古いままになる | 既知の限界とする（T34）。案は、一定の時間を超えたらキャンセルせずに読み終えてから次を読む |
+| サブフォルダを開いたときの作業ツリーの変化（3.4） | ワークスペースの外（リポジトリの中）の作業ツリーの変化は監視に届かず、状態を読み直さない | 既知の限界とする（T34）。インデックスと参照の変化は届く |
 
 ---
 
