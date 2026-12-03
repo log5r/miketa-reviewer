@@ -29,6 +29,21 @@ final class CodeEditorView: NSScrollView {
         fatalError("init(coder:) is not supported")
     }
 
+    /// アクセシビリティの子。ガターは要素にしないが、ルーラーが要素でないと AppKit の既定の実装が本文とスクローラーを
+    /// 含めて空を返す（実機、macOS 27.2。設計書 8.1）。そのため、要素でないガターを除き、残りのサブビューを
+    /// 既定と同じく、要素ならそのまま、要素でなければその子を並べて返す（クリップビューの中の本文、検索バー、スクローラー）
+    override func accessibilityChildren() -> [Any]? {
+        subviews.flatMap { view -> [Any] in
+            if view.isHidden || (view === verticalRulerView && !view.isAccessibilityElement()) {
+                return []
+            }
+            if view.isAccessibilityElement() {
+                return [view]
+            }
+            return view.accessibilityChildren() ?? []
+        }
+    }
+
     /// スクロールしたら、ガターの行番号を描き直す
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)

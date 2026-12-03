@@ -133,6 +133,36 @@ struct CodeEditorLayoutTests {
         #expect((fixture.textView.accessibilityLabel() ?? "").isEmpty)
     }
 
+    /// ガターを要素にしなくても、本文はスクロールビューの子として VoiceOver と UI テストから届く。
+    /// AppKit の既定では、要素でないルーラーがあると子が空になる（設計書 8.1）
+    @Test func textViewIsAnAccessibilityChildOfTheEditor() async throws {
+        let fixture = try await EditorTestSupport.makeEditor("a")
+        let children = try #require(fixture.editor.accessibilityChildren()).map { $0 as AnyObject }
+        #expect(children.contains { $0 === fixture.textView })
+        #expect(!children.contains { $0 === fixture.editor.gutter })
+        #expect(fixture.textView.accessibilityParent() as AnyObject? === fixture.editor)
+    }
+
+    /// ガターは自分の境界の外を塗らない（本文とタブバーを覆わない。設計書 8.1）
+    @Test func gutterDrawsOnlyInsideItsBounds() async throws {
+        let fixture = try await EditorTestSupport.makeEditor("a\nb", size: NSSize(width: 400, height: 100))
+        let gutter = fixture.editor.gutter
+        #expect(gutter.clipsToBounds)
+        let width = Int(gutter.bounds.width)
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width * 4, pixelsHigh: 50, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let context = try #require(NSGraphicsContext(bitmapImageRep: rep))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        gutter.drawHashMarksAndLabels(in: NSRect(x: 0, y: 0, width: width * 4, height: 50))
+        NSGraphicsContext.restoreGraphicsState()
+
+        #expect(try #require(rep.colorAt(x: 2, y: 25)).alphaComponent > 0)
+        #expect(try #require(rep.colorAt(x: width * 3, y: 25)).alphaComponent == 0)
+    }
+
     // MARK: - 現在行の強調
 
     @Test func currentLineCoversTheWholeWrappedLine() async throws {

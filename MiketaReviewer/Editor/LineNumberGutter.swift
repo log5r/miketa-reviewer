@@ -28,6 +28,8 @@ final class LineNumberGutter: NSRulerView {
         clientView = textView
         reservedThicknessForMarkers = 0
         reservedThicknessForAccessoryView = 0
+        // 既定（macOS 14 以降は false）のままだと、描画の範囲が境界を越え、背景の塗りが本文とタブバーを覆う（実機、設計書 8.1）
+        clipsToBounds = true
         setAccessibilityElement(false)
         setAccessibilityLabel(String(localized: "Line Numbers", comment: "Accessibility label of the editor's line number gutter"))
         setAccessibilityIdentifier(Self.accessibilityIdentifierValue)
@@ -72,7 +74,7 @@ final class LineNumberGutter: NSRulerView {
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
         (codeTextView?.backgroundColor ?? .textBackgroundColor).setFill()
-        rect.fill()
+        rect.intersection(bounds).fill()
         guard let textView = codeTextView, let lineIndex = textView.document?.lineIndex,
               let context = NSGraphicsContext.current?.cgContext else { return }
         let engine = textView.engine
