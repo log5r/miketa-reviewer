@@ -52,14 +52,18 @@ public struct LineDiffOptions: Sendable, Hashable {
     public var myersCostLimit: Int?
     /// 全体の時間切れ。nil は時間切れなし
     public var timeLimit: Duration?
+    /// 後処理（片側だけの変更の位置のずらし）をするか。false は後処理の前後を比べるテスト用
+    public var slidesChanges: Bool
 
     public init(
         algorithm: DiffAlgorithm = .histogram,
         myersCostLimit: Int? = Self.defaultMyersCostLimit,
-        timeLimit: Duration? = Self.defaultTimeLimit
+        timeLimit: Duration? = Self.defaultTimeLimit,
+        slidesChanges: Bool = true
     ) {
         self.algorithm = algorithm
         self.myersCostLimit = myersCostLimit
         self.timeLimit = timeLimit
+        self.slidesChanges = slidesChanges
     }
 }

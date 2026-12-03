@@ -64,30 +64,53 @@ struct GitComparisonTests {
         #expect(gitNotMinimal == 5)
     }
 
-    @Test func histogramAgreementWithGit() async throws {
-        let cases = try Self.loadCases()
-        var matchingFiles = 0, gitHunks = 0, matchingHunks = 0, sameLineCounts = 0
-        for item in cases {
+    struct Agreement {
+        var files = 0
+        var hunks = 0
+        var gitHunks = 0
+        var sameLineCounts = 0
+        var cases = 0
+
+        var description: String {
+            """
+            files \(files)/\(cases) (\(String(format: "%.1f", Double(files) / Double(cases) * 100))%), \
+            hunks \(hunks)/\(gitHunks) (\(String(format: "%.1f", Double(hunks) / Double(gitHunks) * 100))%), \
+            same line counts \(sameLineCounts)/\(cases)
+            """
+        }
+    }
+
+    /// histogram の結果を git と比べる（後処理の前と後。T26、T27）
+    func agreement(slidesChanges: Bool) async throws -> Agreement {
+        var agreement = Agreement()
+        for item in try Self.loadCases() {
             let old = try Self.text(item.oldID), new = try Self.text(item.newID)
-            let result = try await LineDiffer.diff(from: old, to: new, options: LineDiffOptions(timeLimit: nil))
+            let result = try await LineDiffer.diff(
+                from: old, to: new, options: LineDiffOptions(timeLimit: nil, slidesChanges: slidesChanges))
             #expect(applying(result, to: old, producing: new) == new.bytes)
             #expect(result.approximation == nil)
-            if result.changes == item.hunks { matchingFiles += 1 }
+            agreement.cases += 1
+            if result.changes == item.hunks { agreement.files += 1 }
             let ours = Set(result.changes)
-            gitHunks += item.hunks.count
-            matchingHunks += item.hunks.count { ours.contains($0) }
+            agreement.gitHunks += item.hunks.count
+            agreement.hunks += item.hunks.count { ours.contains($0) }
             let added = result.changes.reduce(0) { $0 + $1.new.count }
             let deleted = result.changes.reduce(0) { $0 + $1.old.count }
-            let gitAdded = item.hunks.reduce(0) { $0 + $1.new.count }
-            let gitDeleted = item.hunks.reduce(0) { $0 + $1.old.count }
-            if added == gitAdded, deleted == gitDeleted { sameLineCounts += 1 }
+            if added == item.hunks.reduce(0, { $0 + $1.new.count }),
+               deleted == item.hunks.reduce(0, { $0 + $1.old.count }) {
+                agreement.sameLineCounts += 1
+            }
         }
-        let fileRate = Double(matchingFiles) / Double(cases.count)
-        let hunkRate = Double(matchingHunks) / Double(gitHunks)
-        print("""
-            GitComparisonTests histogram: files \(matchingFiles)/\(cases.count) \
-            (\(String(format: "%.1f", fileRate * 100))%), hunks \(matchingHunks)/\(gitHunks) \
-            (\(String(format: "%.1f", hunkRate * 100))%), same line counts \(sameLineCounts)/\(cases.count)
-            """)
+        return agreement
+    }
+
+    @Test func histogramAgreementWithGit() async throws {
+        let before = try await agreement(slidesChanges: false)
+        let after = try await agreement(slidesChanges: true)
+        print("GitComparisonTests histogram before sliding: \(before.description)")
+        print("GitComparisonTests histogram after sliding: \(after.description)")
+        // 後処理で、ハンクの位置が git に近づく（T27）
+        #expect(after.hunks > before.hunks)
+        #expect(after.files > before.files)
     }
 }

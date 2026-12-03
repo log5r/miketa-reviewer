@@ -10,6 +10,7 @@
 | タスク | テスト | 理由 | 済んだこと |
 |---|---|---|---|
 | T26 | アプリのユニットテスト（`xcodebuild test … -only-testing:MiketaReviewerTests`） | 実装した機械の macOS が 27.0.1 で、テストのターゲットの配置先（macOS 27.2）より古く、xcodebuild が実行を断った | アプリのビルドと `build-for-testing` は通った。T26 はアプリのコードを変えていない（パッケージに `DiffCore` を足し、`MiketaCore` に加えただけ） |
+| T27 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T27 はアプリのコードを変えていない（`DiffCore` の中だけ） |
 
 ## UI テスト
 
