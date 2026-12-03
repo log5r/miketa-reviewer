@@ -1,3 +1,4 @@
+import DiffCore
 import Foundation
 import GitKit
 import Synchronization
@@ -101,6 +102,13 @@ final class FakeGitClient: GitClient {
         var otherCalls = 0
         /// 呼んだ Task がキャンセルされないまま返した読み取りの数
         var uncancelledCount = 0
+        /// 書き込みの記録（T35）
+        var writes: [FakeGitWrite] = []
+        var writeFailure: FakeGitError?
+        var isWriteHeld = false
+        var heldWrites: [CheckedContinuation<Void, Never>] = []
+        var writeWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        var lineEditingSupport: LineEditingSupport = .supported
     }
 
     private let state = Mutex(State())
@@ -183,6 +191,96 @@ final class FakeGitClient: GitClient {
         state.withLock { $0.otherCalls += 1 }
         return []
     }
+
+    // MARK: - 書き込み（T35）
+
+    /// 呼ばれた書き込み。呼ばれた順
+    var writes: [FakeGitWrite] { state.withLock { $0.writes } }
+
+    /// 以後の書き込みを失敗させる。nil で戻す
+    func setWriteFailure(_ failure: FakeGitError?) {
+        state.withLock { $0.writeFailure = failure }
+    }
+
+    /// `lineEditingSupport(for:)` が返す値
+    func setLineEditingSupport(_ support: LineEditingSupport) {
+        state.withLock { $0.lineEditingSupport = support }
+    }
+
+    /// 以後の書き込みを、`releaseWrites()` まで止める
+    func holdWrites() {
+        state.withLock { $0.isWriteHeld = true }
+    }
+
+    /// 止めている書き込みを進め、以後は止めない
+    func releaseWrites() {
+        let held = state.withLock { state in
+            state.isWriteHeld = false
+            defer { state.heldWrites = [] }
+            return state.heldWrites
+        }
+        held.forEach { $0.resume() }
+    }
+
+    /// 書き込みが `count` 回呼ばれるまで待つ
+    func waitForWrites(_ count: Int) async {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state in
+                if state.writes.count >= count { return true }
+                state.writeWaiters.append((count, continuation))
+                return false
+            }
+            if ready { continuation.resume() }
+        }
+    }
+
+    func stage(_ paths: [RepoPath]) async throws {
+        try await write(.stage(paths))
+    }
+
+    func unstage(_ paths: [RepoPath]) async throws {
+        try await write(.unstage(paths))
+    }
+
+    func lineEditingSupport(for path: RepoPath) async throws -> LineEditingSupport {
+        state.withLock { state in
+            state.otherCalls += 1
+            return state.lineEditingSupport
+        }
+    }
+
+    func writeIndexEntry(_ entry: IndexEdit.Result, path: RepoPath, expected: ObjectID?) async throws {
+        try await write(.indexEntry(entry, path: path, expected: expected))
+    }
+
+    /// 記録し、止めていれば進めるまで待ち、設定した失敗を投げる（キャンセルは見ない）
+    private func write(_ write: FakeGitWrite) async throws {
+        let (isHeld, ready) = state.withLock { state in
+            state.writes.append(write)
+            let ready = state.writeWaiters.filter { $0.count <= state.writes.count }
+            state.writeWaiters.removeAll { $0.count <= state.writes.count }
+            return (state.isWriteHeld, ready)
+        }
+        ready.forEach { $0.continuation.resume() }
+        if isHeld {
+            await withCheckedContinuation { continuation in
+                let resumeNow = state.withLock { state in
+                    if !state.isWriteHeld { return true }
+                    state.heldWrites.append(continuation)
+                    return false
+                }
+                if resumeNow { continuation.resume() }
+            }
+        }
+        if let failure = state.withLock({ $0.writeFailure }) { throw failure }
+    }
+}
+
+/// `FakeGitClient` が受けた書き込み
+enum FakeGitWrite: Hashable {
+    case stage([RepoPath])
+    case unstage([RepoPath])
+    case indexEntry(IndexEdit.Result, path: RepoPath, expected: ObjectID?)
 }
 
 struct FakeGitError: Error, Hashable {

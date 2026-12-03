@@ -1,3 +1,4 @@
+import DiffCore
 import Foundation
 import GitKit
 import Observation
@@ -37,6 +38,8 @@ public struct RepositorySnapshot: Sendable {
 public enum RepositoryError: Error, Sendable, Hashable {
     /// ワークスペースのルートが、検出した作業ツリーの外にある
     case workspaceOutsideWorkTree
+    /// 書き込みを頼まれたが、信頼済みで開けているリポジトリがない
+    case notAvailable
 }
 
 /// ワークスペースのリポジトリの状態を持ち、変化に合わせて読み直すモデル（設計 2.5。仕様 GIT-01、WS-06、WS-07、NFR-03、NFR-11）。
@@ -131,6 +134,43 @@ public final class RepositoryModel {
             // `.git` ができたかもしれない
             open()
         }
+    }
+
+    // MARK: - 書き込み（T35。設計 2.5、5.3）
+
+    /// ファイル単位のステージ（仕様 GIT-02）
+    public func stage(_ paths: [RepoPath]) async throws {
+        try await write { try await $0.stage(paths) }
+    }
+
+    /// ファイル単位のアンステージ（仕様 GIT-02）
+    public func unstage(_ paths: [RepoPath]) async throws {
+        try await write { try await $0.unstage(paths) }
+    }
+
+    /// 選択単位のステージ・アンステージ（blob 方式。仕様 DF-15）
+    public func writeIndexEntry(_ entry: IndexEdit.Result, path: RepoPath, expected: ObjectID?) async throws {
+        try await write { try await $0.writeIndexEntry(entry, path: path, expected: expected) }
+    }
+
+    /// 選択単位の操作を許すか。読むだけなので、後で状態を読み直さない
+    public func lineEditingSupport(for path: RepoPath) async throws -> LineEditingSupport {
+        let client = try writableClient()
+        return try await client.lineEditingSupport(for: path)
+    }
+
+    /// 書き込みを `GitClient` に渡し、終わったら（失敗しても）状態を読み直す。
+    ///
+    /// 書き込みは呼び出し側の Task で動くので、信頼の取り消しや次の変化ではキャンセルしない（設計 2.2）
+    private func write(_ operation: @Sendable (any GitClient) async throws -> Void) async throws {
+        let client = try writableClient()
+        defer { reload() }
+        try await operation(client)
+    }
+
+    private func writableClient() throws -> any GitClient {
+        guard isTrustedNow, let client else { throw RepositoryError.notAvailable }
+        return client
     }
 
     // MARK: - 信頼

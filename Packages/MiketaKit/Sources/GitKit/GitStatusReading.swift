@@ -51,6 +51,6 @@ public protocol GitStatusReading: Sendable {
 
 /// Git の操作の口（設計書 5.1）。ワークスペースのホストが、信頼済みのときだけ返す。
 ///
-/// 領域のプロトコル（`GitIndexWriting`、`GitCommitting`、`GitBranching`、`GitRemoteOperating`）は、
-/// それぞれを作るタスクがこの合成に足す。T34 の時点では状態と内容の読み取りだけ
-public typealias GitClient = GitStatusReading
+/// 領域のプロトコル（`GitCommitting`、`GitBranching`、`GitRemoteOperating`）は、
+/// それぞれを作るタスクがこの合成に足す
+public typealias GitClient = GitStatusReading & GitIndexWriting

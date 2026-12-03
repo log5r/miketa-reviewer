@@ -28,6 +28,7 @@ let package = Package(
         ),
         .target(
             name: "GitKit",
+            dependencies: ["DiffCore"],
             swiftSettings: commonSwiftSettings
         ),
         .target(
@@ -74,7 +75,7 @@ let package = Package(
         ),
         .testTarget(
             name: "WorkspaceKitTests",
-            dependencies: ["WorkspaceKit", "GitKit"],
+            dependencies: ["WorkspaceKit", "GitKit", "DiffCore"],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
@@ -84,7 +85,7 @@ let package = Package(
         ),
         .testTarget(
             name: "GitCLITests",
-            dependencies: ["GitCLI", "GitKit", "ProcessKit"],
+            dependencies: ["GitCLI", "GitKit", "ProcessKit", "DiffCore"],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(

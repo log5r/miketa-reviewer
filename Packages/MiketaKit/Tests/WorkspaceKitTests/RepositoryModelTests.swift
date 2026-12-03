@@ -1,3 +1,4 @@
+import DiffCore
 import Foundation
 import GitKit
 import Testing
@@ -329,6 +330,104 @@ struct RepositoryModelTests {
         session.repository.refresh()
         await settle()
         #expect(git.openCount == 0)
+    }
+
+    // MARK: - 書き込み（T35。設計 2.5、仕様 GIT-02、DF-15）
+
+    /// ステージ、アンステージ、インデックスの項目の書き込みは、クライアントに渡し、終わったら読み直す
+    @Test func writesGoToClientAndReload() async throws {
+        let session = await startSession()
+        try await session.decideTrust(.trusted)
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+        let entry = IndexEdit.Result(bytes: Array("a\n".utf8), origin: .workingTree)
+        let expected = ObjectID(hex: String(repeating: "1", count: 40))
+
+        try await session.repository.stage([RepoPath("a.txt")])
+        try await session.repository.unstage([RepoPath("b.txt")])
+        try await session.repository.writeIndexEntry(entry, path: RepoPath("c.txt"), expected: expected)
+        await waitUntil { !session.repository.isRefreshing && client.statusCount >= 2 }
+
+        #expect(client.writes == [
+            .stage([RepoPath("a.txt")]),
+            .unstage([RepoPath("b.txt")]),
+            .indexEntry(entry, path: RepoPath("c.txt"), expected: expected),
+        ])
+        #expect(client.uncancelledCount >= 2)
+        await close(session)
+    }
+
+    /// 書き込みが失敗しても、その失敗を投げ、読み直す（途中まで書けた変更を表示に映す）
+    @Test func failedWriteThrowsAndReloads() async throws {
+        let session = await startSession()
+        try await session.decideTrust(.trusted)
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+        client.setWriteFailure(FakeGitError(name: "add"))
+
+        await #expect(throws: FakeGitError(name: "add")) {
+            try await session.repository.stage([RepoPath("a.txt")])
+        }
+        await waitUntil { client.statusCount >= 2 && !session.repository.isRefreshing }
+        #expect(Self.isState(session.repository.state, "loaded"))
+        await close(session)
+    }
+
+    /// 未確認と制限モードでは、書き込みも判定も `notAvailable` を投げ、git を呼ばない
+    @Test(arguments: [TrustDecision?.none, .restricted])
+    func writesNeedTrust(decision: TrustDecision?) async throws {
+        let session = await startSession()
+        if let decision {
+            try await session.decideTrust(decision)
+        }
+        let entry = IndexEdit.Result(bytes: [], origin: .workingTree)
+
+        await #expect(throws: RepositoryError.notAvailable) { try await session.repository.stage([RepoPath("a.txt")]) }
+        await #expect(throws: RepositoryError.notAvailable) { try await session.repository.unstage([RepoPath("a.txt")]) }
+        await #expect(throws: RepositoryError.notAvailable) {
+            try await session.repository.writeIndexEntry(entry, path: RepoPath("a.txt"), expected: nil)
+        }
+        await #expect(throws: RepositoryError.notAvailable) {
+            _ = try await session.repository.lineEditingSupport(for: RepoPath("a.txt"))
+        }
+        await settle()
+
+        #expect(client.writes.isEmpty)
+        #expect(client.otherCallCount == 0)
+        #expect(git.openCount == 0)
+        await close(session)
+    }
+
+    /// 書き込みの途中で信頼を取り消しても、始めた書き込みは中断しない（インデックスを書きかけで残さない）。
+    /// 取り消した後は読み直さない
+    @Test func revokingDuringWriteLetsItFinish() async throws {
+        let session = await startSession()
+        try await session.decideTrust(.trusted)
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+        client.holdWrites()
+
+        let write = Task { try await session.repository.stage([RepoPath("a.txt")]) }
+        await client.waitForWrites(1)
+        try await session.revokeTrust()
+        client.releaseWrites()
+        try await write.value
+        await waitUntil { Self.isState(session.repository.state, "restricted") }
+        await settle()
+
+        #expect(client.writes == [.stage([RepoPath("a.txt")])])
+        #expect(client.statusCount == 1)
+        await #expect(throws: RepositoryError.notAvailable) { try await session.repository.stage([RepoPath("b.txt")]) }
+        await close(session)
+    }
+
+    /// 選択単位の操作ができるかの判定は、クライアントの答えをそのまま返す
+    @Test func lineEditingSupportComesFromClient() async throws {
+        let session = await startSession()
+        try await session.decideTrust(.trusted)
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+
+        #expect(try await session.repository.lineEditingSupport(for: RepoPath("a.txt")) == .supported)
+        client.setLineEditingSupport(.unsupported(.filter("lfs")))
+        #expect(try await session.repository.lineEditingSupport(for: RepoPath("a.txt")) == .unsupported(.filter("lfs")))
+        await close(session)
     }
 
     // MARK: - 手助け

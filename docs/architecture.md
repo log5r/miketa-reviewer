@@ -621,6 +621,7 @@ public struct RepositorySnapshot: Sendable {
 - 変化が状態の読み取りより短い間隔で続くと、読み直しがキャンセルされ続けて状態が古いままになる。まとめの上限（`maximumDelay` 0.5 秒）より読み取りが長いリポジトリで、作業ツリーの変化が続くとき（ビルドの出力など）に起きうる。既知の限界とする（11 章）。
 - 読み直しの失敗は、読み込み済みの状態を残して `lastRefreshError` に置く。最初の読み込みの失敗は `.unavailable` にする。
 - エラー: ホストの Git の口は `GitCLI` の `GitError` をそのまま投げる（`WorkspaceKit` は型を知らない。文言にするのはアプリの `ErrorPresenter`。9 章）。`RepositoryPathMapping` を作れない（作業ツリーの根がワークスペースのルートを含まない）ときは `RepositoryError.workspaceOutsideWorkTree` にする。
+- 書き込みの入口（T35）: `stage(_:)`、`unstage(_:)`、`writeIndexEntry(_:path:expected:)`、`lineEditingSupport(for:)`。信頼済みで開けているときだけ `GitClient` に渡し、そうでなければ `RepositoryError.notAvailable` を投げる。終わったら（失敗しても）状態を読み直す。書き込みは実行中の読み直しと違って、信頼の取り消しや次の変化でキャンセルしない（2.2）。
 - テストは、偽のホストと偽の `GitClient`（呼ばれた回数を数える）で行う（`WorkspaceKitTests`）。
 
 開いている文書の一覧（T11。仕様 ED-01、ED-06、ED-10、FT-01、WS-05）:
@@ -1473,6 +1474,7 @@ public enum GitError: Error, Sendable, Hashable {
 ```
 
 - 直列化: `write` はアクター内の待ち行列で 1 つずつ実行する。前の `write` が終わるまで次の `write` は子プロセスを起動しない。`read` は待たずに走らせるので、`write` と重なることがある。待っている間に Task がキャンセルされたら、順番が来たところで子プロセスを起動せずに `CancellationError` を投げる。
+- 複数のコマンドで 1 つの書き込みになる操作（選択単位のステージ。5.3）は、`withWriteAccess(_:)` で順番を 1 つ取ったまま、渡された `WriteScope` の `run(_:)` でコマンドを実行する（T35）。`WriteScope` の `run` は順番を取り直さない（取り直すと自分を待って止まる）。`withWriteAccess` の中では、`GitRepositoryExecutor.run` で `.write` のコマンドを実行しない。
 - `index.lock` のやり直し: 終了コードが 0 以外で、標準エラーに `index.lock': File exists` を含むとき、`indexLockRetryInterval` だけ待ってやり直す。`indexLockRetryCount` 回やり直しても同じなら、最後の実行の `commandFailed` を投げる。ロックを取れずに失敗した git はインデックスを変えていないので、`write` でもやり直してよい。`read` にも同じ扱いをする。
 - Task のキャンセルは、`ProcessRunning` がプロセスグループを終了して `CancellationError` を投げる（4.1）。`GitRepositoryExecutor` は `CancellationError` をそのまま投げ、`GitError` にしない（9 章）。
 - 探索の対応: `ExecutableLocator.locate` が nil を返したら `gitNotFound(nil)`、手動指定の `ProcessError.executableNotFound(url)` は `gitNotFound(url)`、`.executableNotRunnable(url)` は `gitNotRunnable(url)` にする。
@@ -1529,13 +1531,14 @@ public protocol GitStatusReading: Sendable {
     func listFiles() async throws -> [RepoPath]        // git の一覧（NAV-01）
 }
 public protocol GitIndexWriting: Sendable {
-    func stage(_ paths: [RepoPath]) async throws; func unstage(_ paths: [RepoPath]) async throws
+    func stage(_ paths: [RepoPath]) async throws; func unstage(_ paths: [RepoPath]) async throws   // ファイル単位（5.3 の 4）
+    func lineEditingSupport(for path: RepoPath) async throws -> LineEditingSupport   // 選択単位を許すか（5.3）
     func writeIndexEntry(_ entry: IndexEdit.Result, path: RepoPath, expected: ObjectID?) async throws   // blob 方式（5.3）
-    func discard(_ request: DiscardRequest) async throws
+    func discard(_ request: DiscardRequest) async throws   // T36
 }
 // GitCommitting、GitBranching、GitRemoteOperating も同じ形。fetch / pull / push は進捗の AsyncThrowingStream を返す
 public typealias GitClient = GitStatusReading & GitIndexWriting & GitCommitting & GitBranching & GitRemoteOperating
-// T34 の時点では GitStatusReading だけ。領域のプロトコルを作るタスクが合成に足す
+// 領域のプロトコルを作るタスクが合成に足す。T35 の時点では GitStatusReading & GitIndexWriting（discard は T36）
 ```
 
 - フェーズ 2 で GIT の P0 に要る範囲（上記と `init`、進行中の操作の続行・中止・スキップ）を作る。P1（ログ、スタッシュ、blame、リベースなど）は、フェーズ 4 で領域のプロトコルを足して合成に加える。既存のプロトコルにメソッドを継ぎ足し続けない。
@@ -1699,13 +1702,41 @@ public struct GitRepository: GitStatusReading {
 選択行のステージ・アンステージ（DF-15）は、`DiffCore` の `IndexEdit` で新しいインデックスの内容を丸ごと作り、blob として書く。パッチは使わない。
 
 1. 内容の出どころで書き方を分ける。作業ツリー側の内容は `git hash-object -w --stdin --path=<p>` で書き、git の変換を通す。HEAD とインデックスから作った内容は `--no-filters` で書く。
-2. 書く直前に `git ls-files -s -z -- <p>` を実行し、インデックスの項目が計算時と同じ oid かを確かめる。違えば書かずに `GitError.indexChanged` を返し、UI は差分を計算し直す。
-3. `git update-index --cacheinfo <mode>,<oid>,<p>` で登録する。新規の項目には `--add` を付け、新規ファイルを全部アンステージするときは `--force-remove` を使う。モードは現在の値を保つ。
-4. ファイル単位の操作（新規、削除、名前変更、モード、バイナリ）は、git の通常のコマンド（`add`、`rm --cached`、`restore --staged` など）で行う。
+2. 書く直前に `git ls-files -s -z -- <p>` を実行し、インデックスの項目が計算時と同じ oid かを確かめる。違えば書かずに `GitIndexError.indexChanged` を投げ、UI は差分を計算し直す。
+3. `git update-index -z --index-info` に `<mode> <oid>\t<p>` を標準入力で渡して登録する（新規の項目も同じ。パスを引数にしない）。モードは現在の値を保つ。
+4. ファイル単位の操作（新規、削除、名前変更、モード、バイナリ）は、git の通常のコマンドで行う。ステージは `add --all`、アンステージは `restore --staged`（最初のコミットの前は `rm --cached -f --ignore-unmatch`。HEAD がないと `restore` が失敗するため。`-f` がないと、一部だけステージしたファイルのように、インデックスの内容が作業ツリーとも違うときに断られる）。新規ファイルを全部アンステージするときも、ファイル単位のアンステージにする。
 5. 空白を無視して表示しているときは、表示したハンクの範囲を元のバイト列のまま置き換える。
 6. 破棄（GIT-03、DF-15）は、`pre-discard` のスナップショットを記録したうえで、アプリが作業ツリーのファイルを元のエンコーディングと改行コードのまま書き戻す。
 
 手順 2 と 3 の間に外部のプロセスが割り込むと上書きしうる。この窓は狭いので許容し、既知の限界として扱う。
+
+T35 で決めたこと:
+
+```swift
+// GitKit
+public enum LineEditingSupport: Sendable, Hashable {
+    case supported
+    case unsupported(LineEditingLimitation)
+}
+public enum LineEditingLimitation: Sendable, Hashable {
+    case filter(String)      // filter 属性がある（LFS、git-crypt など）。値はドライバの名前
+    case submodule           // インデックスのモードが 160000、または作業ツリーでディレクトリ
+    case symbolicLink        // インデックスのモードが 120000、または作業ツリーでシンボリックリンク
+    case conflict            // 段 1〜3 の項目がある
+    case pathNotUTF8         // `hash-object --path` と `ls-files` に渡せない
+}
+public enum GitIndexError: Error, Sendable, Hashable {
+    case indexChanged(RepoPath)                                 // 手順 2 の照合で食い違った
+    case lineEditingUnsupported(RepoPath, LineEditingLimitation)
+}
+```
+
+- パスは引数にせず標準入力で渡す（UTF-8 でないパスを `String` の引数にできないため。5.2 と同じ）。ファイル単位の操作は `--pathspec-from-file=- --pathspec-file-nul` を使う（`add`、`restore`、`rm` は 2.31 より前から受け付ける）。`ls-files` と `hash-object --path` だけは引数でしか受けないので、選択単位の操作は UTF-8 のパスに限る（`.pathNotUTF8`）。
+- 選択単位を許さない種類（計画 2 の D6）: filter 属性のあるパス（clean と smudge が往復するとは限らず、`%f` で作業ツリーのファイルを直接読むドライバもあるため）、サブモジュール、シンボリックリンク、競合中のパス。`lineEditingSupport(for:)` が `check-attr -z --stdin filter` と `ls-files -s` と作業ツリーの `lstat` で判定し、`writeIndexEntry` も書く前に同じ判定をして、許さないものは `GitIndexError.lineEditingUnsupported` で断る。
+- `expected` は計算に使ったインデックスの項目の oid で、nil は「インデックスに中身がない」こと（項目がない、または intent-to-add の項目）を表す。intent-to-add の項目は、状態（porcelain v2）では oid が 0 で、`ls-files -s` では空の blob の oid で出る。そのため、nil の照合は、項目がないか、空の blob の項目なら通す（中身が同じなので計算の前提は崩れない）。intent-to-add の項目に書くと、その印は消えて通常の項目になる（git の `add -p` と同じ）。
+- 新規の項目（インデックスに項目がない）のモードは、作業ツリーのファイルに実行ビットがあれば 100755、なければ 100644 にする。
+- skip-worktree の項目と、sparse index の畳まれたディレクトリの中のパスは、状態に出ないので選択の対象にならない。sparse index のリポジトリで、畳まれていないパスに書けることは結合テストで確かめる。
+- 1 回の選択単位の書き込み（手順 1〜3）は、`GitRepositoryExecutor.withWriteAccess(_:)` で書き込みの順番を 1 つ取ったまま行い、同じアプリのほかの書き込みが手順の間に入らないようにする（4.4）。
 
 ### 5.4 スナップショット（`SnapshotStore`）
 

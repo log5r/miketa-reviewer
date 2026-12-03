@@ -122,6 +122,26 @@ public actor GitRepositoryExecutor {
         }
     }
 
+    /// 書き込みの順番を 1 つ取ったまま、`body` の中で複数のコマンドを実行する（設計書 4.4、5.3）。
+    ///
+    /// `body` の中のコマンドは `WriteScope.run(_:)` で実行する。`run(_:)` で `.write` のコマンドを実行すると、
+    /// 自分の順番を待って止まる。順番を待っている間にキャンセルされたら、`body` を呼ばずに `CancellationError` を投げる
+    public func withWriteAccess<T: Sendable>(_ body: @Sendable (WriteScope) async throws -> T) async throws -> T {
+        await acquireWrite()
+        defer { releaseWrite() }
+        try Task.checkCancellation()
+        return try await body(WriteScope(executor: self))
+    }
+
+    /// `withWriteAccess(_:)` の中でコマンドを実行する口。順番を取り直さない
+    public struct WriteScope: Sendable {
+        fileprivate let executor: GitRepositoryExecutor
+
+        public func run(_ command: GitCommand) async throws -> GitOutput {
+            try await executor.execute(command)
+        }
+    }
+
     /// 共通の環境変数と引数（設計書 4.4）を加えた指定
     public nonisolated func makeSpec(for command: GitCommand) -> CommandSpec {
         CommandSpec(

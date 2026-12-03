@@ -67,7 +67,7 @@
 | T32 | GitCLI: git 実行の土台 | T31 | GIT-08、NFR-04、NFR-15 | 作業中 |
 | T33 | GitCLI: 状態の読み取りと内容の取得 | T32 | GIT-01、GIT-09（判定）、DF-13、NAV-01 | 作業中 |
 | T34 | リポジトリの状態のモデルと、制限モードでの git の停止 | T33 | GIT-01、WS-06、WS-07、NFR-03、NFR-11 | 作業中 |
-| T35 | GitCLI: ステージとアンステージ | T30、T33 | GIT-02、DF-15、NFR-15 | 未着手 |
+| T35 | GitCLI: ステージとアンステージ | T30、T33 | GIT-02、DF-15、NFR-15 | 作業中 |
 | T36 | 破棄の前のスナップショットと破棄 | T35 | GIT-03、DF-15、NFR-06、NFR-07 | 未着手 |
 | T37 | GitCLI: コミット、init、進行中の操作 | T33 | GIT-04、GIT-09、GIT-10 | 未着手 |
 | T38 | GitCLI: ブランチ | T33 | GIT-05 | 未着手 |
@@ -756,7 +756,7 @@ flowchart LR
 |---|---|---|
 | D4 | 子プロセス（git）のアクセスで TCC のプロンプトがどう出るか（計画 1 の 8.2、設計 11 章、仕様 10.8） | T54 |
 | D5 | Command Line Tools が未導入のときの `/usr/bin/git` のシムの挙動（仕様 10.8） | T32 |
-| D6 | LFS や git-crypt などのフィルタ、サブモジュール、sparse index、skip-worktree、intent-to-add の項目と blob 方式のステージの組み合わせ（仕様 10.4） | T35 |
+| D6 | LFS や git-crypt などのフィルタ、サブモジュール、sparse index、skip-worktree、intent-to-add の項目と blob 方式のステージの組み合わせ（仕様 10.4） | T35。結果: filter 属性のあるパス、サブモジュール、シンボリックリンク、競合中のパスは選択単位を許さず、ファイル単位だけにした。intent-to-add の項目には書ける（印は消える）。skip-worktree の項目と sparse index の畳まれたパスは状態に出ないので対象にならない。sparse index のリポジトリの畳まれていないパスには書ける（結合テスト）。設計 5.3 |
 | D7 | macOS 27 の `NSTextSelectionManager` を差分ビューアの文字の選択に使えるか（設計 11 章） | T45 |
 | D8 | 未追跡のファイルが多いリポジトリでの状態の取得の時間 | T33 |
 
