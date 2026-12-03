@@ -696,7 +696,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 extension WorkspaceWindowController: NSMenuItemValidation {
     /// ファイル > フォルダを信頼… は、制限モード（未確認を含む）のときだけ有効。タブを移るコマンドはタブが 2 つ以上のときだけ。
     /// 行へ移動と検索の項目は選択中のタブがエディタを出しているときだけ（T19。検索の項目はさらにエディタの標準の検証に従う）。
-    /// 保存は選択中のタブがテキストのとき、すべてを保存は未保存の文書があるときだけ（T12）
+    /// 保存は選択中のタブがテキストのとき、すべてを保存は未保存の文書があるときだけ（T12）。
+    /// 新規ファイル・新規フォルダ（フォーカスがツリーの外のとき）は、このウィンドウがキーで、ファイル操作を始められるときだけ（T14）
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(trustWorkspace(_:)):
@@ -711,6 +712,8 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             canSaveSelectedDocument
         case #selector(saveAllEditorDocuments(_:)):
             hasUnsavedDocuments
+        case #selector(createFile(_:)), #selector(createFolder(_:)):
+            canCreateFileItem(keyWindow: NSApp.keyWindow)
         default:
             true
         }

@@ -110,7 +110,8 @@ struct MainMenuBuilder {
 
     private func makeFileMenu(openRecentMenu: NSMenu) -> NSMenu {
         let menu = NSMenu(title: String(localized: "File", comment: "Menu title"))
-        // 受け手はファイルツリー（T14）。Finder と Xcode と同じく「開く…」の前に置く。⇧⌘N は Finder の「新規フォルダ」
+        // 受け手はファイルツリー（T14）。フォーカスがツリーの外なら、ワークスペースのウィンドウが受けてツリーへ渡す（G49）。
+        // Finder と Xcode と同じく「開く…」の前に置く。⇧⌘N は Finder の「新規フォルダ」
         menu.addItem(
             title: FileCommandTitles.newFile,
             action: #selector(FileNavigatorViewController.createFile(_:)), key: "n"

@@ -84,6 +84,18 @@ final class NavigatorViewController: NSViewController {
         contentViewControllers[selectedNavigatorID]
     }
 
+    /// ファイルのナビゲータ。まだ作っていなければ nil（ビューを読み込むと、選んでいる種類の中身が作られる）
+    var fileNavigator: FileNavigatorViewController? {
+        contentViewControllers[.files] as? FileNavigatorViewController
+    }
+
+    /// ファイルのナビゲータを選んで表示し、返す（ウィンドウの段で受けた新規作成。T14、設計書 2.5）
+    func showFileNavigator() -> FileNavigatorViewController? {
+        loadViewIfNeeded()
+        selectedNavigatorID = .files
+        return fileNavigator
+    }
+
     /// - Parameter navigators: 並べるナビゲータ。空にはできない
     init(navigators: [NavigatorDescriptor]) {
         precondition(!navigators.isEmpty, "A navigator needs at least one kind")
