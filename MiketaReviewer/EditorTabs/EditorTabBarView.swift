@@ -250,7 +250,8 @@ final class EditorTabItemView: NSView {
         let markImage = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 7, weight: .regular)) ?? NSImage()
         editedMarkView = NSImageView(image: markImage)
-        super.init(frame: .zero)
+        // 幅 0 で作ると、並べる前のレイアウトで中の制約（余白、アイコン、名前）と自動の制約がぶつかる。最小幅で作る
+        super.init(frame: NSRect(x: 0, y: 0, width: EditorTabBarView.minimumTabWidth, height: EditorTabBarView.height))
         closeButton.target = self
         closeButton.action = #selector(closeButtonClicked(_:))
         closeButton.isBordered = false

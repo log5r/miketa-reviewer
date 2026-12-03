@@ -177,6 +177,18 @@ final class EditorTabsTests {
 
     // MARK: - タブの幅（あふれ方）
 
+    /// 作った時点で中の制約が満たせる大きさを持つ（幅 0 では制約がぶつかり、AppKit が制約を外す）
+    @Test func newTabFitsItsConstraintsBeforeLayout() {
+        let item = EditorTabBarItem(id: ObjectIdentifier(NSObject.self), name: "a.txt", relativePath: "a.txt", isPreview: true)
+        let view = EditorTabItemView(item: item, icon: NSImage())
+        #expect(view.frame.width == EditorTabBarView.minimumTabWidth)
+        #expect(view.frame.height == EditorTabBarView.height)
+        view.layoutSubtreeIfNeeded()
+        #expect(!view.hasAmbiguousLayout)
+        #expect(view.iconView.frame.width == 16)
+        #expect(view.titleField.frame.minX >= view.iconView.frame.maxX)
+    }
+
     @Test func tabsShareTheWidthAndScrollWhenNarrow() async throws {
         #expect(EditorTabBarView.tabWidth(barWidth: 600, count: 3) == 200)
         #expect(EditorTabBarView.tabWidth(barWidth: 600, count: 10) == EditorTabBarView.minimumTabWidth)
