@@ -10,9 +10,9 @@ public struct GitVersion: Sendable, Hashable, Comparable, CustomStringConvertibl
         self.patch = patch
     }
 
-    /// `GitCLI` が使う git の最低版。`rev-parse --path-format` と `ls-files --deduplicate` が入った版。
+    /// `GitCLI` が使う git の最低版。`cat-file --batch -z`（NUL で区切った名前を標準入力で受ける）が入った版。
     /// 使うオプションを足すときは見直す
-    public static let minimum = GitVersion(major: 2, minor: 31)
+    public static let minimum = GitVersion(major: 2, minor: 38)
 
     /// `git --version` の行を読む。
     ///

@@ -95,7 +95,8 @@ struct GitLocatingTests {
     }
 
     @Test(arguments: [
-        ("echo 'git version 2.30.9'", "git version 2.30.9" as String?),
+        ("echo 'git version 2.37.9'", "git version 2.37.9" as String?),
+        ("echo 'git version 2.31.0'", "git version 2.31.0"),
         ("echo 'git version 1.9.5'", "git version 1.9.5"),
         // 版を読めない、取れない git も断る
         ("echo 'hub version 2.14.2'", "hub version 2.14.2"),
@@ -118,7 +119,7 @@ struct GitLocatingTests {
     }
 
     @Test func minimumVersionIsAccepted() async throws {
-        try await withFakeTools(xcodeSelectSucceeds: true, versionOutput: "echo 'git version 2.31.0'") { locator, shim, _, empty in
+        try await withFakeTools(xcodeSelectSucceeds: true, versionOutput: "echo 'git version 2.38.0'") { locator, shim, _, empty in
             let located = try await GitRepositoryExecutor.locateGit(
                 override: shim,
                 environment: ProcessEnvironment(["PATH": empty.path(percentEncoded: false)]),

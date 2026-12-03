@@ -1468,7 +1468,7 @@ public actor GitRepositoryExecutor {
 public enum GitError: Error, Sendable, Hashable {
     case gitNotFound(URL?)          // nil は PATH にもシムにもない（シムを確かめられないときを含む）。URL は手動指定のパスがない
     case gitNotRunnable(URL)        // 手動指定のパスが実行できない、手動指定のシムを確かめられない
-    case gitUnsupported(URL, version: String?)   // 最低版（2.31）より古い、または版を確かめられない。version は --version の行
+    case gitUnsupported(URL, version: String?)   // 最低版（2.38）より古い、または版を確かめられない。version は --version の行
     case commandFailed(CommandRecord)                 // acceptedExitCodes 以外の終了、シグナルでの終了
     case processFailed(ProcessError, CommandRecord)   // 起動の失敗、タイムアウト、出力の上限
     case parseFailed(GitParseError)                   // 出力を解析できない（T33）
@@ -1481,7 +1481,7 @@ public enum GitError: Error, Sendable, Hashable {
 - `index.lock` のやり直し: 終了コードが 0 以外で、標準エラーに `index.lock': File exists` を含むとき、`indexLockRetryInterval` だけ待ってやり直す。`indexLockRetryCount` 回やり直しても同じなら、最後の実行の `commandFailed` を投げる。ロックを取れずに失敗した git はインデックスを変えていないので、`write` でもやり直してよい。`read` にも同じ扱いをする。
 - Task のキャンセルは、`ProcessRunning` がプロセスグループを終了して `CancellationError` を投げる（4.1）。`GitRepositoryExecutor` は `CancellationError` をそのまま投げ、`GitError` にしない（9 章）。
 - 探索の対応: `ExecutableLocator.locate` が nil を返したら `gitNotFound(nil)`、手動指定の `ProcessError.executableNotFound(url)` は `gitNotFound(url)`、`.executableNotRunnable(url)` は `gitNotRunnable(url)` にする。
-- 版の検査（仕様 SET-05。2026-12-03 に決定）: 見つけた git の `--version` の行を `GitVersion` にし、`GitVersion.minimum`（2.31.0）より古ければ `gitUnsupported(url, version:)` を投げる。版を取れない、または解釈できないときも、使えることを確かめられないので `gitUnsupported` にする（`version` は取れた行か nil）。2.31 は、`GitCLI` が使うオプションのうち最も新しいもの（`rev-parse --path-format`、`ls-files --deduplicate`）が入った版である。使うオプションを足すときは、最低版を見直す。
+- 版の検査（仕様 SET-05。2026-12-03 に決定）: 見つけた git の `--version` の行を `GitVersion` にし、`GitVersion.minimum`（2.38.0）より古ければ `gitUnsupported(url, version:)` を投げる。版を取れない、または解釈できないときも、使えることを確かめられないので `gitUnsupported` にする（`version` は取れた行か nil）。2.38 は、`GitCLI` が使うオプションのうち最も新しいもの（`cat-file --batch -z` と `--batch-check -z`。NUL で区切った名前を標準入力で受ける）が入った版である（2026-12-04 に 2.31 から変更。2.31 は `rev-parse --path-format`、`ls-files --deduplicate` と `GIT_CONFIG_COUNT` の版で、`-z` を見落としていた）。使うオプションを足すときは、最低版を見直す。
 
 ```swift
 public struct GitVersion: Sendable, Hashable, Comparable, CustomStringConvertible {
@@ -1490,7 +1490,7 @@ public struct GitVersion: Sendable, Hashable, Comparable, CustomStringConvertibl
     /// `git version 2.54.0 (Apple Git-157)`、`git version 2.45.2.windows.1`、`git version 2.31.0.rc1` など。
     /// `git version ` の後の、ドットで区切った先頭の数字（2 つか 3 つ）を読む。読めなければ nil
     public init?(versionLine: String)
-    public static let minimum: GitVersion   // 2.31.0
+    public static let minimum: GitVersion   // 2.38.0
 }
 ```
 - ログのカテゴリは `GitCLI.exec` にする。開始と終了、終了の状態、所要時間、やり直しを記録する。引数とパスは private のままにする。
@@ -1764,7 +1764,7 @@ public struct GitRepository: GitStatusReading {
 - 状態: 作業ツリーの根で `status --porcelain=v2 -z --branch --untracked-files=all` を読み取り（`GIT_OPTIONAL_LOCKS=0`）として実行する。未追跡はファイル単位にする。`includeIgnored` のときは `--ignored=matching` を足す。この形では、無視したディレクトリは中を辿らずにディレクトリ 1 つ（末尾が `/` の `RepoPath`）として出るので、FT-03 の淡色はそのディレクトリの下をすべて淡色にすればよい（実機、git 2.54）。
 - 進行中の操作: git ディレクトリ（`gitDirectory`。ワークツリーごと）のファイルで判定する。`rebase-merge/` か `rebase-apply/`（`rebase-apply/applying` があるときは `git am` なので除く）なら `.rebase`、`MERGE_HEAD` なら `.merge`、`CHERRY_PICK_HEAD` なら `.cherryPick`、`REVERT_HEAD` なら `.revert` の順に見る。どれもなく `sequencer/todo` があれば、その最初の命令（`pick` か `revert`）で `.cherryPick` か `.revert` にする（複数のコミットのチェリーピックで、競合を解いてコミットした後）。`git am` は GIT-09 の対象に挙がっていないので、判定しない。
 - 内容の取得: パスは引数に置かず、標準入力で渡す（UTF-8 でないパスを `String` の引数にできないため）。
-  - `.stored`: `cat-file --batch -z` に `HEAD:<p>`、`:<p>`（インデックスのステージ 0）、`<rev>:<p>` を 1 つ渡し、見出しの大きさのとおりに内容を取る。
+  - `.stored`: `cat-file --batch -z` に `HEAD:<p>`、`:<p>`（インデックスのステージ 0）、`<rev>:<p>` を 1 つ渡し、見出しの大きさのとおりに内容を取る。見つからない名前の応答は「要求した名前 + ` missing`」の 1 行で、名前に改行が入りうるので、要求した名前そのものと比べてから見出しを読む（内容が「 missing」で終わる blob と紛れないよう、末尾だけでは判定しない）。
   - `.workingTree`: まず `cat-file --batch-check -z` でオブジェクト ID を得て、`cat-file --batch -z --filters` に `<oid> <p>` を 1 つ渡す。`--filters` の見出しの大きさは変換の前の大きさなので（実機、git 2.54）、1 回に 1 つだけ渡し、見出しの行の後から最後の改行の前までを内容とする。
   - `missing`（そのパスがない、リビジョンがない、最初のコミットの前の HEAD）と、blob でないもの（ディレクトリ、サブモジュール）は nil を返す。
   - 作業ツリーと比べる側は `.workingTree`、インデックス対 HEAD は `.stored` で取る。そうしないと、`core.autocrlf` のリポジトリで全行が改行コードの差として出る。5.3 の手順 1（作業ツリー側の内容は `--path` 付きで書いて git の変換を通す）と対になる。
@@ -1772,7 +1772,7 @@ public struct GitRepository: GitStatusReading {
 - git の一覧（NAV-01）: 作業ツリーの根で `ls-files -z --cached --others --exclude-standard --deduplicate` を実行する。追跡中のファイルと、無視されていない未追跡ファイルが入り、無視したファイルは入らない。競合中のパスは 1 回だけ出る。パスはリポジトリ全体のもので、ワークスペースへの絞り込みは呼び出し側（T34 のパスの変換）が行う。
 - 出力を解析できないときは `GitError.parseFailed(GitParseError)` を投げる。
 - 未追跡が多いときの費用（実機、git 2.54、Apple Silicon）: 1,000 のディレクトリに 10 万の未追跡ファイルがあるリポジトリで、ファイル単位の status は中央値 103 ms（`--untracked-files=normal` なら 13 ms）、出力は 1.9 MB、`GitParser.status` の解析は 3 ms（release）だった。`ls-files` の一覧は 91 ms だった。
-- 使うオプションの一部（`rev-parse --path-format`、`ls-files --deduplicate`）は git 2.31 以降にある。`locateGit` が 2.31 より古い git を断る（4.4 の版の検査）。
+- 使うオプションの一部（`cat-file` の `-z`）は git 2.38 以降にある。`locateGit` が 2.38 より古い git を断る（4.4 の版の検査）。
 
 ### 5.3 インデックスへの書き込み（blob 方式）
 
@@ -1808,7 +1808,7 @@ public enum GitIndexError: Error, Sendable, Hashable {
 }
 ```
 
-- パスは引数にせず標準入力で渡す（UTF-8 でないパスを `String` の引数にできないため。5.2 と同じ）。ファイル単位の操作は `--pathspec-from-file=- --pathspec-file-nul` を使う（`add`、`restore`、`rm` は 2.31 より前から受け付ける）。`ls-files` と `hash-object --path` だけは引数でしか受けないので、選択単位の操作は UTF-8 のパスに限る（`.pathNotUTF8`）。
+- パスは引数にせず標準入力で渡す（UTF-8 でないパスを `String` の引数にできないため。5.2 と同じ）。ファイル単位の操作は `--pathspec-from-file=- --pathspec-file-nul` を使う（`add`、`restore`、`rm` は 2.38 より前から受け付ける）。`ls-files` と `hash-object --path` だけは引数でしか受けないので、選択単位の操作は UTF-8 のパスに限る（`.pathNotUTF8`）。
 - 選択単位を許さない種類（計画 2 の D6）: filter 属性のあるパス（clean と smudge が往復するとは限らず、`%f` で作業ツリーのファイルを直接読むドライバもあるため）、サブモジュール、シンボリックリンク、競合中のパス。`lineEditingSupport(for:)` が `check-attr -z --stdin filter` と `ls-files -s` と作業ツリーの `lstat` で判定し、`writeIndexEntry` も書く前に同じ判定をして、許さないものは `GitIndexError.lineEditingUnsupported` で断る。
 - `expected` は計算に使ったインデックスの項目の oid で、nil は「インデックスに中身がない」こと（項目がない、または intent-to-add の項目）を表す。intent-to-add の項目は、状態（porcelain v2）では oid が 0 で、`ls-files -s` では空の blob の oid で出る。そのため、nil の照合は、項目がないか、空の blob の項目なら通す（中身が同じなので計算の前提は崩れない）。intent-to-add の項目に書くと、その印は消えて通常の項目になる（git の `add -p` と同じ）。
 - 新規の項目（インデックスに項目がない）のモードは、作業ツリーのファイルに実行ビットがあれば 100755、なければ 100644 にする。

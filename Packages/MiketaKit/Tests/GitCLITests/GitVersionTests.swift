@@ -21,11 +21,12 @@ struct GitVersionTests {
     }
 
     @Test func comparesComponentsInOrder() {
-        #expect(GitVersion(major: 2, minor: 30, patch: 9) < .minimum)
-        #expect(GitVersion(major: 2, minor: 31) == .minimum)
-        #expect(GitVersion(major: 2, minor: 31, patch: 1) > .minimum)
+        #expect(GitVersion(major: 2, minor: 37, patch: 9) < .minimum)
+        #expect(GitVersion(major: 2, minor: 31) < .minimum)
+        #expect(GitVersion(major: 2, minor: 38) == .minimum)
+        #expect(GitVersion(major: 2, minor: 38, patch: 1) > .minimum)
         #expect(GitVersion(major: 3, minor: 0) > GitVersion(major: 2, minor: 99, patch: 99))
         #expect(GitVersion(major: 2, minor: 9) < GitVersion(major: 2, minor: 10))
-        #expect(GitVersion.minimum.description == "2.31.0")
+        #expect(GitVersion.minimum.description == "2.38.0")
     }
 }
