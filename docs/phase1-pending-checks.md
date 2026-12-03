@@ -9,52 +9,39 @@
 
 実行は開発者の了承を得てから、まとめて行う（画面上でアプリが操作される）。コードは書いてあり、`build-for-testing` は通っている。
 
+2026-12-03 に 26 件を実行し、15 件が通り、11 件が失敗した（`phase1` = a011a3f）。失敗したものを下に残す。原因がテストの前提の誤りか、アプリの不具合かは、これから切り分ける。
+
 | タスク | テスト | 確かめること | 状況 |
 |---|---|---|---|
-| T02 | `WorkspaceLayoutUITests.testSidebarTogglesFromViewMenu` | 表示メニューの「サイドバーを非表示／表示」でナビゲータが消えて、また出る | 未実行 |
-| T02 | `WorkspaceLayoutUITests.testSidebarTogglesFromToolbar` | ツールバーのボタンで同じことができる | 未実行 |
-| T02 | `WorkspaceLayoutUITests.testNewWindowShowsEmptyEditorAreaWithoutInspector` | 中央に空の表示が出て、インスペクタのボタンとメニュー項目がない | 未実行 |
-| T03 | `WorkspaceStateUITests.testHiddenSidebarStaysHiddenAfterRelaunch` | サイドバーを隠して終了し、再起動すると、同じフォルダのウィンドウがサイドバーを隠したまま開く | 未実行 |
-| T03 | `WorkspaceStateUITests.testSidebarWidthIsRestoredAfterRelaunch` | 分割の幅を変えて終了し、再起動すると同じ幅で開く | 未実行 |
-| T05 | `WorkspaceTrustUITests.testFirstOpenAsksWhetherToTrustFolder` | 初めて開くと、確認のシートに 2 つのボタンとフォルダ名が出る | 未実行 |
-| T05 | `WorkspaceTrustUITests.testTrustedFolderIsNotAskedAgain` | 信頼して終了すると記録ができ、再起動では確認も制限モードの表示も出ない | 未実行 |
-| T05 | `WorkspaceTrustUITests.testChoosingRestrictedModeShowsIndicator` | 制限モードを選ぶと、ツールバーに制限モードの表示が出る | 未実行 |
-| T05 | `WorkspaceTrustUITests.testTrustingFromIndicatorHidesIt` | 表示を押して信頼すると、表示が消える | 未実行 |
-| T05 | `WorkspaceTrustUITests.testLaunchArgumentSkipsTrustPrompt` | 起動引数で確認を省くと、シートも表示も出ず、記録も作られない | 未実行 |
-| T04 | `WelcomeWindowUITests.testLaunchWithNothingToOpenShowsWelcomeWindow` | 開くものがない起動でウェルカムウィンドウが出て、一覧は空 | 未実行 |
-| T04 | `WelcomeWindowUITests.testOpeningRecentFolderWithKeyboard` | 最近のフォルダを ↓ と Return で開け、そのフォルダが一覧の先頭に記録される | 未実行 |
-| T04 | `WelcomeWindowUITests.testOpeningFolderClosesWelcomeWindow` | 行のダブルクリックでフォルダを開くと、ウェルカムウィンドウが閉じる | 未実行 |
-| T08 | `FileTreeUITests.testExpandingFolderShowsChildren` | フォルダを展開すると子の行が出る | 未実行 |
-| T08 | `FileTreeUITests.testExternallyCreatedFileAppears` | 起動後に外部でファイルを作ると行が増え、既存の行も残る | 未実行 |
-| T08 | `FileTreeUITests.testCopyPathPutsPathOnPasteboard` | 「パスをコピー」で絶対パスが、⌥⇧⌘C で相対パスがペーストボードに入る | 未実行 |
-| T08 | `FileTreeUITests.testExpandedStateIsRestoredAfterRelaunch` | 展開して終了し、再起動すると展開したまま開く | 未実行 |
-| T11 | `EditorTabsUITests.testSingleClicksKeepOnePreviewTab` | ツリーでファイルを次々にシングルクリックしても、タブは 1 つのまま中身が変わる | 未実行 |
-| T11 | `EditorTabsUITests.testDoubleClickPinsSoTheNextClickOpensAnotherTab` | ダブルクリックで固定になり、次のシングルクリックでタブが増える | 未実行 |
-| T11 | `EditorTabsUITests.testTabsSelectionAndCursorAreRestoredAfterRelaunch` | 再起動で、タブ、選択中のタブ、カーソル位置が戻る | 未実行 |
-| T11 | `EditorTabsUITests.testBinaryFileShowsNoticeInsteadOfEditor` | バイナリファイルでは、テキストでなく案内が出る | 未実行 |
-| T19 | `FindAndJumpToLineUITests.testFindBarAppearsWithReplaceField` | ツリーでファイルを開いた直後の ⌘F で検索バーが出て、⌥⌘F で置換の欄が出る | 未実行 |
-| T19 | `FindAndJumpToLineUITests.testJumpToLineMovesToTheStartOfTheLine` | ⌘L のシートで行番号を入れると、その行の先頭に移る（CRLF の文書） | 未実行 |
-| T20 | `QuickOpenUITests.testShiftCommandOOpensTypedFileInPinnedTab` | ⇧⌘O で名前の一部を入力し、Return でそのファイルがタブで開き、エディタにフォーカスが移る | 未実行 |
+| T03 | `WorkspaceStateUITests.testSidebarWidthIsRestoredAfterRelaunch` | 分割の幅を変えて終了し、再起動すると同じ幅で開く | 失敗（75 行: 分割の線をドラッグしても、ナビゲータの幅が変わらない） |
+| T05 | `WorkspaceTrustUITests.testChoosingRestrictedModeShowsIndicator` | 制限モードを選ぶと、ツールバーに制限モードの表示が出る | 失敗（102 行: 表示は見つかるが、`title` が空） |
+| T08 | `FileTreeUITests.testExpandingFolderShowsChildren` | フォルダを展開すると子の行が出る | 失敗（69 行: 行をクリックして → を押しても、子の行が見つからない） |
+| T08 | `FileTreeUITests.testCopyPathPutsPathOnPasteboard` | 「パスをコピー」で絶対パスが、⌥⇧⌘C で相対パスがペーストボードに入る | 失敗（98 行: 同じく、展開した子の行が見つからない） |
+| T08 | `FileTreeUITests.testExpandedStateIsRestoredAfterRelaunch` | 展開して終了し、再起動すると展開したまま開く | 失敗（119 行: 同上） |
+| T11 | `EditorTabsUITests.testSingleClicksKeepOnePreviewTab` | ツリーでファイルを次々にシングルクリックしても、タブは 1 つのまま中身が変わる | 失敗（98 行: タブは出るが、テキストビューの値が期待の文字列にならない） |
+| T11 | `EditorTabsUITests.testDoubleClickPinsSoTheNextClickOpensAnotherTab` | ダブルクリックで固定になり、次のシングルクリックでタブが増える | 失敗（122 行: タブは 2 つとも識別子で見つかるが、`radioButtons` で数えると 0） |
+| T11 | `EditorTabsUITests.testTabsSelectionAndCursorAreRestoredAfterRelaunch` | 再起動で、タブ、選択中のタブ、カーソル位置が戻る | 失敗（141 行: テキストビューの値が期待の文字列にならない） |
+| T19 | `FindAndJumpToLineUITests.testFindBarAppearsWithReplaceField` | ツリーでファイルを開いた直後の ⌘F で検索バーが出て、⌥⌘F で置換の欄が出る | 失敗（70 行: テキストビューの値が期待の文字列にならない。検索バーの手前） |
+| T19 | `FindAndJumpToLineUITests.testJumpToLineMovesToTheStartOfTheLine` | ⌘L のシートで行番号を入れると、その行の先頭に移る（CRLF の文書） | 失敗（95 行: 同上。シートの手前） |
+| T20 | `QuickOpenUITests.testShiftCommandOOpensTypedFileInPinnedTab` | ⇧⌘O で名前の一部を入力し、Return でそのファイルがタブで開き、エディタにフォーカスが移る | 失敗（50 行: ⇧⌘O のあと、検索欄が見つからない） |
 
-T02 のテストには未検証の前提がある: 畳んだナビゲータがアクセシビリティの階層から消えること、標準のサイドバーのボタンに付けた識別子が画面上でも見えること。
+まだ確かめられていない前提:
 
-T03 のテストにも未検証の前提がある: 終了と再起動をまたいで AppKit の復元が UI テストから働くこと、アプリが UI テストのランナーの一時ディレクトリへ状態を書き込むときにアクセスの確認が出ないこと（T01 で確かめたのは読み出しだけ）。
-
-T05 のテストにも未検証の前提がある: `NSAlert` のシートのボタンを識別子で引けること、隠したツールバーの項目がアクセシビリティの階層から消えること、ツールバーのボタンが識別子で見つかること。
-
-T04 のテストにも未検証の前提がある: SwiftUI の List の行が識別子とラベルで見つかること、一覧のフォーカスに矢印と Return が届くこと。
-
-T08 のテストにも未検証の前提がある: XCUITest が行（`NSTableRowView`）を識別子で見つけられること、UI テストのランナーがアプリの書いた名前つきのペーストボードを読めること、`-AppleLanguages (en)` でメニューを英語の名前で探せること。
-
-T11 のテストにも未検証の前提がある: タブ（radioButton）の値を XCUITest が "1" で返すこと、タブを識別子で引けること、選択中でないタブのテキストビューが階層に出ないこと、再起動後にタブのクリックで位置の復元が働くこと。
-
-T19 のテストにも未検証の前提がある: 検索バーの欄と「完了」ボタン、シートを XCUITest から見つけられること、テキストビューの値に CRLF がそのまま出ること。⌘F を押すと、検索ペーストボードに同じ内容が書き戻される（内容は変わらない）。
-
-T20 のテストにも未検証の前提がある: 子ウィンドウのパネルとその中の行を XCUITest から識別子で引けること、パネルがキーになった直後の入力が検索欄に届くこと。
+- T03: 分割の線を XCUITest からドラッグできること。
+- T08: 展開して出た子の行を識別子で見つけられること、UI テストのランナーがアプリの書いた名前つきのペーストボードを読めること。
+- T11: テキストビューの値を XCUITest が文書の文字列で返すこと、タブ（radioButton）の値を "1" で返すこと、再起動後にタブのクリックで位置の復元が働くこと。
+- T19: 検索バーの欄と「完了」ボタン、シートを XCUITest から見つけられること、テキストビューの値に CRLF がそのまま出ること。⌘F を押すと、検索ペーストボードに同じ内容が書き戻される（内容は変わらない）。
+- T20: 子ウィンドウのパネルとその中の行を XCUITest から識別子で引けること、パネルがキーになった直後の入力が検索欄に届くこと。
 
 実行済み:
 
 - T01（2026-12-03）: `MiketaReviewerUITests` の 2 件が通った。UI テストのランナーのコンテナの一時ディレクトリに置いたフォルダを、アプリが開けた（`UITestLaunch` の方式のままでよい）。実行中にアクセスの確認のダイアログは出なかった（開発者が確認）。
+- T02（2026-12-03）: `WorkspaceLayoutUITests` の 3 件（表示メニューでのサイドバーの切り替え、ツールバーのボタンでの切り替え、空の表示とインスペクタがないこと）が通った。畳んだナビゲータはアクセシビリティの階層から消え、標準のサイドバーのボタンに付けた識別子は画面上でも見える。
+- T03（2026-12-03）: `WorkspaceStateUITests.testHiddenSidebarStaysHiddenAfterRelaunch` が通った。終了と再起動をまたいで、状態の保存とウィンドウの復元が UI テストから働く。ランナーの一時ディレクトリへの書き込みで止まった様子はない。
+- T04（2026-12-03）: `WelcomeWindowUITests` の 3 件（開くものがない起動でのウェルカムウィンドウ、↓ と Return で最近のフォルダを開く、開くとウェルカムウィンドウが閉じる）が通った。SwiftUI の List の行は識別子とラベルで見つかり、矢印と Return も届く。
+- T05（2026-12-03）: `WorkspaceTrustUITests` の 4 件（初回の確認のシート、信頼したフォルダは再び聞かれない、表示から信頼すると表示が消える、起動引数で確認を省く）が通った。`NSAlert` のシートのボタンとツールバーの項目は識別子で見つかり、隠した項目は階層から消える。
+- T08（2026-12-03）: `FileTreeUITests.testExternallyCreatedFileAppears` が通った。最上位の行（`NSTableRowView`）は識別子で見つかり、`-AppleLanguages (en)` で英語で起動できる。
+- T11（2026-12-03）: `EditorTabsUITests.testBinaryFileShowsNoticeInsteadOfEditor` が通った。ツリーの行のクリックでタブが開き、タブは識別子で見つかる。
 
 ## 手で確かめる項目
 
