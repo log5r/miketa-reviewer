@@ -1184,7 +1184,7 @@ extension ProcessRunning {
 
 - 実装は swift-subprocess 1.0.2 を使う。どちらの実行でも、`PlatformOptions` で `createSession = true`（端末から切り離す）にし、`teardownSequence` に `.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep:)` を指定する。
 - 短命な実行の既定値は、出力の上限が 64 MiB、タイムアウトが 60 秒にする。fetch / pull / push だけは、タイムアウトの代わりにユーザーのキャンセルで止める（`timeout` に nil を渡す）。
-- フェーズ 1 の `ProcessRunning` は `run` だけを持つ。`launch` と `LongRunningProcess` はフェーズ 3 で足す。
+- フェーズ 1 の `ProcessRunning` は `run` だけを持つ。フェーズ 2（T32）で進捗を受け取りながらの `run`（下記）を足す。`launch` と `LongRunningProcess` はフェーズ 3 で足す。
 - 環境: `CommandSpec.environment` が子プロセスの環境の全体で、アプリの環境は継承しない（swift-subprocess の `.custom` で渡す）。`ProcessEnvironment` は解決済みのシェル環境（4.2）から作り、git の共通の環境変数（4.4）は `removeValues(where:)` と添字で足し引きする。アプリの環境（`ProcessInfo`）から作るのは、シェル環境の取得とその退避（4.2）に限る。`description` は変数の数だけを返し、値をログやエラーに出さない。
 - 終了の表し方: 終了コードが 0 以外でも投げずに `CommandResult` で返す（git には 0 以外を正常な結果として返すコマンドがある）。0 以外をエラーにするかは呼び出し側が決める（`GitCLI` の `GitError.commandFailed`）。シグナルで終わったときも `.signaled` で返す。こちらが止めたときは投げる: タイムアウトは `ProcessError.timedOut`、Task のキャンセルは `CancellationError`、出力の上限は `ProcessError.outputLimitExceeded`。
 - 出力の上限: 標準出力は解析に使うので、切り詰めた結果を返さない。上限を超えたらプロセスグループを終了して投げる。標準エラーは人が読む診断なので終わりまで読み、末尾だけを残して `isStandardErrorTruncated` を立てる（4.5 の末尾 64 KiB の記録と GIT-08 の表示は、この末尾を使う）。読むのを止めると、子プロセスが書き込みで止まるか SIGPIPE で終わり、たとえば出力の多いフックでコミットが途中で止まるためである。
@@ -1193,6 +1193,29 @@ extension ProcessRunning {
 - 標準入力: 内容を一時ファイル（作った直後に削除する）に書いて渡す。パイプにすると、子プロセスが読まずに終わったときに、アプリ側の書き込みで SIGPIPE が起きてアプリが終了する（swift-subprocess は SIGPIPE を抑止しない。実機）。フェーズ 3 の長命な実行で標準入力に書くときは、パイプの書き込み側に `F_SETNOSIGPIPE` を付ける。
 - 起動の失敗: swift-subprocess は、実行ファイルがないときも実行権限がないときも `executableNotFound` を返す（ソース）。失敗した後にファイルの有無と実行権限を確かめて、`executableNotFound` と `executableNotRunnable` に分ける。作業ディレクトリに移れないときは `workingDirectoryUnavailable` にする。
 - `run` の処理は `@concurrent` の関数で行い、メインアクターから呼んでもメインスレッドを塞がない（3.1）。
+
+進捗を受け取りながらの短命な実行（T32。GIT-08 の fetch・pull・push の進捗に使う）:
+
+```swift
+public protocol ProcessRunning: Sendable {
+    /// run と同じく終了を待って結果を返し、その間、標準エラーを 1 行ずつ onStandardErrorLine に渡す
+    func run(
+        _ spec: CommandSpec, limits: OutputLimits, timeout: Duration?,
+        onStandardErrorLine: @escaping @Sendable (Data) -> Void
+    ) async throws -> CommandResult
+}
+extension ProcessRunning {
+    /// 既定の実装。run の結果の標準エラーを、終わってからまとめて行に分けて渡す（テストの偽物用）
+    public func run(_:limits:timeout:onStandardErrorLine:) async throws -> CommandResult
+}
+```
+
+- 行の区切りは `\n` と `\r` のどちらでもよい。git の進捗は同じ行を `\r` で書き換えるためである。区切りの文字は行に含めず、空の行は渡さない（`\r\n` は 1 つの区切りになる）。出力の最後の、区切りのない行も渡す。
+- 区切りが来ないまま 64 KiB を超えた行は、64 KiB ごとに分けて渡す。
+- 標準エラーは行に分けて渡したうえで、`run` と同じく末尾を `CommandResult.standardError` に残す。出力の上限、タイムアウト、キャンセル、投げるエラーも `run` と同じである。
+- `onStandardErrorLine` は、標準エラーを読む Task から 1 行ずつ順に呼ぶ。メインアクターには移らないので、UI に渡すのは呼び出し側が行う。すべての呼び出しは `run` が戻る（または投げる）前に終わる。
+- フェーズ 3 の `launch` は、別に作る（長命な実行は標準入力に書き、標準出力も行で読むので、形が違う）。
+
 - ログのカテゴリは `ProcessKit.exec` にする。起動、終了の状態、所要時間、タイムアウト、キャンセルを記録する。実行ファイルのパスは既定の private のままにし、引数、環境変数、標準入力、出力は記録しない。
 
 ### 4.2 シェル環境の取得（`ShellEnvironment`、アプリ全体で 1 つ）
@@ -1326,12 +1349,95 @@ public struct ExecutableLocator: Sendable {
 
 - フックを止める設定は、スナップショットの記録と復元に限って付ける（5.4）。ユーザーの操作（コミットなど）ではフックを動かす（GIT-26）。
 - credential helper と ssh-agent はユーザーの設定のまま使い、置き換えない（GIT-07）。プロセスを端末から切り離すので、P0 では ssh も端末で問い合わせずに失敗し、アプリは原因と対処を示す。
+- 継承した `GIT_OPTIONAL_LOCKS` は、書き込みでは除く。読み取りでは `0` で上書きする。
+- `GIT_CONFIG_*` を除くので、`GIT_CONFIG_GLOBAL` と `GIT_CONFIG_NOSYSTEM` もシェルの環境からは渡らない。結合テストでユーザーとシステムの設定を読まないようにするとき（10.1）は、除いた後に足す変数（下の `environmentOverrides`）で渡す。
 - GIT-33（P1）では、askpass ヘルパーを `Contents/Helpers` に同梱する（Developer ID と Hardened Runtime で署名）。git の実行に `GIT_ASKPASS` と `SSH_ASKPASS`（ヘルパー）、`SSH_ASKPASS_REQUIRE=force`、`DISPLAY=:0`、起動ごとのトークンとソケットのパスを足す。ヘルパーはユーザー専用ディレクトリの 0600 の Unix ソケットでアプリに問い合わせ、アプリはそのウィンドウのシートで尋ねる。起点が `.background` の実行（4.5）ではヘルパーを渡さず、尋ねずに失敗させる。答えは保存しない（NFR-12）。
+
+git の実行の API（T32、`GitCLI`）:
+
+```swift
+public struct GitCommand: Sendable {
+    public enum Access: Sendable, Hashable {
+        case read    // 状態の読み取り。並行に走らせ、GIT_OPTIONAL_LOCKS=0 を付ける
+        case write   // インデックス、作業ツリー、参照を変える操作とスナップショット。直列にする
+    }
+    public var arguments: [String]                // 共通の引数（--no-pager など）は含めない
+    public var access: Access
+    public var origin: CommandRecord.Origin
+    public var standardInput: Data?
+    public var acceptedExitCodes: Set<Int32>      // これ以外の終了は commandFailed
+    public var timeout: Duration?                 // fetch・pull・push は nil
+    public var limits: OutputLimits
+    public var onProgress: (@Sendable (Data) -> Void)?   // 標準エラーの行（4.1）
+    public init(
+        _ arguments: [String], access: Access, origin: CommandRecord.Origin = .user, standardInput: Data? = nil,
+        acceptedExitCodes: Set<Int32> = [0], timeout: Duration? = ProcessRunner.defaultTimeout,
+        limits: OutputLimits = .standard, onProgress: (@Sendable (Data) -> Void)? = nil
+    )
+}
+public struct GitOutput: Sendable {
+    public var exitCode: Int32
+    public var standardOutput: Data
+    public var standardError: Data
+    public var record: CommandRecord
+}
+public actor GitRepositoryExecutor {
+    public struct Configuration: Sendable {
+        public var indexLockRetryCount: Int = 5               // index.lock で失敗したときのやり直しの回数
+        public var indexLockRetryInterval: Duration = .milliseconds(200)
+        public var environmentOverrides: [String: String] = [:]   // 共通の環境を作った後に足す（テストの分離、P1 の askpass）
+        public init()
+    }
+    /// git の実行ファイルを探す（4.3）。override は設定の git のパス（SET-05）
+    public static func locateGit(
+        override: URL?, environment: ProcessEnvironment, locator: ExecutableLocator = ExecutableLocator()
+    ) async throws -> LocatedExecutable
+    /// repository はワークツリーのルート。environment は解決済みのシェル環境（4.2）
+    public init(
+        repository: URL, git: URL, environment: ProcessEnvironment,
+        runner: any ProcessRunning = ProcessRunner(), configuration: Configuration = Configuration()
+    )
+    public func run(_ command: GitCommand) async throws -> GitOutput
+    /// 共通の環境変数と引数（4.4）を加えた CommandSpec。テストで中身を確かめる
+    nonisolated func makeSpec(for command: GitCommand) -> CommandSpec
+}
+public enum GitError: Error, Sendable, Hashable {
+    case gitNotFound(URL?)          // nil は PATH にもシムにもない（シムを確かめられないときを含む）。URL は手動指定のパスがない
+    case gitNotRunnable(URL)        // 手動指定のパスが実行できない、手動指定のシムを確かめられない
+    case commandFailed(CommandRecord)                 // acceptedExitCodes 以外の終了、シグナルでの終了
+    case processFailed(ProcessError, CommandRecord)   // 起動の失敗、タイムアウト、出力の上限
+}
+```
+
+- 直列化: `write` はアクター内の待ち行列で 1 つずつ実行する。前の `write` が終わるまで次の `write` は子プロセスを起動しない。`read` は待たずに走らせるので、`write` と重なることがある。待っている間に Task がキャンセルされたら、順番が来たところで子プロセスを起動せずに `CancellationError` を投げる。
+- `index.lock` のやり直し: 終了コードが 0 以外で、標準エラーに `index.lock': File exists` を含むとき、`indexLockRetryInterval` だけ待ってやり直す。`indexLockRetryCount` 回やり直しても同じなら、最後の実行の `commandFailed` を投げる。ロックを取れずに失敗した git はインデックスを変えていないので、`write` でもやり直してよい。`read` にも同じ扱いをする。
+- Task のキャンセルは、`ProcessRunning` がプロセスグループを終了して `CancellationError` を投げる（4.1）。`GitRepositoryExecutor` は `CancellationError` をそのまま投げ、`GitError` にしない（9 章）。
+- 探索の対応: `ExecutableLocator.locate` が nil を返したら `gitNotFound(nil)`、手動指定の `ProcessError.executableNotFound(url)` は `gitNotFound(url)`、`.executableNotRunnable(url)` は `gitNotRunnable(url)` にする。
+- ログのカテゴリは `GitCLI.exec` にする。開始と終了、終了の状態、所要時間、やり直しを記録する。引数とパスは private のままにする。
 
 ### 4.5 実行したコマンドの記録（GIT-24）
 
-- git の実行はすべて `CommandRecord`（開始時刻、所要時間、実行ファイル、引数、作業ディレクトリ、終了コード、stdout と stderr の末尾各 64 KiB、起点 `.user` / `.background` / `.snapshot`）として `CommandLog`（ワークスペースごと、直近 1000 件の環状バッファ）に記録する。
-- 環境変数の値と標準入力の内容は記録しない。エージェントの標準入出力もここには記録しない（会話の記録は 6.5）。
+フェーズ 2 は `CommandRecord` だけを作る。GIT-08 の失敗の詳細（9 章の「詳細を表示」）に使う。`CommandLog`（ワークスペースごと、直近 1000 件の環状バッファ）は、表示（GIT-24、P1）とともにフェーズ 4 で作る。
+
+```swift
+public struct CommandRecord: Sendable, Hashable {
+    public enum Origin: Sendable, Hashable { case user, background, snapshot }
+    public var startedAt: Date
+    public var duration: Duration
+    public var executable: URL
+    public var arguments: [String]          // 共通の引数を含め、実行したとおり
+    public var workingDirectory: URL
+    public var status: TerminationStatus?   // 終わる前に止めた（タイムアウト、出力の上限）、起動できなかったときは nil
+    public var standardOutputTail: Data     // 末尾 64 KiB
+    public var standardErrorTail: Data      // 末尾 64 KiB
+    public var isStandardOutputTruncated: Bool
+    public var isStandardErrorTruncated: Bool
+    public var origin: Origin
+}
+```
+
+- `GitRepositoryExecutor` は、実行のたびに `CommandRecord` を作り、成功なら `GitOutput.record` で返し、失敗なら `GitError` に持たせる。`index.lock` でやり直したときは、最後の実行の記録にする。
+- 環境変数（名前も値も）と標準入力の内容は記録しない。エージェントの標準入出力もここには記録しない（会話の記録は 6.5）。
 
 ---
 
@@ -2406,7 +2512,7 @@ struct SyntaxTheme {
 - テストは Swift Testing で書く。`swift test --package-path Packages/MiketaKit` で回す。このツールチェーンで Swift Testing のテストが `swift test` から実行されることは、実機で確かめた。
 - 純粋なロジックはユニットテストで確かめる。対象は、差分、行モデル、`IndexEdit`、git のパーサ、エージェントのコーデック、文書のエンコーディングと改行コード、`LineIndex`、永続化の形式の版、`WorkspacePath`、監視のイベントの分類とまとめ（3.5）である。
 - 差分エンジンは、git との突き合わせ（`--minimal` の変更行数との一致、histogram のハンク位置）、性質に基づくテスト（全部選ぶと新側、何も選ばないと旧側、2 回に分けてステージしても 1 回と同じ。生成器は種を固定した自前のもの）、バイト列の往復（CRLF、末尾の改行なし、Shift_JIS、UTF-16）で確かめる。
-- git を使う結合テストは、一時ディレクトリに作ったリポジトリで行う。ユーザーのグローバル設定に依存しないように、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、一時の `HOME`、作者の環境変数を設定する。
+- git を使う結合テストは、一時ディレクトリに作ったリポジトリで行う。ユーザーのグローバル設定に依存しないように、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、一時の `HOME`、作者の環境変数を設定する。`GitRepositoryExecutor` は継承した `GIT_CONFIG_*` を除く（4.4）ので、前の 2 つは `Configuration.environmentOverrides` で渡す。リポジトリを作る共通の型（`TemporaryRepository`）を `GitCLITests` に置く。
 - シェル環境の取得（4.2）と実行ファイルの探索（4.3）の結合テストは、一時ディレクトリに置いた偽のシェル、`path_helper`、`xcode-select`、実行ファイルを `Configuration` で注入する。ユーザーのログインシェルと rc、実際の `/usr/bin/git` は実行しない。
 - `TurnCoordinator` と `WorkspaceSession` は、偽の `SnapshotStore`、`AgentSession`、`TextBuffer` でテストする。
 - 実際の CLI を使うテスト（AG-29 の API キーでのログインを含む）は、環境変数 `MIKETA_LIVE_AGENT_TESTS=1` があるときだけ動かす。

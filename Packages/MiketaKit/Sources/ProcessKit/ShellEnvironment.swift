@@ -547,8 +547,8 @@ extension ShellEnvironmentError {
 }
 
 extension ProcessError {
-    /// ログに出す説明。パスを含めない
-    var logDescription: String {
+    /// ログに出す説明。パスを含めない（`GitCLI` のログでも使う）
+    public var logDescription: String {
         switch self {
         case .executableNotFound: "executable not found"
         case .executableNotRunnable: "executable not runnable"

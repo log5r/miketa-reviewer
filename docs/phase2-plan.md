@@ -64,7 +64,7 @@
 | T29 | DiffCore: ハンクと行モデル | T26 | DF-01、DF-04、DF-05、DF-06、NFR-02 | 作業中 |
 | T30 | DiffCore: 選択からの新しい内容（IndexEdit） | T26 | DF-15、NFR-14 | 作業中 |
 | T31 | GitKit: 領域モデルとパーサ | フェーズ 1 | GIT-01、DF-17、NFR-14 | 作業中 |
-| T32 | GitCLI: git 実行の土台 | T31 | GIT-08、NFR-04、NFR-15 | 未着手 |
+| T32 | GitCLI: git 実行の土台 | T31 | GIT-08、NFR-04、NFR-15 | 作業中 |
 | T33 | GitCLI: 状態の読み取りと内容の取得 | T32 | GIT-01、GIT-09（判定）、DF-13、NAV-01 | 未着手 |
 | T34 | リポジトリの状態のモデルと、制限モードでの git の停止 | T33 | GIT-01、WS-06、WS-07、NFR-03、NFR-11 | 未着手 |
 | T35 | GitCLI: ステージとアンステージ | T30、T33 | GIT-02、DF-15、NFR-15 | 未着手 |

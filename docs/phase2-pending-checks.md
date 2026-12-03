@@ -15,6 +15,7 @@
 | T29 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T29 はアプリのコードを変えていない（`DiffCore` の中だけ） |
 | T30 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T30 はアプリのコードを変えていない（`DiffCore` の中だけ） |
 | T31 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T31 はアプリのコードを変えていない（パッケージに `GitKit` を足し、`MiketaCore` に加えただけ） |
+| T32 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T32 はアプリのコードを変えていない（パッケージに `GitCLI` を足し、`MiketaMac` に加え、`ProcessKit` に進捗を受け取りながらの実行を足しただけ） |
 
 ## UI テスト
 
