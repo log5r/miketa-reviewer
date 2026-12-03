@@ -209,6 +209,51 @@ struct TextDocumentChangeTrackingTests {
         #expect(document.hasUnsavedChanges)
     }
 
+    /// 書いている間に写しの時点より前に戻ってから新しく編集すると、書いた時点にはもう戻れない
+    /// （アンドゥとリドゥで回数が写しのときと同じになっても、本文は書いた内容と違う）
+    @Test func newEditAfterUndoingPastSnapshotWhileWritingMakesItUnreachable() async throws {
+        let (document, buffer) = try await Self.makeDocument()
+        buffer.undoableReplace(0..<0, with: "a")
+        let snapshot = document.makeSaveSnapshot()
+        guard case .encoded(let data) = try await snapshot.encode() else {
+            Issue.record("符号化できなかった")
+            return
+        }
+        document.undoManager.undo()
+        buffer.undoableReplace(0..<0, with: "b")
+        #expect(document.changeCount == 1)
+        document.saveDidSucceed(snapshot, writtenContents: data, stamp: Self.stamp)
+        #expect(document.hasUnsavedChanges)
+
+        document.undoManager.undo()
+        #expect(document.hasUnsavedChanges)
+        document.undoManager.redo()
+        #expect(buffer.string == "bone\ntwo\n")
+        #expect(document.hasUnsavedChanges)
+    }
+
+    /// 書いている間にアンドゥしてリドゥで戻っただけなら、書いた時点に戻れる
+    @Test func undoAndRedoWhileWritingKeepsSavedPointReachable() async throws {
+        let (document, buffer) = try await Self.makeDocument()
+        buffer.undoableReplace(0..<0, with: "a")
+        let snapshot = document.makeSaveSnapshot()
+        guard case .encoded(let data) = try await snapshot.encode() else {
+            Issue.record("符号化できなかった")
+            return
+        }
+        document.undoManager.undo()
+        document.undoManager.redo()
+        document.saveDidSucceed(snapshot, writtenContents: data, stamp: Self.stamp)
+        // 写しの後に本文が動いたので、次に回数が動くまでは未保存として扱う
+        #expect(document.hasUnsavedChanges)
+
+        document.undoManager.undo()
+        #expect(document.hasUnsavedChanges)
+        document.undoManager.redo()
+        #expect(buffer.string == "aone\ntwo\n")
+        #expect(!document.hasUnsavedChanges)
+    }
+
     /// 書けなかった保存では保存時点が変わらない
     @Test func failedSaveKeepsUnsavedState() async throws {
         let (document, buffer) = try await Self.makeDocument()

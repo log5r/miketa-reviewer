@@ -89,6 +89,10 @@ public final class TextDocument {
         let id: UInt64
         /// 写しを取る前の追跡。失敗したときに戻す
         let previousPreservation: LinePreservation?
+        /// 写しを取ったときの変更の回数
+        let changeCount: Int
+        /// 書いている間に、写しの回数より前に戻ってから新しく積まれた（写しの時点のグループが積み替わり、もう戻れない）
+        var snapshotPointReplaced = false
     }
 
     /// - Precondition: `buffer` の本文が `decoded.text` と同じであること
@@ -187,6 +191,10 @@ public final class TextDocument {
         if delta > 0, !undoManager.isRedoing, let saved = savedChangeCount, changeCount < saved {
             savedChangeCount = nil
         }
+        // 書いている間の写しの時点も同じ（保存が成功したときに見る）
+        if delta > 0, !undoManager.isRedoing, let pending = pendingSave, changeCount < pending.changeCount {
+            pendingSave?.snapshotPointReplaced = true
+        }
         changeCount += delta
         hasUncountedEdits = false
         // 開いていたグループの中の変化を書いた後で、そのグループが閉じた（その後に変化がなければ、書いた内容の時点）
@@ -229,7 +237,7 @@ public final class TextDocument {
             includesOpenGroupEdits: hasEditsInOpenGroup
         )
         assert(snapshot.text.utf16.count == lineIndex.utf16Length, "写しが行頭の表と食い違った")
-        pendingSave = PendingSave(id: lastSnapshotID, previousPreservation: preservation)
+        pendingSave = PendingSave(id: lastSnapshotID, previousPreservation: preservation, changeCount: changeCount)
         // 以後の編集は、写しの時点の行を基準にして追跡する（基準のバイト列は保存の結果で決まる）
         if let current = preservation {
             preservation = LinePreservation(base: current.base, lineCount: lineIndex.lineCount)
@@ -255,7 +263,8 @@ public final class TextDocument {
         if snapshot.includesOpenGroupEdits {
             recordSavedPointOfOpenGroup(snapshot)
         } else {
-            savedChangeCount = snapshot.changeCount
+            // 書いている間に写しの時点のグループが積み替わっていれば、回数が同じでも書いた内容には戻れない
+            savedChangeCount = pending.snapshotPointReplaced ? nil : snapshot.changeCount
             // 写しの後の変化は、回数に入っていても入っていなくても未保存。回数に入っていれば回数で、
             // まだ入っていなければ（グループが閉じる前、まとめている入力）この印で未保存になる
             hasUncountedEdits = contentRevision != snapshot.contentRevision
