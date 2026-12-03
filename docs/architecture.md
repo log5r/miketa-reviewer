@@ -1085,7 +1085,7 @@ extension WorkspacePath {
 変更イベント:
 
 - FSEvents のフラグは、作成・変更・削除・名前変更の区別に使えない。名前変更では元と先の両方のパスに `Renamed` が付き、どちらが元かは分からない。フラグは同じパスの過去の変化のものが重なり、作成済みのファイルへの追記にも `Created` が、名前変更の後の削除にも `Renamed` が付く。ディレクトリの名前変更では、配下の項目のイベントは来ない（いずれも実機）。そこで、イベントは「このパスが変わったかもしれないので見直す」という意味だけを持たせ、受け手がスタンプや存在を確かめる。外部での名前変更が削除と新規作成として扱われる（仕様 ED-04）のは、この結果である。
-- `LocalWorkspaceHost` は FSEvents のフラグを次のように `ChangeScope` に変える。`MustScanSubDirs`（`UserDropped`、`KernelDropped` を含む）は、そのパスの `.subtree`。`RootChanged`、`Mount`、`Unmount` は、そのパスの `.subtree`（ルートの変化はルートの `.subtree`）。`IsDir` に `Created`、`Removed`、`Renamed` のどれかが付いたものは `.subtree`。ほかは `.item`。`EventIdsWrapped` と `HistoryDone` は捨てる。
+- `LocalWorkspaceHost` は FSEvents のフラグを次のように `ChangeScope` に変える。`MustScanSubDirs` は、そのパスの `.subtree`。`UserDropped` か `KernelDropped` が付いたもの（通知の欠落）は、パスに関係なくルートの `.subtree` にする（パスが `/` で届くことがあり、監視しているディレクトリの全体を見直す必要がある。`FSEvents.h`）。`MustScanSubDirs` がルートの外のパス（ルートの祖先。階層でまとめられた）で届いたときも、捨てずにルートの `.subtree` にする。`RootChanged`、`Mount`、`Unmount` は、そのパスの `.subtree`（ルートの変化はルートの `.subtree`）。`IsDir` に `Created`、`Removed`、`Renamed` のどれかが付いたものは `.subtree`。ほかは `.item`。`EventIdsWrapped` と `HistoryDone` は捨てる。
 - ストリームは、フラグを `FileEvents | WatchRoot | UseCFTypes`、latency を 0.1 秒にし、専用の直列キューに `FSEventStreamSetDispatchQueue` で載せる（仕様 10.8）。`watchChanges` は `FSEventStreamStart` の後に返る。開始の直後の書き込みは届き、開始の前の書き込みは届かない（実機）。そのため、受け手は購読を始めてから一覧を読む。
 - `excluding` はディレクトリだけを受け付け、`FSEventStreamSetExclusionPaths` に渡す（最大 8 個。超えた分は使わない）。ディレクトリの除外は効き、ファイルのパスを渡しても除外されない（実機）。除外は負荷を減らすためのもので、捨てるかどうかは下の分類が決める。
 - ルートの名前変更と削除では、ルートのパスに `RootChanged` と `Renamed` または `Removed` が届き、移動した後のルートの中の変化は届かない（実機）。ルートの `.subtree` として流し、受け手が見直して不在に気づく。開いているフォルダの移動・削除の通知（WS-11）は P1。
@@ -1095,6 +1095,7 @@ extension WorkspacePath {
 
 - FSEvents の latency は間引きで、まとめではない。0.4 秒の間に 20 回追記すると、0.2 秒（latency）ごとに通知が来た（実機）。そのためアプリ側でもまとめる（NFR-03）。
 - 系統ごとに、最後のイベントから `quietPeriod`（0.1 秒）新しいイベントがないか、溜め始めてから `maximumDelay`（0.5 秒）たったら流す。書き込みが続いても、0.5 秒ごとには必ず流れる。
+- 両方の系統の期限が同時に来たら、`.repository` を先に流す。期限は記録の早い系統のほうが先に来るので、作業ツリーの変化が流れた時点で、それより前に記録した `.repository` は流れ終わっている（受け手と結合テストは、この順序に頼れる）。
 - 重複は `WorkspaceChangeSet.insert` で除く。同じパスは 1 つにし、`.subtree` はそのパスと配下の `.item` と `.subtree` を吸収する。ルートの `.subtree` はすべてを吸収する。
 - まとめの状態と期限の計算は、時計を持たない値型にしてそのままテストする。時計（`Clock`）を使うのは駆動の部分だけで、型の引数で受け取る。本番は `ContinuousClock`、テストは `WorkspaceKitTests` に置く手で進める時計を使う。
 - `WorkspaceSession` は `FileChangeFeed` のストリームを 1 本だけメインアクターで消費し、ファイルツリー、開いている文書、索引の順に渡す。購読を始めてから、ルートの一覧を読む。
