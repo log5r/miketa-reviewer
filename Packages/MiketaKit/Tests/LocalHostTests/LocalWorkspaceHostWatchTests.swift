@@ -107,13 +107,17 @@ struct LocalWorkspaceHostWatchTests {
 
             let collector = Collector(try await host.watchChanges(excluding: []))
             dir.write("after.txt")
-            let after = try await eventually { collector.paths.contains(path("after.txt")) || collector.hasRootRescan }
+            // FSEvents は起きた順に届けるので、after.txt が届いた時点で、流れるなら before.txt も届いている
+            let after = try await eventually { collector.paths.contains(path("after.txt")) }
             let rescanned = collector.hasRootRescan
             let paths = collector.paths
             collector.stop()
-            if rescanned { continue }
-            #expect(after)
+            // 届いたら、ルートの見直しと一緒でも失敗にする
             #expect(!paths.contains(path("before.txt")))
+            if after || paths.contains(path("before.txt")) { return }
+            // after.txt が見直しに含まれて個別に届かなかった。before.txt の有無を判定できないので、やり直す
+            if rescanned { continue }
+            Issue.record("after.txt が届かない")
             return
         }
         Issue.record("ルートの見直しが混ざらない試行を作れない")
@@ -142,7 +146,8 @@ struct LocalWorkspaceHostWatchTests {
         dir.makeDirectory(".git/refs")
         dir.write(".git/HEAD", "ref: refs/heads/main\n")
         let host = try dir.makeHost()
-        let feed = FileChangeFeed(watcher: host, clock: ContinuousClock())
+        let recorder = RecordingWatcher(host)
+        let feed = FileChangeFeed(watcher: recorder, clock: ContinuousClock())
         let collector = Collector(try await feed.start())
         defer { collector.stop() }
 
@@ -196,13 +201,22 @@ struct LocalWorkspaceHostWatchTests {
             Issue.record("区切りの目印が届かない")
             return collector.elements.count
         }
-        /// `operation` の通知を、目印で閉じた区間で受ける。ルートの見直しが混ざった試行は合否に使わず、やり直す
+        /// 変化の流れに入る前の通知に、名前ごとの分類を確かめられないもの（ルートの見直し、FSEvents がまとめた `.git` 自体の
+        /// 通知）があったか。`.git` 自体の通知は、有効な Git のファイルを含むので正しく .repository になる
+        func hasAmbiguousInput(sinceBatch start: Int) -> Bool {
+            recorder.batches.dropFirst(start).joined().contains { event in
+                (event.path == .root && event.scope == .subtree) || event.path == path(".git")
+            }
+        }
+        /// `operation` の通知を、目印で閉じた区間で受ける。分類を確かめられない入力が混ざった試行は合否に使わず、やり直す
+        /// （入力は区間の後に届いたものも含めて見るので、やり直しが増えることはあっても、混ざった試行を見逃すことはない）
         func receiveInSegment(_ operation: (Int) throws -> Void) async throws -> Range<Int>? {
             var start = try await settle()
             for attempt in 0..<3 {
+                let inputStart = recorder.batches.count
                 try operation(attempt)
                 let end = try await settle()
-                if !hasRootRescan(in: start..<end) { return start..<end }
+                if !hasRootRescan(in: start..<end), !hasAmbiguousInput(sinceBatch: inputStart) { return start..<end }
                 start = end
             }
             Issue.record("ルートの見直しが混ざらない区間を作れない")
@@ -227,13 +241,21 @@ struct LocalWorkspaceHostWatchTests {
             #expect(hasNoGitPaths(in: ignored))
         }
 
-        // .git 内の意味のある変化。.repository で届き、作業ツリーには混ざらない（やり直すときは別の内容で書く）
+        // .git 内の意味のある変化は .repository で届き、作業ツリーには混ざらない。HEAD と refs は区間を分け、どちらかの通知が
+        // 欠けても、もう一方で通らないようにする（やり直すときは別の内容で書く）
         let head = try await receiveInSegment { attempt in
-            try runShell("echo 'ref: refs/heads/other\(attempt)' > .git/HEAD && echo x > .git/refs/new\(attempt)", in: dir.path)
+            try runShell("echo 'ref: refs/heads/other\(attempt)' > .git/HEAD", in: dir.path)
         }
         if let head {
             #expect(collector.elements[head].contains(.repository))
             #expect(hasNoGitPaths(in: head))
+        }
+        let refs = try await receiveInSegment { attempt in
+            try runShell("echo x > .git/refs/new\(attempt)", in: dir.path)
+        }
+        if let refs {
+            #expect(collector.elements[refs].contains(.repository))
+            #expect(hasNoGitPaths(in: refs))
         }
     }
 }

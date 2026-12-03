@@ -108,6 +108,33 @@ extension Collector where Element == [FileSystemEvent] {
     var hasRootRescan: Bool { elements.contains { $0.contains { $0.path == .root && $0.scope == .subtree } } }
 }
 
+/// 監視の通知を、渡す前に記録する（変化の流れに入る前の入力で、分類を確かめられない区間を見分ける）
+final class RecordingWatcher: FileChangeWatching {
+    private let base: any FileChangeWatching
+    private let received = Mutex<[[FileSystemEvent]]>([])
+
+    init(_ base: any FileChangeWatching) {
+        self.base = base
+    }
+
+    /// 届いた通知（届いた順）
+    var batches: [[FileSystemEvent]] { received.withLock { $0 } }
+
+    func watchChanges(excluding directories: [WorkspacePath]) async throws -> AsyncStream<[FileSystemEvent]> {
+        let events = try await base.watchChanges(excluding: directories)
+        let (stream, continuation) = AsyncStream.makeStream(of: [FileSystemEvent].self)
+        let task = Task { [self] in
+            for await batch in events {
+                received.withLock { $0.append(batch) }
+                continuation.yield(batch)
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+}
+
 /// 別のプロセスでシェルのコマンドを実行する
 func runShell(_ command: String, in directory: String) throws {
     let process = Process()
