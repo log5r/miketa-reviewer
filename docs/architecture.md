@@ -1958,6 +1958,56 @@ public struct DiffRowBuilder: Sendable {   // DiffLayout は .sideBySide / .inli
 - 並列表示の長い行は折り返さず、左右の列の横スクロールを同期する。実現の方法（1 つのスクロールビューにするか、2 つを同期するか）は T42 で試作して決め、ここに書く（2026-12-03 に決定）。
 - DF-10（差分内での編集）の方式は未定（11 章）。
 
+行差分のエンジン（T26。仕様 4.4、10.4、DF-17、NFR-04）:
+
+```swift
+/// 比べる内容。元のバイト列と、行ごとのバイトの範囲（改行を含む）を持つ
+public struct DiffText: Sendable {
+    public enum LineBreakUnit: Sendable { case byte, utf16LittleEndian, utf16BigEndian }
+    public init(bytes: [UInt8], unit: LineBreakUnit = .byte)
+    public init(_ string: String)                   // UTF-8 のバイト列にして .byte で分ける
+    public let bytes: [UInt8]
+    public var lineCount: Int { get }
+    public func byteRange(ofLine line: Int) -> Range<Int>
+}
+
+public struct LineChange: Sendable, Hashable {     // 行番号は 0 始まり。片側が空なら追加か削除
+    public var old: Range<Int>
+    public var new: Range<Int>
+}
+
+public struct LineDiff: Sendable, Hashable {
+    public enum Approximation: Sendable, Hashable { case costLimited, timedOut }
+    public var changes: [LineChange]                // 位置の順。重ならず、隣り合わない
+    public var approximation: Approximation?        // nil なら打ち切りなし
+}
+
+public enum DiffAlgorithm: Sendable, Hashable { case histogram, myers }
+
+public struct LineDiffOptions: Sendable, Hashable {
+    public var algorithm: DiffAlgorithm = .histogram
+    public var myersCostLimit: Int? = 1024          // nil は上限なし（最小の差分。git の --minimal と同じ変更行数）
+    public var timeLimit: Duration? = .seconds(5)   // nil は時間切れなし
+}
+
+public enum LineDiffer {
+    @concurrent public static func diff(from old: DiffText, to new: DiffText,
+                                        options: LineDiffOptions = .init()) async throws -> LineDiff
+    @concurrent public static func diff<C: Clock<Duration>>(from old: DiffText, to new: DiffText,
+                                        options: LineDiffOptions, clock: C) async throws -> LineDiff
+}
+```
+
+- 行はバイト列の側で分ける。ステージと破棄（`IndexEdit`、T30）で元のバイト列（エンコーディング、改行コード、末尾の改行の有無）をそのまま組み立て直すためである。分ける単位は呼び出し側がエンコーディングから選ぶ。UTF-8、Shift_JIS、EUC-JP は `.byte` にする（どれも 2 バイト目以降に 0x0A と 0x0D が現れない）。UTF-16 は 2 バイトの単位で改行を探す。BOM は 1 行目のバイト列に含まれる。`DiffCore` は復号しないので、表示用の文字列は呼び出し側が行ごとに復号して持つ（行モデルに渡す形は T29 でここに書く）。
+- 改行は LF、CRLF、CR の 3 つとし、エディタ（`LineIndex`、8.1）と行の数え方をそろえる。git は LF だけで分けるので、CR だけの改行を含む内容では git と行の区切りが違う。テキストの末尾が改行で終わるときは、エディタと違って空の最後の行を作らない（`a\n` は 1 行、`a` も 1 行で、2 つは違う行）。
+- 行の同一性は、改行を含めたバイト列の一致で決める。末尾の改行の有無と改行コードの違いも変更になる。比べる前に、2 つのテキストの行を共通の番号（整数）に置き換え、アルゴリズムは番号の列を比べる。空白の扱いの切り替え（DF-08、P1）は、この番号を振るときのキーを正規化して足す。
+- 最悪ケースへの対策は仕様 10.4 の 5 つ（共通の先頭と末尾の除去、相手側にない行の除去、histogram、Myers の計算量の上限、全体の時間切れ）にする。ただし相手側にない行の除去は、Myers で比べる範囲（Myers を選んだときの全体と、histogram が Myers に任せた範囲）にだけ行う。相手側にない行は一致しえないので、除いた列で求めた一致を元の位置に戻しても結果は変わらない（Myers の最小性も保たれる）。histogram の前に除くと、前後に伸ばす一致が離れた行をつなぎ、git との一致が下がった（T26 の固定例で、ファイル単位 66.5% → 61.2%、ハンク単位 88.4% → 86.6%）。histogram では出現数 0 の行は区間の起点にならないので、除かなくても計算量は増えない。
+- histogram は JGit の HistogramDiff の説明（EDL）に従う。旧側の範囲の各行の出現数を数え、新側の各行について、出現数のもっとも少ない旧側の行との一致を前後に伸ばして共通の区間を作る。区間の中の最小の出現数が少ないものを選び、同じなら長いものを選ぶ。選んだ区間の前後を同じ手順で分ける。出現数が 64 を超える行だけからなる範囲は、その範囲を Myers で比べる。再帰は明示のスタックで行い、10 万行でもスタックを溢れさせない。
+- Myers は論文（Myers 1986）の線形空間の分割統治（中央の snake）で書く。1 回の探索で編集距離が `myersCostLimit` を超えたら、前向きの探索でもっとも進んだ点で範囲を分け、結果を `.costLimited` にする（差分としては正しいが、最小とは限らない）。
+- 全体の時間切れでは、計算をやめて「ファイル全体が変更」（全行を 1 つの `LineChange` にしたもの）を `.timedOut` で返す。キャンセルは `CancellationError` を投げる。時刻とキャンセルは、約 4,096 回の比較ごとに確かめる。時計を受け取る形は、時間切れのテストのためにある。
+- `LineDiff` を旧側に当てると新側になる（性質テストで確かめる）。Swift 標準ライブラリの `difference(from:)` は使わない（打ち切りがない。仕様 10.4）。
+- git との突き合わせの固定例は `scripts/make-diff-fixtures.sh` が作り、`Tests/DiffCoreTests/Fixtures/GitComparison/` に置く。このリポジトリ自身の履歴から変更されたテキストファイルの組を取り、git の `--minimal` の変更行数と、histogram の `-U0` のハンクを書き出す。テストの実行時には git を呼ばない。
+
 ### 8.3 ハイライタの共有
 
 `SyntaxKit` の公開 API の骨子は次のとおり。位置と範囲は、すべて UTF-16 単位の `Int` と `Range<Int>` にする（8.1 と同じ）。
@@ -2171,6 +2221,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 |---|---|---|
 | DF-10 の方式 | 差分ビュー内で編集する方法 | 未決。案は、ハンクの範囲にエディタを一時的に重ねる方式と、エディタのタブで開く方式 |
 | バンドル ID とチーム ID | 現在は仮の値 | 公開配布の前に正式な値へ変える。ログのサブシステム、TCC の許可、Sparkle が依存する |
+| 差分の打ち切りの値（8.2） | 全体の時間切れと Myers の計算量の上限の値。仕様 10.4 は手順だけを定める | 暫定で時間切れ 5 秒（VS Code と同じ）、計算量の上限 1024（性能テストで決めた。開発者に確認）。`LineDiffOptions` で変えられる |
 | 並列表示の長い行 | 横スクロールを左右で同期するか、独立させるか、折り返すか | 折り返さず、左右で同期する（2026-12-03 に決定。8.2）。実現の方法は T42 で試作して決める |
 | 差分ビューアの文字選択 | macOS 27 の `NSTextSelectionManager` が使えるか | 未検証 |
 | Observation の自動追跡 | 確かめたのは `layout()`、`draw(_:)`、`viewWillLayout()` の 3 つ | `updateConstraints()` などほかのメソッドと、公式文書の記述は未確認 |

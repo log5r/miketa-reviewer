@@ -1,0 +1,139 @@
+import Foundation
+import Observation
+import os
+
+/// 1 つのワークスペース（開いたフォルダ）の状態を束ねるモデル（設計 2.2、2.5）。
+///
+/// ウィンドウごとに 1 つ作り、ウィンドウ内の部品は初期化時にこれを受け取る。ホスト、監視の購読、ファイルツリーを持つ。
+/// 開いている文書（T11〜T13）と索引（T20）は、同じ変化の流れを受け取る部品として後から足す。
+@MainActor
+@Observable
+public final class WorkspaceSession {
+    /// ワークスペースのルートのフォルダ。ウィンドウのタイトルとプロキシアイコンに使う。
+    ///
+    /// 呼び出し側がシンボリックリンクを解決した絶対パスのファイル URL を渡す。本型は検証も正規化もしない。
+    public let rootURL: URL
+    /// ワークスペースのホスト
+    public let host: any WorkspaceHost
+    /// ファイルツリーのモデル
+    public let fileTree: FileTree
+    /// 監視の状態
+    public private(set) var watchStatus: WatchStatus = .idle
+
+    @ObservationIgnored private let startFeed: @Sendable () async throws -> AsyncStream<WorkspaceChange>
+    @ObservationIgnored private var changeReceivers: [any WorkspaceChangeReceiving] = []
+    @ObservationIgnored private var lifecycleTask: Task<Void, Never>?
+
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.session")
+
+    /// - Parameters:
+    ///   - clock: 変化をまとめる時計。テストでは手で進める時計を渡す
+    ///   - coalescing: 変化をまとめる間隔（NFR-03）
+    public init<C: Clock<Duration>>(
+        rootURL: URL,
+        host: any WorkspaceHost,
+        clock: C,
+        coalescing: CoalescingPolicy = .default
+    ) {
+        self.rootURL = rootURL
+        self.host = host
+        let feed = FileChangeFeed(watcher: host, clock: clock, policy: coalescing)
+        startFeed = { try await feed.start() }
+        fileTree = FileTree(listing: host)
+    }
+
+    public convenience init(rootURL: URL, host: any WorkspaceHost) {
+        self.init(rootURL: rootURL, host: host, clock: ContinuousClock())
+    }
+
+    isolated deinit {
+        lifecycleTask?.cancel()
+        fileTree.cancelLoading()
+    }
+
+    /// 監視を始めてからルートを読む（設計 3.5）。2 回目からは何もしない
+    public func start() {
+        guard watchStatus == .idle else { return }
+        watchStatus = .starting
+        let startFeed = startFeed
+        // セッションを強く持たない。閉じずに解放されたときは isolated deinit が Task を止める
+        lifecycleTask = Task { [weak self] in
+            let changes: AsyncStream<WorkspaceChange>?
+            do {
+                changes = try await startFeed()
+            } catch {
+                if !(error is CancellationError) {
+                    Self.logger.error("監視を始められなかった: \(String(describing: error))")
+                }
+                changes = nil
+            }
+            // 閉じられていれば、受け取った流れは捨てる（捨てると監視が止まる）
+            guard !Task.isCancelled, let changes = self?.didStartWatching(changes) else { return }
+            for await change in changes {
+                guard let session = self else { return }
+                session.dispatch(change)
+            }
+            if !Task.isCancelled {
+                self?.watchDidEnd()
+            }
+        }
+    }
+
+    /// 監視と読み込みを止める。ウィンドウを閉じるときに呼ぶ
+    public func close() {
+        guard watchStatus != .closed else { return }
+        watchStatus = .closed
+        lifecycleTask?.cancel()
+        fileTree.cancelLoading()
+    }
+
+    /// `close()` の後、監視の Task が終わるまで待つ（テスト用）
+    public func waitUntilClosed() async {
+        await lifecycleTask?.value
+    }
+
+    /// 変化を受け取る部品を足す。ファイルツリーの後に、足した順に渡す（開いている文書、索引の順に足す。設計 3.5）
+    public func addChangeReceiver(_ receiver: any WorkspaceChangeReceiving) {
+        changeReceivers.append(receiver)
+    }
+
+    /// 監視を始めた（`changes` が nil なら始められなかった）。ルートを読み始め、受け取る流れを返す
+    private func didStartWatching(_ changes: AsyncStream<WorkspaceChange>?) -> AsyncStream<WorkspaceChange>? {
+        watchStatus = changes == nil ? .unavailable : .watching
+        fileTree.loadRoot()
+        return changes
+    }
+
+    private func watchDidEnd() {
+        guard watchStatus == .watching else { return }
+        Self.logger.error("監視が途中で終わった")
+        watchStatus = .unavailable
+    }
+
+    private func dispatch(_ change: WorkspaceChange) {
+        fileTree.workspaceDidChange(change)
+        for receiver in changeReceivers {
+            receiver.workspaceDidChange(change)
+        }
+    }
+}
+
+/// 監視の状態（設計 2.5）
+public enum WatchStatus: Sendable, Hashable {
+    /// まだ始めていない
+    case idle
+    /// 監視を始めている
+    case starting
+    /// 変化を受け取っている
+    case watching
+    /// 監視を始められなかったか、途中で終わった。ツリーは読めるが、自動では更新されない
+    case unavailable
+    /// 閉じた
+    case closed
+}
+
+/// 作業ツリーと `.git` の変化を受け取る部品（設計 2.5）。`WorkspaceSession` がメインアクターで同期に渡す
+@MainActor
+public protocol WorkspaceChangeReceiving: AnyObject {
+    func workspaceDidChange(_ change: WorkspaceChange)
+}

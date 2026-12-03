@@ -1,0 +1,75 @@
+# ===== macOS =====
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# ===== Xcode: ユーザー固有の設定 =====
+# スキームを共有する場合は Manage Schemes で「Shared」にし、xcshareddata/ 側を追跡する
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+
+# ===== Xcode: ビルド生成物 =====
+build/
+DerivedData/
+*.hmap
+*.xcresult
+*.profraw
+*.profdata
+
+# ===== 配布物・アーカイブ =====
+*.xcarchive
+*.ipa
+*.app
+*.dmg
+*.pkg
+*.dSYM
+*.dSYM.zip
+
+# ===== 署名・秘密情報 =====
+*.p12
+*.p8
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+!.env.example
+
+# ===== Swift Package Manager =====
+# Package.resolved は依存バージョンを固定するため追跡する (無視しない)
+.build/
+.swiftpm/
+
+# ===== CocoaPods / Carthage =====
+Pods/
+Carthage/Build/
+
+# ===== fastlane =====
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/**/*.png
+fastlane/test_output/
+
+# ===== Playground =====
+timeline.xctimeline
+playground.xcworkspace
+
+# ===== エディタ・開発ツール =====
+.idea/
+*.swp
+*~
+buildServer.json
+iOSInjectionProject/
+.claude/settings.local.json
+.claude/worktrees/
+
+# ===== その他 =====
+local/
+tmp/

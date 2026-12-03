@@ -1,0 +1,15 @@
+# tree-sitter の文法の取り込み元（設計書 1.1）。scripts/update-grammars.sh が読む。
+#
+# 1 行が 1 文法。列は空白で区切る。
+#   id          言語の ID。C の入口は tree_sitter_<id>、クエリは Queries/<id>/ に置く
+#   target      Packages/MiketaGrammars の C ターゲットの名前
+#   repository  取り込み元のリポジトリ
+#   ref         リビジョンに対応するタグかブランチ（読む人のための記録。取得には revision を使う）
+#   revision    取り込むコミット（40 桁）
+#   license     ライセンス（SPDX）
+#   path        リポジトリの中の文法のディレクトリ（直下なら .）
+#   queries     取り込むクエリ（<path>/queries/ の下のファイル名。カンマ区切り）
+#
+# id     target           repository                                         ref                          revision                                  license  path  queries
+swift    TreeSitterSwift  https://github.com/alex-pinkus/tree-sitter-swift   0.7.4-with-generated-files   82bb3a533e0801fd2bbaa11dc49676e10bf41948  MIT      .     highlights.scm
+json     TreeSitterJSON   https://github.com/tree-sitter/tree-sitter-json    v0.24.8                      ee35a6ebefcef0c5c416c0d1ccec7370cfca5a24  MIT      .     highlights.scm
