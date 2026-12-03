@@ -87,20 +87,36 @@ struct LocalWorkspaceHostWatchTests {
     }
 
     /// 始める前の履歴は流さない。監視を始める直前の書き込みは、イベント ID が振られるのが始めた後になって届くことがあるので、
-    /// 別の監視に届くのを待ち、ID が振られたことを確かめてから始める
+    /// 別の監視に届くのを待ち、ID が振られたことを確かめてから始める。通知の欠落でルートの見直しが混ざった試行は、
+    /// before.txt が届かないことを確かめられないので、新しいディレクトリでやり直す
     @Test func doesNotDeliverChangesFromBeforeWatchStarted() async throws {
-        let dir = try TemporaryDirectory()
-        let host = try dir.makeHost()
-        let earlier = Collector(try await host.watchChanges(excluding: []))
-        dir.write("before.txt")
-        #expect(try await eventually { earlier.paths.contains(path("before.txt")) })
-        earlier.stop()
-        let collector = Collector(try await host.watchChanges(excluding: []))
-        defer { collector.stop() }
+        for _ in 0..<3 {
+            let dir = try TemporaryDirectory()
+            let host = try dir.makeHost()
+            let earlier = Collector(try await host.watchChanges(excluding: []))
+            dir.write("before.txt")
+            let before = try await eventually { earlier.paths.contains(path("before.txt")) }
+            // 一時ディレクトリを作った通知（ルート）が届くのは構わない。before.txt が個別に届かず、見直しに含まれたときだけやり直す
+            let earlierRescanned = earlier.hasRootRescan
+            earlier.stop()
+            guard before else {
+                if earlierRescanned { continue }
+                Issue.record("最初の監視に before.txt が届かない")
+                return
+            }
 
-        dir.write("after.txt")
-        #expect(try await eventually { collector.paths.contains(path("after.txt")) })
-        #expect(!collector.paths.contains(path("before.txt")))
+            let collector = Collector(try await host.watchChanges(excluding: []))
+            dir.write("after.txt")
+            let after = try await eventually { collector.paths.contains(path("after.txt")) || collector.hasRootRescan }
+            let rescanned = collector.hasRootRescan
+            let paths = collector.paths
+            collector.stop()
+            if rescanned { continue }
+            #expect(after)
+            #expect(!paths.contains(path("before.txt")))
+            return
+        }
+        Issue.record("ルートの見直しが混ざらない試行を作れない")
     }
 
     @Test func stopsWhenConsumerStops() async throws {
@@ -143,11 +159,17 @@ struct LocalWorkspaceHostWatchTests {
             return changes.items.union(changes.subtrees).allSatisfy { $0.components.first != ".git" }
         }
         /// ルートの見直し（通知の欠落、監視を始める前の準備の通知）が混ざったか。混ざった区間は名前ごとの分類を確かめられない
-        func hasRootRescan(in range: Range<Int>) -> Bool { workTreeChanges(in: range).subtrees.contains(.root) }
+        func hasRootRescan(in range: Range<Int>) -> Bool {
+            collector.elements[range].contains { change in
+                if case .workTree(let set) = change { return set.subtrees.contains(.root) }
+                return false
+            }
+        }
 
-        /// 目印を書き、目印そのものの通知（.item）が届くまで待って、それまでに届いた数を返す。FSEvents は起きた順に届け、
-        /// 変化の流れは作業ツリーの変化より前に記録した .repository を先に流すので（設計 3.5）、目印が届いた時点で、それより
-        /// 前の操作による通知はすべて届いている。目印がルートの見直しに吸収されたら区切りにならないので、新しい目印を書き直す
+        /// 目印を書き、目印そのもの（.item）を含む出力が届くまで待って、その出力の直後の位置を返す。FSEvents は起きた順に届け、
+        /// 変化の流れは作業ツリーの変化より前に記録した .repository を先に流すので（設計 3.5）、その位置までに、目印より前の
+        /// 操作による通知はすべて届いている。区間の端は件数の読み直しではなく目印の出力で決める（後から届いた出力を含めない）。
+        /// 出力ごとに調べ、目印が同じ出力のルートの見直しに吸収されていたら区切りにならないので、新しい目印を書き直す
         var markerCount = 0
         func settle() async throws -> Int {
             for _ in 0..<5 {
@@ -155,13 +177,21 @@ struct LocalWorkspaceHostWatchTests {
                 let marker = "marker\(markerCount).txt"
                 let from = collector.elements.count
                 dir.write(marker)
-                var arrived = false
+                var boundary: Int?
+                var absorbed = false
                 _ = try await eventually {
-                    let changes = workTreeChanges(in: from..<collector.elements.count)
-                    arrived = changes.items.contains(path(marker))
-                    return arrived || changes.subtrees.contains(.root)
+                    let elements = collector.elements
+                    for index in from..<elements.count {
+                        guard case .workTree(let set) = elements[index] else { continue }
+                        if set.items.contains(path(marker)) {
+                            boundary = index + 1
+                            return true
+                        }
+                        if set.subtrees.contains(.root) { absorbed = true }
+                    }
+                    return absorbed
                 }
-                if arrived { return collector.elements.count }
+                if let boundary { return boundary }
             }
             Issue.record("区切りの目印が届かない")
             return collector.elements.count
@@ -183,11 +213,13 @@ struct LocalWorkspaceHostWatchTests {
         // 確かめる区間から外す（receiveInSegment が最初に目印を待つ）
 
         // 無視する名前だけを変える。.repository は流れず、作業ツリーにも .git のパスは出ない
-        let ignored = try await receiveInSegment { _ in
+        // やり直すときも同じ変化（作成を含む）が起きるよう、.git/miketa は消してから作り、objects には新しい名前で書く
+        let ignored = try await receiveInSegment { attempt in
             try runShell("""
+                rm -rf .git/miketa && \
                 echo l > .git/index.lock && rm .git/index.lock && \
-                echo o > .git/objects/ab/cdef && echo f > .git/FETCH_HEAD && echo m > .git/COMMIT_EDITMSG && \
-                mkdir -p .git/miketa && echo i > .git/miketa/index
+                echo o > .git/objects/ab/cdef\(attempt) && echo f > .git/FETCH_HEAD && echo m > .git/COMMIT_EDITMSG && \
+                mkdir .git/miketa && echo i > .git/miketa/index
                 """, in: dir.path)
         }
         if let ignored {

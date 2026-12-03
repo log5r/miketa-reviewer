@@ -103,6 +103,9 @@ final class Collector<Element: Sendable>: Sendable {
 extension Collector where Element == [FileSystemEvent] {
     /// 届いたイベントのパス
     var paths: Set<WorkspacePath> { Set(elements.flatMap { $0.map(\.path) }) }
+
+    /// ルートの見直し（通知の欠落など）が届いたか。届いた試行では、個々のパスが届かないことを確かめられない
+    var hasRootRescan: Bool { elements.contains { $0.contains { $0.path == .root && $0.scope == .subtree } } }
 }
 
 /// 別のプロセスでシェルのコマンドを実行する
