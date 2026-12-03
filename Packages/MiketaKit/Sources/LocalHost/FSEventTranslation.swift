@@ -33,6 +33,7 @@ enum FSEventTranslation {
     }
 
     /// FSEvents の 1 回の通知を、ワークスペースのイベントに変える。ルートの外のパスは捨てる
+    /// （ただし、配下を見直す必要があるものはルートの見直しにする）
     static func events(
         paths: [String],
         flags: [FSEventStreamEventFlags],
@@ -40,11 +41,17 @@ enum FSEventTranslation {
     ) -> [FileSystemEvent] {
         zip(paths, flags).compactMap { path, flag in
             guard let scope = scope(for: flag) else { return nil }
-            // RootChanged はルートのパスで届く。ルートが動いた後は相対パスにできないこともあるので、ルートとして扱う
-            if has(flag, kFSEventStreamEventFlagRootChanged) {
+            // RootChanged はルートのパスで届く。ルートが動いた後は相対パスにできないこともあるので、ルートとして扱う。
+            // 通知の欠落（UserDropped、KernelDropped）はパスが "/" で届くことがあり、監視している全体を見直す必要がある（FSEvents.h）
+            if has(flag, kFSEventStreamEventFlagRootChanged)
+                || has(flag, kFSEventStreamEventFlagUserDropped)
+                || has(flag, kFSEventStreamEventFlagKernelDropped) {
                 return FileSystemEvent(path: .root, scope: .subtree)
             }
-            guard let workspacePath = toWorkspacePath(path) else { return nil }
+            guard let workspacePath = toWorkspacePath(path) else {
+                // 配下の見直しがルートの外（ルートの祖先。階層でまとめられた）で届いたら、捨てずにルートを見直す
+                return has(flag, kFSEventStreamEventFlagMustScanSubDirs) ? FileSystemEvent(path: .root, scope: .subtree) : nil
+            }
             return FileSystemEvent(path: workspacePath, scope: scope)
         }
     }

@@ -509,6 +509,31 @@ struct LocalWorkspaceHostFileTests {
             FileSystemEvent(path: path("dir"), scope: .subtree),
         ])
     }
+
+    /// 通知の欠落はパスが "/" で届くことがあり（FSEvents.h）、配下の見直しはルートの祖先で届くことがある。
+    /// どちらも捨てずにルートの見直しにする
+    @Test func dropsAndScansOutsideRootBecomeRootRescan() {
+        let root = "/private/var/root"
+        let mustScan = kFSEventStreamEventFlagMustScanSubDirs
+        let events = FSEventTranslation.events(
+            paths: ["/", "/", root + "/sub", "/private/var", "/elsewhere/x"],
+            flags: [
+                FSEventStreamEventFlags(mustScan | kFSEventStreamEventFlagUserDropped),
+                FSEventStreamEventFlags(mustScan | kFSEventStreamEventFlagKernelDropped),
+                FSEventStreamEventFlags(mustScan | kFSEventStreamEventFlagUserDropped),
+                FSEventStreamEventFlags(mustScan),
+                FSEventStreamEventFlags(kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemIsDir),
+            ]
+        ) { absolute in
+            absolute == root ? .root : absolute.hasPrefix(root + "/") ? WorkspacePath(String(absolute.dropFirst(root.count + 1))) : nil
+        }
+        #expect(events == [
+            FileSystemEvent(path: .root, scope: .subtree),
+            FileSystemEvent(path: .root, scope: .subtree),
+            FileSystemEvent(path: .root, scope: .subtree),
+            FileSystemEvent(path: .root, scope: .subtree),
+        ])
+    }
 }
 
 // MARK: - 補助
