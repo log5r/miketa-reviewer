@@ -59,6 +59,42 @@ struct IndexEditTests {
         #expect(discard(old: [1], new: []) == "p\na\nx\ny\nq\n")
     }
 
+    @Test func gitGUIOrderKeepsLinesFirst() async throws {
+        // git gui と同じ並び: 残す行をすべて置いた後に、当てる行を置く
+        let diff = try await fileDiff("p\na\nb\nq\n", "p\nx\ny\nq\n")
+        func stage(old: Set<Int>, new: Set<Int>) -> String {
+            string(IndexEdit.stage(diff, selection: IndexEdit.Selection(old: old, new: new), order: .keptLinesFirst).bytes)
+        }
+        #expect(stage(old: [1], new: [1]) == "p\nb\nx\nq\n")
+        #expect(stage(old: [2], new: [2]) == "p\na\ny\nq\n")
+        #expect(stage(old: [], new: [1]) == "p\na\nb\nx\nq\n")
+        #expect(stage(old: [1], new: []) == "p\nb\nq\n")
+    }
+
+    @Test func gitGUIOrderRevertsWithReversedDiff() async throws {
+        // 破棄とアンステージは、残す新側の行をすべて置いた後に、戻す旧側の行を置く
+        let diff = try await fileDiff("p\na\nb\nq\n", "p\nx\ny\nq\n")
+        func discard(old: Set<Int>, new: Set<Int>) -> String {
+            string(IndexEdit.discard(diff, selection: IndexEdit.Selection(old: old, new: new), order: .keptLinesFirst))
+        }
+        #expect(discard(old: [1], new: [1]) == "p\ny\na\nq\n")
+        #expect(discard(old: [1], new: []) == "p\nx\ny\na\nq\n")
+        #expect(discard(old: [], new: [1]) == "p\ny\nq\n")
+        let unstaged = IndexEdit.unstage(diff, selection: IndexEdit.Selection(old: [1], new: [1]), order: .keptLinesFirst)
+        #expect(string(unstaged.bytes) == "p\ny\na\nq\n")
+        #expect(unstaged.origin == .repository)
+    }
+
+    @Test func ordersDifferOnlyInsideChanges() async throws {
+        // 変更をまるごと選ぶなら、並びによらず同じ結果になる
+        let diff = try await fileDiff("a\nb\nc\nd\ne\nf\ng\nh\n", "A\nb\nc\nd\ne\nf\ng\nH\nI\n")
+        let selection = IndexEdit.Selection(changes: diff.lines.changes.suffix(1))
+        #expect(IndexEdit.stage(diff, selection: selection, order: .paired)
+            == IndexEdit.stage(diff, selection: selection, order: .keptLinesFirst))
+        #expect(IndexEdit.discard(diff, selection: selection, order: .paired)
+            == IndexEdit.discard(diff, selection: selection, order: .keptLinesFirst))
+    }
+
     @Test func sideBySideAndInlineSelectionsAgree() async throws {
         // 削除 3 行と追加 2 行の変更から、2 行目と 3 行目にあたる行を両方の表示で選ぶ
         let diff = try await fileDiff("p\na\nb\nc\nq\n", "p\nx\ny\nq\n")
@@ -99,8 +135,10 @@ struct IndexEditTests {
         let diff = try await fileDiff("a\nb", "a\nb\nc\n")
         #expect(diff.lines.changes == [LineChange(old: 1..<2, new: 1..<3)])
         // c の追加だけを選ぶ。パッチ方式では「a\nbc\n」に壊れた
-        let staged = IndexEdit.stage(diff, selection: IndexEdit.Selection(new: [2]))
-        #expect(string(staged.bytes) == "a\nb\nc\n")
+        for order in IndexEdit.LineOrder.allCases {
+            let staged = IndexEdit.stage(diff, selection: IndexEdit.Selection(new: [2]), order: order)
+            #expect(string(staged.bytes) == "a\nb\nc\n")
+        }
         // b の改行の追加だけを選ぶ
         #expect(string(IndexEdit.stage(diff, selection: IndexEdit.Selection(old: [1], new: [1])).bytes) == "a\nb\n")
         // c の追加を取り消す
@@ -198,23 +236,25 @@ struct IndexEditTests {
         return (old.joined(), new.joined())
     }
 
-    @Test func selectingAllOrNothing() async throws {
+    @Test(arguments: IndexEdit.LineOrder.allCases)
+    func selectingAllOrNothing(order: IndexEdit.LineOrder) async throws {
         var random = SeededRandomNumberGenerator(seed: 30)
         for _ in 0..<300 {
             let (old, new) = randomPair(using: &random)
             let diff = try await fileDiff(old, new)
             let all = IndexEdit.Selection(changes: diff.lines.changes)
             let none = IndexEdit.Selection()
-            #expect(IndexEdit.stage(diff, selection: all).bytes == diff.new.bytes)
-            #expect(IndexEdit.stage(diff, selection: none).bytes == diff.old.bytes)
-            #expect(IndexEdit.unstage(diff, selection: all).bytes == diff.old.bytes)
-            #expect(IndexEdit.unstage(diff, selection: none).bytes == diff.new.bytes)
-            #expect(IndexEdit.discard(diff, selection: all) == diff.old.bytes)
-            #expect(IndexEdit.discard(diff, selection: none) == diff.new.bytes)
+            #expect(IndexEdit.stage(diff, selection: all, order: order).bytes == diff.new.bytes)
+            #expect(IndexEdit.stage(diff, selection: none, order: order).bytes == diff.old.bytes)
+            #expect(IndexEdit.unstage(diff, selection: all, order: order).bytes == diff.old.bytes)
+            #expect(IndexEdit.unstage(diff, selection: none, order: order).bytes == diff.new.bytes)
+            #expect(IndexEdit.discard(diff, selection: all, order: order) == diff.old.bytes)
+            #expect(IndexEdit.discard(diff, selection: none, order: order) == diff.new.bytes)
         }
     }
 
-    @Test func stagingInTwoStepsEqualsOneStep() async throws {
+    @Test(arguments: IndexEdit.LineOrder.allCases)
+    func stagingInTwoStepsEqualsOneStep(order: IndexEdit.LineOrder) async throws {
         var random = SeededRandomNumberGenerator(seed: 31)
         var checked = 0
         for _ in 0..<300 {
@@ -226,10 +266,10 @@ struct IndexEditTests {
             for change in diff.lines.changes {
                 if Bool.random(using: &random) { first.append(change) } else { second.append(change) }
             }
-            let once = IndexEdit.stage(diff, selection: IndexEdit.Selection(changes: first + second)).bytes
+            let once = IndexEdit.stage(diff, selection: IndexEdit.Selection(changes: first + second), order: order).bytes
 
             // 1 回目をステージし、新しいインデックスと作業ツリーの差分から、2 回目の変更を探してステージする
-            let index = IndexEdit.stage(diff, selection: IndexEdit.Selection(changes: first)).bytes
+            let index = IndexEdit.stage(diff, selection: IndexEdit.Selection(changes: first), order: order).bytes
             let rest = try await fileDiff(DiffText(bytes: index), diff.new)
             let remaining = rest.lines.changes.filter { candidate in
                 second.contains { change in
@@ -239,7 +279,7 @@ struct IndexEditTests {
             }
             // 差分の取り方が変わって 2 回目の変更を見つけられない組は数えない
             guard remaining.count == second.count else { continue }
-            let twice = IndexEdit.stage(rest, selection: IndexEdit.Selection(changes: remaining)).bytes
+            let twice = IndexEdit.stage(rest, selection: IndexEdit.Selection(changes: remaining), order: order).bytes
             #expect(twice == once)
             checked += 1
         }
@@ -247,7 +287,7 @@ struct IndexEditTests {
     }
 
     @Test func discardIsStageOfTheComplement() async throws {
-        // 行単位の選択でも、破棄は選ばなかった行をステージした内容と同じになる
+        // 既定の並びでは、行単位の選択でも、破棄は選ばなかった行をステージした内容と同じになる
         var random = SeededRandomNumberGenerator(seed: 32)
         for _ in 0..<200 {
             let (old, new) = randomPair(using: &random)
@@ -266,6 +306,25 @@ struct IndexEditTests {
                 .reduce(0) { $0 + diff.old.byteRange(ofLine: $1).count }
                 + selection.new.reduce(0) { $0 + diff.new.byteRange(ofLine: $1).count }
             #expect(staged.count >= expectedLength && staged.count <= expectedLength + 2)
+        }
+    }
+
+    @Test func gitGUIOrderRevertIsStageOfReversedDiff() async throws {
+        // git gui の並びでは、破棄は、両側を入れ替えた差分に選んだ行を当てた内容と同じになる
+        var random = SeededRandomNumberGenerator(seed: 33)
+        for _ in 0..<200 {
+            let (old, new) = randomPair(using: &random)
+            let diff = try await fileDiff(old, new)
+            let reversed = try await fileDiff(new, old)
+            // 入れ替えた差分が、変更の行の対応まで同じになる組だけを比べる
+            guard reversed.lines.changes == diff.lines.changes.map({ LineChange(old: $0.new, new: $0.old) }) else { continue }
+            let all = IndexEdit.Selection(changes: diff.lines.changes)
+            let selection = IndexEdit.Selection(
+                old: all.old.filter { _ in Bool.random(using: &random) },
+                new: all.new.filter { _ in Bool.random(using: &random) })
+            #expect(IndexEdit.discard(diff, selection: selection, order: .keptLinesFirst)
+                == IndexEdit.stage(reversed, selection: IndexEdit.Selection(old: selection.new, new: selection.old),
+                                   order: .keptLinesFirst).bytes)
         }
     }
 }

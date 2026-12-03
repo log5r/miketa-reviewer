@@ -43,6 +43,14 @@ public enum IndexEdit {
         }
     }
 
+    /// 変更の一部の行だけを選んだときの並び（仕様 DF-15、SET-05）
+    public enum LineOrder: Sendable, Hashable, CaseIterable {
+        /// 既定。旧側と新側の k 番目の行を順に並べる（同じ k では旧側が先）。並列表示の 1 行を選ぶと、その行だけが入れ替わる
+        case paired
+        /// git gui と同じ。残す行をすべて先に置き、その後に当てる行を置く
+        case keptLinesFirst
+    }
+
     /// blob の書き方（設計書 5.3 の 1）
     public enum Origin: Sendable, Hashable {
         /// 作業ツリー側の内容。git の変換を通して書く（`hash-object --path`）
@@ -63,20 +71,34 @@ public enum IndexEdit {
     }
 
     /// ステージ: インデックス（旧側）に、作業ツリー（新側）との差分のうち選んだ行を当てる
-    public static func stage(_ diff: FileDiff, selection: Selection) -> Result {
-        Result(bytes: apply(diff) { selection.old.contains($0) } new: { selection.new.contains($0) },
+    public static func stage(_ diff: FileDiff, selection: Selection, order: LineOrder = .paired) -> Result {
+        Result(bytes: apply(diff, order: order) { selection.old.contains($0) } new: { selection.new.contains($0) },
                origin: .workingTree)
     }
 
     /// アンステージ: HEAD（旧側）とインデックス（新側）の差分のうち、選んだ行をインデックスから元に戻す
-    public static func unstage(_ diff: FileDiff, selection: Selection) -> Result {
-        Result(bytes: apply(diff) { !selection.old.contains($0) } new: { !selection.new.contains($0) },
-               origin: .repository)
+    public static func unstage(_ diff: FileDiff, selection: Selection, order: LineOrder = .paired) -> Result {
+        Result(bytes: revert(diff, selection: selection, order: order), origin: .repository)
     }
 
     /// 破棄: インデックス（旧側）と作業ツリー（新側）の差分のうち、選んだ行を作業ツリーから元に戻す
-    public static func discard(_ diff: FileDiff, selection: Selection) -> [UInt8] {
-        apply(diff) { !selection.old.contains($0) } new: { !selection.new.contains($0) }
+    public static func discard(_ diff: FileDiff, selection: Selection, order: LineOrder = .paired) -> [UInt8] {
+        revert(diff, selection: selection, order: order)
+    }
+
+    /// 新側から、選んだ行を元に戻した内容
+    private static func revert(_ diff: FileDiff, selection: Selection, order: LineOrder) -> [UInt8] {
+        switch order {
+        case .paired:
+            // 選ばなかった変更の行を旧側に当てる
+            return apply(diff, order: .paired) { !selection.old.contains($0) } new: { !selection.new.contains($0) }
+        case .keptLinesFirst:
+            // git gui が逆向きのパッチを当てるのと同じく、両側を入れ替えた差分に選んだ行を当てる
+            let reversed = FileDiff(old: diff.new, new: diff.old, lines: LineDiff(
+                changes: diff.lines.changes.map { LineChange(old: $0.new, new: $0.old) },
+                approximation: diff.lines.approximation))
+            return apply(reversed, order: .keptLinesFirst) { selection.new.contains($0) } new: { selection.old.contains($0) }
+        }
     }
 
     /// 旧側に、当てると決めた変更の行だけを当てる
@@ -84,18 +106,24 @@ public enum IndexEdit {
     ///   - appliesOld: 旧側の変更の行を消すか
     ///   - appliesNew: 新側の変更の行を加えるか
     static func apply(
-        _ diff: FileDiff, old appliesOld: (Int) -> Bool, new appliesNew: (Int) -> Bool
+        _ diff: FileDiff, order: LineOrder, old appliesOld: (Int) -> Bool, new appliesNew: (Int) -> Bool
     ) -> [UInt8] {
         precondition(diff.old.unit == diff.new.unit, "両側の改行の単位が違う")
         var writer = LineWriter(old: diff.old, new: diff.new)
         var position = 0
         for change in diff.lines.changes {
             for line in position..<change.old.lowerBound { writer.append(line, of: diff.old) }
-            for offset in 0..<max(change.old.count, change.new.count) {
-                let oldLine = change.old.lowerBound + offset
-                if offset < change.old.count, !appliesOld(oldLine) { writer.append(oldLine, of: diff.old) }
-                let newLine = change.new.lowerBound + offset
-                if offset < change.new.count, appliesNew(newLine) { writer.append(newLine, of: diff.new) }
+            switch order {
+            case .paired:
+                for offset in 0..<max(change.old.count, change.new.count) {
+                    let oldLine = change.old.lowerBound + offset
+                    if offset < change.old.count, !appliesOld(oldLine) { writer.append(oldLine, of: diff.old) }
+                    let newLine = change.new.lowerBound + offset
+                    if offset < change.new.count, appliesNew(newLine) { writer.append(newLine, of: diff.new) }
+                }
+            case .keptLinesFirst:
+                for line in change.old where !appliesOld(line) { writer.append(line, of: diff.old) }
+                for line in change.new where appliesNew(line) { writer.append(line, of: diff.new) }
             }
             position = change.old.upperBound
         }
