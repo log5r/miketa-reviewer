@@ -462,13 +462,13 @@ extension QuickOpenPanelController: NSTableViewDataSource, NSTableViewDelegate {
             ?? QuickOpenResultCellView()
         let match = results[row]
         cell.configure(with: match, icon: iconProvider.icon(forFileNamed: match.name))
+        // 行のビューに付けた識別子はアクセシビリティに出ないので、セルに付ける（設計書 2.5）
+        cell.setAccessibilityIdentifier(Self.resultIdentifierPrefix + match.path.description)
         return cell
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        let rowView = QuickOpenRowView()
-        rowView.setAccessibilityIdentifier(Self.resultIdentifierPrefix + results[row].path.description)
-        return rowView
+        QuickOpenRowView()
     }
 }
 
