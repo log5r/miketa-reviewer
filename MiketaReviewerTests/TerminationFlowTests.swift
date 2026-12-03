@@ -29,6 +29,29 @@ struct TerminationFlowTests {
         #expect(log == ["confirm"])
     }
 
+    /// 最後の確かめが偽なら、段階を最初からやり直す。やり直しで中止されたら終了しない（T12）
+    @Test func notReadyToTerminateRunsTheStepsAgain() async {
+        var log: [String] = []
+        var checks = 0
+        var answers: [TerminationFlow.Decision] = [.proceed, .proceed]
+        let flow = TerminationFlow(
+            steps: [
+                TerminationFlow.Step(name: "review") { log.append("review"); return answers.removeFirst() },
+                TerminationFlow.Step(name: "save") { log.append("save"); return .proceed },
+            ],
+            isReadyToTerminate: { checks += 1; return checks >= 2 }
+        )
+
+        #expect(await flow.run())
+        #expect(log == ["review", "save", "review", "save"])
+
+        log = []
+        checks = 0
+        answers = [.proceed, .cancel]
+        #expect(await flow.run() == false)
+        #expect(log == ["review", "save", "review"])
+    }
+
     @Test func savingStepWaitsForSaveToFinish() async {
         var saved = false
         let step = TerminationFlow.savingStep(timeout: .seconds(10)) {

@@ -10,6 +10,10 @@ import os
 /// 1. 未保存の確認（T12）。キャンセルされたら `.cancel`
 /// 2. エージェントの終了（フェーズ 3）
 /// 3. 状態の保存（T03）。上限の時間を過ぎたら待たずに進む
+///
+/// すべての段階が進んだら、終了を許す直前に `isReadyToTerminate`（同期）で確かめ、偽なら段階を最初からやり直す
+/// （確認の後の段階の間に生まれた未保存の変更を、確かめないまま終了で失わないため。T12）。確かめが真なら
+/// `await` を挟まずに true を返すので、呼び出し元は実行ループに戻らずに終了を許せる。
 final class TerminationFlow {
     enum Decision: Equatable {
         /// 次の段階に進む
@@ -25,21 +29,29 @@ final class TerminationFlow {
     }
 
     let steps: [Step]
+    /// 終了を許す直前の確かめ。偽なら段階を最初からやり直す
+    let isReadyToTerminate: @MainActor () -> Bool
     private let logger = Logger(subsystem: AppLog.subsystem, category: "App.termination")
 
-    init(steps: [Step]) {
+    init(steps: [Step], isReadyToTerminate: @escaping @MainActor () -> Bool = { true }) {
         self.steps = steps
+        self.isReadyToTerminate = isReadyToTerminate
     }
 
-    /// 段階を順に動かす。終了してよければ true
+    /// 段階を順に動かす。終了してよければ true（最後の確かめから await を挟まずに返す）
     func run() async -> Bool {
-        for step in steps {
-            if await step.run() == .cancel {
-                logger.info("Termination was cancelled at step \(step.name, privacy: .public)")
-                return false
+        while true {
+            for step in steps {
+                if await step.run() == .cancel {
+                    logger.info("Termination was cancelled at step \(step.name, privacy: .public)")
+                    return false
+                }
             }
+            if isReadyToTerminate() {
+                return true
+            }
+            logger.info("Unsaved changes appeared during termination. Running the steps again")
         }
-        return true
     }
 
     // MARK: - 段階

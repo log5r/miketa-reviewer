@@ -357,7 +357,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         guard !closingDocuments.contains(key) else { return false }
         closingDocuments.insert(key)
         defer { closingDocuments.remove(key) }
-        var discarded: [ObjectIdentifier: UInt64] = [:]
+        var discarded: DiscardedRevisions = [:]
         while !document.isClosed {
             // 保存の直後の ⌘W で確認を出さない。保存が失敗しても黙って閉じない
             await session.documents.waitForPendingSaves(of: document)
@@ -381,27 +381,34 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     ///
     /// 保存を待ってから未保存の文書を数え、`reason` があって 2 つ以上なら先に「変更内容を確認…」の確認を出す。
     /// 文書ごとの確認では、そのタブを選んでから尋ねる。キャンセルと保存の失敗で流れ全体をやめる。
-    /// 確認を終えた後にもう一度数え、「保存しない」の後に変わった文書や新しく未保存になった文書があれば、また確かめる
-    func reviewUnsavedChanges(summary reason: UnsavedChangesReviewReason?) async -> Bool {
-        guard !isReviewingUnsavedChanges else { return false }
+    /// 確認を終えた後にもう一度数え、「保存しない」の後に変わった文書や新しく未保存になった文書があれば、また確かめる。
+    /// 最後の判定（確かめていない未保存の文書がない）から `await` を挟まずに返すので、呼び出し元は同期のまま閉じられる。
+    ///
+    /// - Parameter discarded: 既に「保存しない」を選んだ文書の版（終了の流れのやり直しで、尋ね直さないため）
+    /// - Returns: 閉じて（終了して）よいかと、「保存しない」を選んだ文書の版（`discarded` を含む）
+    func reviewUnsavedChanges(
+        summary reason: UnsavedChangesReviewReason?,
+        discarded initial: DiscardedRevisions = [:]
+    ) async -> (approved: Bool, discarded: DiscardedRevisions) {
+        guard !isReviewingUnsavedChanges else { return (false, initial) }
         isReviewingUnsavedChanges = true
         defer { isReviewingUnsavedChanges = false }
         let documents = session.documents
-        var discarded: [ObjectIdentifier: UInt64] = [:]
+        var discarded = initial
         var asksSummary = reason != nil
         while true {
             await documents.waitForPendingSaves()
-            let unsaved = documents.documentsWithUnsavedChanges.filter { !Self.isDiscarded($0, in: discarded) }
-            guard !unsaved.isEmpty else { return true }
+            let unsaved = unreviewedUnsavedDocuments(excluding: discarded)
+            guard !unsaved.isEmpty else { return (true, discarded) }
             if asksSummary, let reason, unsaved.count >= 2 {
                 asksSummary = false
+                // 尋ねる前の版を、「変更内容を破棄」を選んだ時点の版とする（シートの間は編集できない）
+                let marks = unsaved.reduce(into: DiscardedRevisions()) { $0.merge(Self.revisionMark(of: $1)) { $1 } }
                 switch await unsavedChangesPrompter.askToReviewChanges(count: unsaved.count, reason: reason, on: window) {
                 case .cancel:
-                    return false
+                    return (false, discarded)
                 case .discard:
-                    for document in unsaved {
-                        discarded.merge(Self.revisionMark(of: document)) { $1 }
-                    }
+                    discarded.merge(marks) { $1 }
                     continue
                 case .review:
                     break
@@ -414,17 +421,25 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                 case .discarded(let revision):
                     discarded.merge(revision) { $1 }
                 case .cancelled:
-                    return false
+                    return (false, discarded)
                 }
             }
         }
+    }
+
+    /// 文書の本文の版（テキストの文書の同一性ごと）。「保存しない」を選んだ時点の版を覚える
+    typealias DiscardedRevisions = [ObjectIdentifier: UInt64]
+
+    /// 未保存の文書のうち、「保存しない」を選んだ時点から変わっていないものを除いたもの（タブの並び順）
+    func unreviewedUnsavedDocuments(excluding discarded: DiscardedRevisions) -> [OpenDocument] {
+        session.documents.documentsWithUnsavedChanges.filter { !Self.isDiscarded($0, in: discarded) }
     }
 
     /// 文書 1 つの確認の結果
     private enum DocumentReview {
         case saved
         /// 「保存しない」。値は選んだ時点の本文の版（文書の同一性ごと）
-        case discarded([ObjectIdentifier: UInt64])
+        case discarded(DiscardedRevisions)
         /// キャンセルか、保存の失敗
         case cancelled
     }
@@ -446,13 +461,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// 文書の本文の版の印（テキストの文書の同一性と版）
-    private static func revisionMark(of document: OpenDocument) -> [ObjectIdentifier: UInt64] {
+    static func revisionMark(of document: OpenDocument) -> DiscardedRevisions {
         guard let text = document.textDocument else { return [:] }
         return [ObjectIdentifier(text): text.contentRevision]
     }
 
     /// 「保存しない」を選んだ時点から変わっていないか
-    private static func isDiscarded(_ document: OpenDocument, in discarded: [ObjectIdentifier: UInt64]) -> Bool {
+    static func isDiscarded(_ document: OpenDocument, in discarded: DiscardedRevisions) -> Bool {
         guard let text = document.textDocument, let revision = discarded[ObjectIdentifier(text)] else { return false }
         return text.contentRevision == revision
     }
@@ -466,8 +481,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             return true
         }
         closeFlowTask = Task { [weak self] in
-            guard let self, await self.reviewUnsavedChanges(summary: .closingWindow) else { return }
-            // close() は windowShouldClose を呼ばない
+            guard let self, await self.reviewUnsavedChanges(summary: .closingWindow).approved else { return }
+            // 最後の判定から await を挟まずに閉じる（確かめていない編集が入る隙間を作らない）。close() は windowShouldClose を呼ばない
             self.window?.close()
         }
         return false

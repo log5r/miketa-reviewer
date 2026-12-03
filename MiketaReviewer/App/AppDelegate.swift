@@ -109,8 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // 流れの最中にもう一度求められたら、二重に始めない。答えは動いている流れが返す
         guard terminationTask == nil else { return .terminateCancel }
+        windowManager.beginTerminationReview()
         terminationTask = Task { [terminationFlow] in
             let shouldTerminate = await terminationFlow.run()
+            // 最後の確かめ（run の中）からここまで await を挟まない（実行ループに戻らず、編集が入る隙間を作らない）
             terminationTask = nil
             sender.reply(toApplicationShouldTerminate: shouldTerminate)
         }
@@ -169,9 +171,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(clearRecentFolders(_:)):
             return !services.recentFolders.folderURLs.isEmpty
         case #selector(closeTabOrWindow(_:)):
-            let target = CloseCommandTarget(keyWindow: NSApp.keyWindow)
-            menuItem.title = target.menuItemTitle
-            return target.isEnabled
+            let closeWindowItem = menuItem.menu?.items.first { $0.action == #selector(NSWindow.performClose(_:)) }
+            return CloseCommandTarget(keyWindow: NSApp.keyWindow)
+                .apply(toCloseTabOrWindowItem: menuItem, closeWindowItem: closeWindowItem)
         default:
             return true
         }
@@ -241,16 +243,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: - 終了
 
-    /// 終了の流れの段階。未保存の確認（T12）の後、状態の保存の前に、エージェントの終了（フェーズ 3）を足す
+    /// 終了の流れの段階。未保存の確認（T12）の後、状態の保存の前に、エージェントの終了（フェーズ 3）を足す。
+    /// 終了を許す直前に、確かめていない未保存の変更がないかをもう一度見る（あれば確認からやり直す）
     private func makeTerminationFlow() -> TerminationFlow {
-        TerminationFlow(steps: [
-            TerminationFlow.reviewUnsavedChangesStep { [windowManager] in
-                await windowManager.reviewUnsavedChangesBeforeTermination()
-            },
-            TerminationFlow.savingStep { [windowManager] in
-                await windowManager.saveAllWorkspaceStates()
-            },
-        ])
+        TerminationFlow(
+            steps: [
+                TerminationFlow.reviewUnsavedChangesStep { [windowManager] in
+                    await windowManager.reviewUnsavedChangesBeforeTermination()
+                },
+                TerminationFlow.savingStep { [windowManager] in
+                    await windowManager.saveAllWorkspaceStates()
+                },
+            ],
+            isReadyToTerminate: { [windowManager] in
+                !windowManager.hasUnreviewedChangesBeforeTermination
+            }
+        )
     }
 }
 
@@ -283,6 +291,19 @@ enum CloseCommandTarget {
         case .tab: CloseCommandTitles.closeTab
         case .window, .none: CloseCommandTitles.closeWindow
         }
+    }
+
+    /// ⌘W の項目の名前を当て、⌘W が「ウインドウを閉じる」と読める間は ⇧⌘W の項目（同じ名前）を隠す（設計書 2.3）。
+    /// ⇧⌘W の項目は `allowsKeyEquivalentWhenHidden` なので、隠れていてもキーは効く。⌘W の項目が有効かを返す
+    func apply(toCloseTabOrWindowItem item: NSMenuItem, closeWindowItem: NSMenuItem?) -> Bool {
+        item.title = menuItemTitle
+        closeWindowItem?.isHidden = hidesCloseWindowItem
+        return isEnabled
+    }
+
+    /// ⇧⌘W の項目を隠すか（⌘W の項目が「ウインドウを閉じる」と読める）
+    var hidesCloseWindowItem: Bool {
+        if case .tab = self { false } else { true }
     }
 
     /// 有効か。ウィンドウは閉じるボタンを持つ（閉じられる）ときだけ。閉じる確認の最中のタブは閉じない

@@ -375,16 +375,22 @@ final class SaveAndCloseTests {
         try fixture.edit(await fixture.open("a.txt", in: first))
         try fixture.edit(await fixture.open("b.txt", in: second))
 
+        // 終了を求めるたびに、前の流れの「保存しない」を消してから確かめる（AppDelegate と同じ）
+        fixture.manager.beginTerminationReview()
         prompter.reviewAnswers = [.review]
         prompter.saveChangesAnswers = [.dontSave, .cancel]
         #expect(await fixture.manager.reviewUnsavedChangesBeforeTermination() == false)
 
+        fixture.manager.beginTerminationReview()
         prompter.reviewAnswers = [.cancel]
         #expect(await fixture.manager.reviewUnsavedChangesBeforeTermination() == false)
 
+        fixture.manager.beginTerminationReview()
         prompter.reviewAnswers = [.discard]
         #expect(await fixture.manager.reviewUnsavedChangesBeforeTermination())
+        #expect(!fixture.manager.hasUnreviewedChangesBeforeTermination)
         #expect(try fixture.diskText(of: "a.txt", in: first) == "a\n")
+        #expect(prompter.events.filter { if case .review = $0 { true } else { false } }.count == 3)
     }
 
     /// 保存に失敗したら終了しない
@@ -422,6 +428,96 @@ final class SaveAndCloseTests {
         #expect(prompter.events == [.saveChanges("a.txt")])
     }
 
+    // MARK: - 終了を許す直前の確かめ（設計書 2.2）
+
+    /// アプリと同じ段階の終了の流れ。状態の保存の段階で `duringStateSaving` を呼ぶ（確認の後の編集を模す）
+    private func makeTerminationFlow(duringStateSaving: @escaping @MainActor () -> Void) -> TerminationFlow {
+        let manager = fixture.manager
+        return TerminationFlow(
+            steps: [
+                TerminationFlow.reviewUnsavedChangesStep { await manager.reviewUnsavedChangesBeforeTermination() },
+                TerminationFlow.savingStep {
+                    duringStateSaving()
+                    await manager.saveAllWorkspaceStates()
+                },
+            ],
+            isReadyToTerminate: { !manager.hasUnreviewedChangesBeforeTermination }
+        )
+    }
+
+    /// 確認で「保存しない」を選んだ後、状態の保存を待つ間に編集されたら、終了を許さずに確認からやり直す
+    @Test(arguments: [UnsavedChangesDecision.cancel, .dontSave])
+    func editDuringStateSavingIsReviewedBeforeTerminating(secondAnswer: UnsavedChangesDecision) async throws {
+        defer { await fixture.tearDown() }
+        let controller = try await fixture.openWorkspace("Project", texts: ["a.txt": "a\n"])
+        let document = await fixture.open("a.txt", in: controller)
+        try fixture.edit(document)
+        prompter.saveChangesAnswers = [.dontSave, secondAnswer]
+        var edits = 0
+        let flow = makeTerminationFlow {
+            guard edits == 0 else { return }
+            edits += 1
+            document.textDocument?.buffer.replaceCharacters(in: 0..<0, with: "y")
+        }
+        fixture.manager.beginTerminationReview()
+
+        let terminates = await flow.run()
+
+        #expect(terminates == (secondAnswer == .dontSave))
+        #expect(prompter.events == [.saveChanges("a.txt"), .saveChanges("a.txt")])
+    }
+
+    /// 2 つ以上のときの「変更内容を破棄」の後に、1 つだけ編集されたら、その文書だけを尋ね直す
+    @Test func editAfterDiscardingAllIsReviewedAgain() async throws {
+        defer { await fixture.tearDown() }
+        let controller = try await fixture.openWorkspace("Project", texts: ["a.txt": "a\n", "b.txt": "b\n"])
+        let a = await fixture.open("a.txt", in: controller)
+        let b = await fixture.open("b.txt", in: controller)
+        try fixture.edit(a)
+        try fixture.edit(b)
+        prompter.reviewAnswers = [.discard]
+        prompter.saveChangesAnswers = [.save]
+        var edits = 0
+        let flow = makeTerminationFlow {
+            guard edits == 0 else { return }
+            edits += 1
+            b.textDocument?.buffer.replaceCharacters(in: 0..<0, with: "y")
+        }
+        fixture.manager.beginTerminationReview()
+
+        #expect(await flow.run())
+
+        #expect(prompter.events == [.review(count: 2, reason: .quitting, onWindow: false), .saveChanges("b.txt")])
+        #expect(try fixture.diskText(of: "b.txt", in: controller) == "yxb\n")
+        #expect(try fixture.diskText(of: "a.txt", in: controller) == "a\n")
+    }
+
+    /// 最後の確かめは、「保存しない」を選んだ後に変わっていない文書を数えない。終了の流れを始め直すと、また数える
+    @Test func readinessCheckCountsOnlyUnreviewedChanges() async throws {
+        defer { await fixture.tearDown() }
+        let controller = try await fixture.openWorkspace("Project", texts: ["a.txt": "a\n"])
+        let document = await fixture.open("a.txt", in: controller)
+        let manager = fixture.manager
+        manager.beginTerminationReview()
+        #expect(!manager.hasUnreviewedChangesBeforeTermination)
+        try fixture.edit(document)
+        #expect(manager.hasUnreviewedChangesBeforeTermination)
+
+        prompter.saveChangesAnswers = [.dontSave]
+        #expect(await manager.reviewUnsavedChangesBeforeTermination())
+        #expect(!manager.hasUnreviewedChangesBeforeTermination)
+
+        document.textDocument?.buffer.replaceCharacters(in: 0..<0, with: "y")
+        #expect(manager.hasUnreviewedChangesBeforeTermination)
+
+        prompter.saveChangesAnswers = [.dontSave]
+        #expect(await manager.reviewUnsavedChangesBeforeTermination())
+        #expect(!manager.hasUnreviewedChangesBeforeTermination)
+        // 新しい終了の流れでは、前の「保存しない」を引き継がない
+        manager.beginTerminationReview()
+        #expect(manager.hasUnreviewedChangesBeforeTermination)
+    }
+
     // MARK: - ⌘W の対象（設計書 2.3）
 
     @Test func commandWClosesTheSelectedTabOrTheWindow() async throws {
@@ -438,6 +534,12 @@ final class SaveAndCloseTests {
         #expect(target === window)
         #expect(empty.menuItemTitle == CloseCommandTitles.closeWindow)
         #expect(empty.isEnabled)
+        // ⌘W が「ウインドウを閉じる」の間は、⇧⌘W の項目（同じ名前）を隠す
+        let closeTabItem = NSMenuItem(title: "", action: #selector(AppDelegate.closeTabOrWindow(_:)), keyEquivalent: "w")
+        let closeWindowItem = NSMenuItem(title: CloseCommandTitles.closeWindow, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        #expect(empty.apply(toCloseTabOrWindowItem: closeTabItem, closeWindowItem: closeWindowItem))
+        #expect(closeTabItem.title == CloseCommandTitles.closeWindow)
+        #expect(closeWindowItem.isHidden)
 
         // タブがあれば選択中のタブを閉じる
         await fixture.open("a.txt", in: controller)
@@ -449,6 +551,10 @@ final class SaveAndCloseTests {
         #expect(tabController === controller)
         #expect(withTab.menuItemTitle == CloseCommandTitles.closeTab)
         #expect(withTab.isEnabled)
+        // タブがあれば「ウインドウを閉じる ⇧⌘W」と「タブを閉じる ⌘W」の 2 つを出す
+        #expect(withTab.apply(toCloseTabOrWindowItem: closeTabItem, closeWindowItem: closeWindowItem))
+        #expect(closeTabItem.title == CloseCommandTitles.closeTab)
+        #expect(!closeWindowItem.isHidden)
     }
 
     /// ワークスペースでないウィンドウ（ウェルカムなど）では「ウインドウを閉じる」。閉じられないウィンドウとキーウィンドウがないときは無効
@@ -466,5 +572,7 @@ final class SaveAndCloseTests {
         let none = CloseCommandTarget(keyWindow: nil)
         #expect(!none.isEnabled)
         #expect(none.menuItemTitle == CloseCommandTitles.closeWindow)
+        #expect(none.hidesCloseWindowItem)
+        #expect(target.hidesCloseWindowItem)
     }
 }

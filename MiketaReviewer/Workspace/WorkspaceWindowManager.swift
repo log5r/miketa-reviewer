@@ -145,32 +145,57 @@ final class WorkspaceWindowManager {
         }
     }
 
+    /// 1 回の終了の流れの間に「保存しない」「変更内容を破棄」を選んだ文書の版（流れのやり直しで尋ね直さない）
+    private var terminationDiscards: WorkspaceWindowController.DiscardedRevisions = [:]
+
+    /// 終了の流れを始める（`applicationShouldTerminate`）。前の流れで「保存しない」を選んだ記録を消す
+    func beginTerminationReview() {
+        terminationDiscards = [:]
+    }
+
+    /// 終了を許す直前の確かめ（`TerminationFlow.isReadyToTerminate`）。確かめていない未保存の文書か、進行中の保存がある。
+    /// 確認の後の段階（状態の保存など）の間に編集されたら真になり、終了の流れは確認からやり直す
+    var hasUnreviewedChangesBeforeTermination: Bool {
+        windowControllers.contains { controller in
+            controller.session.documents.documents.contains(where: \.isSaving)
+                || !controller.unreviewedUnsavedDocuments(excluding: terminationDiscards).isEmpty
+        }
+    }
+
     /// 終了の前の未保存の確認（終了の段階 `review-unsaved-changes`。T12、設計書 2.2）。終了してよければ true。
     ///
     /// すべてのウィンドウの保存を待って未保存の文書を数える。0 なら確かめない。1 つならそのウィンドウを前に出して文書 1 つの確認、
     /// 2 つ以上ならアプリのモーダルで「変更内容を確認…」の確認を出し、確認するならウィンドウを開いた順に前に出して確かめる。
-    /// キャンセルと保存の失敗で終了をやめる。閉じる確認の最中なら、確認を重ねずに終了をやめる
+    /// キャンセルと保存の失敗で終了をやめる。閉じる確認の最中なら、確認を重ねずに終了をやめる。
+    /// この流れの中で「保存しない」を選び、その後に変わっていない文書は数えない（流れのやり直しで尋ね直さない）
     func reviewUnsavedChangesBeforeTermination() async -> Bool {
         guard !windowControllers.contains(where: \.isClosingWithReview) else { return false }
         for controller in windowControllers {
             await controller.session.documents.waitForPendingSaves()
         }
         let controllers = windowControllers
-        let count = controllers.reduce(0) { $0 + $1.session.documents.documentsWithUnsavedChanges.count }
-        guard count > 0 else { return true }
-        if count >= 2 {
-            switch await unsavedChangesPrompter.askToReviewChanges(count: count, reason: .quitting, on: nil) {
+        let unsaved = controllers.flatMap { $0.unreviewedUnsavedDocuments(excluding: terminationDiscards) }
+        guard !unsaved.isEmpty else { return true }
+        if unsaved.count >= 2 {
+            // 尋ねる前の版を、「変更内容を破棄」を選んだ時点の版とする（アプリのモーダルの間は編集できない）
+            let marks = unsaved.reduce(into: WorkspaceWindowController.DiscardedRevisions()) {
+                $0.merge(WorkspaceWindowController.revisionMark(of: $1)) { $1 }
+            }
+            switch await unsavedChangesPrompter.askToReviewChanges(count: unsaved.count, reason: .quitting, on: nil) {
             case .cancel:
                 return false
             case .discard:
+                terminationDiscards.merge(marks) { $1 }
                 return true
             case .review:
                 break
             }
         }
-        for controller in controllers where controller.hasUnsavedDocuments {
+        for controller in controllers where !controller.unreviewedUnsavedDocuments(excluding: terminationDiscards).isEmpty {
             presentWindow(controller)
-            guard await controller.reviewUnsavedChanges(summary: nil) else { return false }
+            let review = await controller.reviewUnsavedChanges(summary: nil, discarded: terminationDiscards)
+            terminationDiscards.merge(review.discarded) { $1 }
+            guard review.approved else { return false }
         }
         return true
     }

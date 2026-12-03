@@ -141,11 +141,14 @@ struct MainMenuBuilder {
         )
         menu.addItem(.separator())
         // 閉じると保存（T12。仕様 ED-01、設計書 2.3）。Xcode と同じ順に並べる。
-        // ⇧⌘W はキーウィンドウを閉じる。ワークスペースのウィンドウは windowShouldClose で未保存を確かめる
-        menu.addItem(
-            title: CloseCommandTitles.closeWindow,
-            action: #selector(NSWindow.performClose(_:)), key: "w", modifiers: [.command, .shift]
+        // ⇧⌘W はキーウィンドウを閉じる。ワークスペースのウィンドウは windowShouldClose で未保存を確かめる。
+        // ⌘W の項目が「ウインドウを閉じる」と読める間は隠し（AppDelegate の検証）、キーは効いたままにする
+        let closeWindow = NSMenuItem(
+            title: CloseCommandTitles.closeWindow, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"
         )
+        closeWindow.keyEquivalentModifierMask = [.command, .shift]
+        closeWindow.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(closeWindow)
         // ⌘W は選択中のタブを閉じ、タブがなければウィンドウを閉じる。受け手は AppDelegate で、項目名は状態に合わせて変わる
         menu.addItem(
             title: CloseCommandTitles.closeTab,

@@ -69,6 +69,8 @@ struct MainMenuBuilderTests {
         #expect(closeWindow.title == CloseCommandTitles.closeWindow)
         #expect(closeWindow.keyEquivalent == "w")
         #expect(closeWindow.keyEquivalentModifierMask == [.command, .shift])
+        // ⌘W の項目が「ウインドウを閉じる」の間は隠すが、⇧⌘W は効いたままにする
+        #expect(closeWindow.allowsKeyEquivalentWhenHidden)
         let closeTab = try #require(item(in: fileMenu, action: #selector(AppDelegate.closeTabOrWindow(_:))))
         #expect(closeTab.title == CloseCommandTitles.closeTab)
         #expect(closeTab.keyEquivalent == "w")
