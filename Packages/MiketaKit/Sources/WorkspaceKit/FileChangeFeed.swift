@@ -100,15 +100,17 @@ actor ChangeFeedEngine<C: Clock<Duration>> {
         }
     }
 
-    /// 期限の来た系統を流す。両方なら `.repository` を先にする。期限は記録の早い系統のほうが先に来るので、
-    /// 作業ツリーの変化が流れた時点で、それより前に記録した `.repository` は流れ終わっている（設計 3.5）
+    /// 期限の来た系統を流す。作業ツリーの変化を流すときは、保留中の `.repository` を期限が来ていなくても先に流す。
+    /// 系統ごとの期限だけでは、作業ツリーの変化が続くと上限で先に期限が来て、順序が逆転しうる。こうすると、作業ツリーの
+    /// 変化が流れた時点で、それより前に記録した `.repository` は流れ終わっている（設計 3.5）
     private func flush(force: Bool) {
         let now = clock.now
-        if repositorySchedule.isPending, force || repositorySchedule.isDue(at: now) {
+        let flushesWorkTree = workTreeSchedule.isPending && (force || workTreeSchedule.isDue(at: now))
+        if repositorySchedule.isPending, force || flushesWorkTree || repositorySchedule.isDue(at: now) {
             output.yield(.repository)
             repositorySchedule.reset()
         }
-        if workTreeSchedule.isPending, force || workTreeSchedule.isDue(at: now) {
+        if flushesWorkTree {
             if !workTree.isEmpty { output.yield(.workTree(workTree)) }
             workTree = WorkspaceChangeSet()
             workTreeSchedule.reset()

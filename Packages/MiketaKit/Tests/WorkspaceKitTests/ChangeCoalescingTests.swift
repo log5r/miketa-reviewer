@@ -94,6 +94,32 @@ struct ChangeFeedEngineTests {
         #expect(await output.next() == nil)
     }
 
+    /// 作業ツリーの変化が続いて上限で先に期限が来ても、それより前に記録した .repository を先に流す（設計 3.5）。
+    /// 系統ごとの期限だけなら、作業ツリーは 500 ms、.repository は 550 ms で、順序が逆転する
+    @Test(.timeLimit(.minutes(1))) func flushesPendingRepositoryBeforeWorkTreeAtMaximumDelay() async {
+        let (clock, engine, stream) = makeEngine()
+        var output = stream.makeAsyncIterator()
+
+        for index in 0...5 {                        // 0 ms から 80 ms ごとに 400 ms まで
+            await engine.receive([item("file\(index).txt")])
+            await clock.waitForSleepers()
+            clock.advance(by: .milliseconds(index < 5 ? 80 : 50))
+        }
+        await engine.receive([item(".git/HEAD")])   // 450 ms
+        await clock.waitForSleepers()
+        clock.advance(by: .milliseconds(30))
+        await engine.receive([item("marker.txt")])  // 480 ms
+        await clock.waitForSleepers()
+        clock.advance(by: .milliseconds(20))        // 500 ms で作業ツリーの上限が来る
+
+        #expect(await output.next() == .repository)
+        let expected = WorkspaceChangeSet((0...5).map { item("file\($0).txt") } + [item("marker.txt")])
+        #expect(await output.next() == .workTree(expected))
+        #expect(clock.now == ManualClock.Instant(offset: .milliseconds(500)))
+        await engine.finish()
+        #expect(await output.next() == nil)         // .repository は 1 回だけ
+    }
+
     @Test func ignoredEventsAloneProduceNothing() async {
         let (_, engine, stream) = makeEngine()
         var output = stream.makeAsyncIterator()
