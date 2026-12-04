@@ -28,7 +28,7 @@
 | T42 | 同上（T42 で足したのは `DiffViewTests` の 24 本（引数つきを 1 本と数える。レビューの指摘で 2 本足した）と、`WorkspaceWindowLayoutTests` のツールバーの並びの更新） | 同上 | アプリのビルドと `build-for-testing` は通った。行モデル（並び、展開、詰め行）は T29 の `DiffCore` のテストで、この機械で通っている。画面外のビューで確かめるテスト（行の数、展開でセルが残る、切り替えで見ていた行が残る、横スクロールの範囲）は CI で初めて走る。手で確かめる項目は T43 で差分のタブに載せた後に行う（計画の T42） |
 | T43 | 同上（T43 で足したのは `DiffTabTests` の 14 本と、`ChangesNavigatorTests` の差分を開く 1 本） | 同上 | アプリのビルドと `build-for-testing` は通った。比較対象ごとの内容の取得、DF-17 の振り分け、注記、計算し直しと古い計算の破棄、タブの一覧の操作、保存と復元は `WorkspaceKit` の `DiffTabTests`（31 本。レビューの指摘で LFS のポインタとシンボリックリンクの 4 本を足した）に置き、この機械で通った。アプリのテストは偽の受け手（`FakeDiffLoader`）で結果を渡す |
 | T44 | 同上（T44 で足したのは `DiffDecorationsTests` の 15 本と、`DiffTabTests` の名前の変更の 1 本。レビューの指摘で 4 本足した） | 同上 | アプリのビルドと `build-for-testing` は通った。テストの期待値のうち、行内差分の範囲（T28 の `InlineDiffer`）と Swift のハイライトの区間（`SyntaxHighlighter`）は、パッケージの一時的なテストで同じ入力を流して確かめた。見えている行の飾りを差分ビューのセルに付けるところと、外観での色の解決は CI で初めて走る |
-| T45 | 同上（T45 で足したのは `DiffNavigationViewTests` の 15 本、`DiffTabTests` の変更を見せる 1 本、`ChangesNavigatorTests` の行を選ぶ 1 本） | 同上 | アプリのビルドと `build-for-testing` は通った。変更の移動の基準、コピーする文字、検索の文字列の区間、次・前のファイルの並びは、`DiffCore` と `WorkspaceKit` のテスト（`DiffNavigationTests` の 9 本、`ChangeListTests` の 2 本）でこの機械でも確かめた。マウスでの文字の選択（ドラッグの追跡）はユニットテストにない（手で確かめる） |
+| T45 | 同上（T45 で足したのは `DiffNavigationViewTests` の 16 本（レビューの指摘で 1 本足した）、`DiffTabTests` の変更を見せる 1 本、`ChangesNavigatorTests` の行を選ぶ 1 本） | 同上 | アプリのビルドと `build-for-testing` は通った。変更の移動の基準、コピーする文字、検索の文字列の区間、次・前のファイルの並びは、`DiffCore` と `WorkspaceKit` のテスト（`DiffNavigationTests` の 9 本、`ChangeListTests` の 2 本）でこの機械でも確かめた。マウスでの文字の選択（ドラッグの追跡）はユニットテストにない（手で確かめる） |
 
 ## UI テスト
 

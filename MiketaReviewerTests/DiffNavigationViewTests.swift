@@ -191,6 +191,25 @@ struct DiffNavigationViewTests {
         #expect(fixture.controller.textSelection == nil)
     }
 
+    /// 上の折りたたみを展開して行が挿入されても、読み直されずに残ったセルは、選択を描く行の番号を表に尋ねる
+    @Test func retainedCellsUseTheirCurrentRowAfterExpanding() async throws {
+        let fixture = Fixture(try await Self.longChange(), size: NSSize(width: 800, height: 900))
+        defer { fixture.close() }
+        let first = try #require(fixture.rows.changeRows.first)
+        let cell = try #require(fixture.controller.lineCell(atRow: first.lowerBound))
+        #expect(cell.currentRow == first.lowerBound)
+        let gap = try #require(fixture.rows.rows.compactMap { row -> DiffGap? in
+            if case .collapsed(let gap) = row, gap.region == 0 { gap } else { nil }
+        }.first)
+        fixture.controller.expand(gap, .up)
+        let moved = try #require(fixture.rows.changeRows.first).lowerBound
+        #expect(moved > first.lowerBound)
+        for row in fixture.controller.visibleRowRange ?? 0..<0 {
+            guard let visible = fixture.controller.lineCell(atRow: row) else { continue }
+            #expect(visible.currentRow == row)
+        }
+    }
+
     /// 本文の欄の点は文字の位置になる。行番号と記号の欄、詰め行は本文の欄でない
     @Test func pointsInTheTextAreaMapToOffsets() async throws {
         let fixture = Fixture(try await Self.smallChange())

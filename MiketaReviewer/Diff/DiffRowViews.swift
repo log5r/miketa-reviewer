@@ -199,7 +199,7 @@ struct DiffLineSide: Equatable {
 final class DiffLineCellView: NSTableCellView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("DiffLineCell")
     weak var context: DiffRenderContext?
-    /// 表の行の番号（文字の選択を描く）
+    /// 設定したときの表の行の番号。展開で上に行が挿入されても読み直されないセルがあるので、描くときは `currentRow` を使う
     private(set) var row = -1
     /// 並列は左右、インラインは `left` だけ
     private(set) var left: DiffLineSide?
@@ -226,6 +226,19 @@ final class DiffLineCellView: NSTableCellView {
         self.context = context
         setAccessibilityLabel(accessibilityLabel)
         needsDisplay = true
+    }
+
+    /// 表の今の行の番号（文字の選択を描く。T45）。表に載っていなければ設定したときの番号
+    var currentRow: Int {
+        var view = superview
+        while let current = view, !(current is NSTableView) {
+            view = current.superview
+        }
+        if let table = view as? NSTableView {
+            let index = table.row(for: self)
+            if index >= 0 { return index }
+        }
+        return row
     }
 
     /// 列に出している片側（詰め行は本文がないので nil）
@@ -331,7 +344,7 @@ final class DiffLineCellView: NSTableCellView {
     /// 文字の選択（T45）。本文の下に塗る。改行まで選んだ行は列の右端まで塗る
     private func drawSelection(_ side: DiffLineSide, column: DiffColumn, context: DiffRenderContext) {
         guard let selection = context.textSelection, selection.column == column,
-              let selected = selection.range(inRow: row, length: side.text.utf16.count) else { return }
+              let selected = selection.range(inRow: currentRow, length: side.text.utf16.count) else { return }
         let area = context.textArea(column, in: bounds)
         let origin = context.textOrigin(column, in: bounds)
         let minX = origin + context.x(ofOffset: selected.range.lowerBound, in: side.text)
