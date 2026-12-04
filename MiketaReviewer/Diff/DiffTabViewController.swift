@@ -1,5 +1,6 @@
 import AppKit
 import DiffCore
+import SyntaxKit
 import WorkspaceKit
 
 /// 中央のタブの中身（エディタか差分）。`EditorTabsViewController` が文書の同一性で突き合わせる（T43）
@@ -228,13 +229,20 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     private func showDiff(_ content: DiffViewContent) {
         loadingView = nil
         noticeView = nil
+        // 名前の変更（`OpenDocuments.relocate(for:)`）で拡張子が変わったら、言語を決め直す
+        let language = LanguageRegistry.language(forFileName: document.path.name)
         if let diffViewController {
+            diffViewController.language = language
             if appliedDiff != content.diff {
                 diffViewController.update(content: content)
             }
             setContent(diffViewController.view)
         } else {
-            let controller = DiffViewController(content: content, style: EditorTextStyle(settings: settings.editorSnapshot))
+            let controller = DiffViewController(
+                content: content,
+                style: EditorTextStyle(settings: settings.editorSnapshot),
+                language: language
+            )
             addChild(controller)
             diffViewController = controller
             setContent(controller.view)

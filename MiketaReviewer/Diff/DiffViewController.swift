@@ -1,11 +1,12 @@
 import AppKit
 import DiffCore
+import SyntaxKit
 
 /// 差分ビュー（T42。設計書 8.2。仕様 DF-01、DF-04、DF-05、DF-07、NFR-02、NFR-09）。
 ///
 /// 行モデル（`DiffRowBuilder`）を、1 列の view-based の `NSTableView` で描く。並列表示の左右は行のセルの中で半分ずつに描く。
 /// 本文は折り返さず、表の下の横のスクローラと横向きのスクロールで、左右の本文を同じ量だけずらす（計画 2 の K13）。
-/// 中央のタブに載せるのは T43
+/// 中央のタブに載せるのは T43。シンタックスハイライトと行内差分の強調（T44）は `DiffDecorations` が見えている行の分だけ求める
 final class DiffViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuItemValidation, NSToolbarItemValidation {
     static let tableAccessibilityIdentifier = "diff-table"
 
@@ -24,15 +25,50 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     /// もっとも長い行の幅（ポイント）
     private var widestTextWidth: CGFloat
     private var displayOptionsObserver: (any NSObjectProtocol)?
+    private var boundsObserver: (any NSObjectProtocol)?
+    /// 言語（ファイル名から決める。nil ならハイライトしない）。名前の変更で変わったら、飾りを作り直す
+    var language: LanguageID? {
+        didSet {
+            guard language != oldValue else { return }
+            rebuildDecorations()
+        }
+    }
+    private let highlighter: any SyntaxHighlighting
+    private let inlineDiffer: DiffDecorations.InlineDiffing
+    /// 行の飾り（T44）。内容を置き換えると作り直す
+    private(set) var decorations: DiffDecorations
+
+    /// 行内差分の粒度（設定は T52）
+    var inlineGranularity: InlineGranularity {
+        get { decorations.inlineOptions.granularity }
+        set { decorations.inlineOptions.granularity = newValue }
+    }
 
     var layout: DiffLayout {
         get { renderContext.layout }
         set { setLayout(newValue) }
     }
 
-    init(content: DiffViewContent, layout: DiffLayout = .sideBySide, context: Int = 3, style: EditorTextStyle) {
+    init(
+        content: DiffViewContent,
+        layout: DiffLayout = .sideBySide,
+        context: Int = 3,
+        style: EditorTextStyle,
+        language: LanguageID? = nil,
+        inlineOptions: InlineDiffOptions = .init(),
+        highlighter: any SyntaxHighlighting = SyntaxHighlighter(),
+        inlineDiffer: @escaping DiffDecorations.InlineDiffing = { old, new, options in
+            try await InlineDiffer.diff(old: old, new: new, options: options)
+        }
+    ) {
         self.content = content
         contextLineCount = context
+        self.language = language
+        self.highlighter = highlighter
+        self.inlineDiffer = inlineDiffer
+        decorations = DiffDecorations(
+            content: content, language: language, inlineOptions: inlineOptions, highlighter: highlighter, inlineDiffer: inlineDiffer
+        )
         rows = DiffRowBuilder.rows(for: content.diff, layout: layout, context: context)
         renderContext = DiffRenderContext(
             layout: layout,
@@ -53,6 +89,10 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         if let displayOptionsObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(displayOptionsObserver)
         }
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+        }
+        decorations.cancel()
     }
 
     override func loadView() {
@@ -116,11 +156,79 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.displayOptionsDidChange(.current) }
         }
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.requestVisibleDecorations() }
+        }
+        observeDecorations()
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
         updateHorizontalScroller()
+        requestVisibleDecorations()
+    }
+
+    // MARK: - 行の飾り（T44）
+
+    private func observeDecorations() {
+        decorations.onChange = { [weak self] old, new in
+            self?.decorationsDidChange(old: old, new: new)
+        }
+    }
+
+    /// 今の内容と言語で飾りを作り直す（行内差分の求め方は引き継ぐ）
+    private func replaceDecorations() {
+        let options = decorations.inlineOptions
+        decorations.cancel()
+        decorations = DiffDecorations(
+            content: content, language: language, inlineOptions: options, highlighter: highlighter, inlineDiffer: inlineDiffer
+        )
+        if isViewLoaded {
+            observeDecorations()
+        }
+    }
+
+    /// 言語が変わった。飾りを作り直し、見えている行を描き直してから求め直す
+    private func rebuildDecorations() {
+        replaceDecorations()
+        guard isViewLoaded else { return }
+        let visible = tableView.rows(in: tableView.visibleRect)
+        if visible.length > 0 {
+            tableView.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<min(visible.location + visible.length, rows.rows.count)), columnIndexes: IndexSet(integer: 0))
+        }
+        requestVisibleDecorations()
+    }
+
+    /// 見えている行の範囲を飾りに渡す（スクロール、大きさの変化、展開、レイアウトの切り替え、内容の置き換えの後）
+    func requestVisibleDecorations() {
+        guard isViewLoaded else { return }
+        let visible = tableView.rows(in: tableView.visibleRect)
+        guard visible.length > 0 else { return }
+        let end = min(visible.location + visible.length, rows.rows.count)
+        guard visible.location < end else { return }
+        let lines = DiffDecorations.visibleLines(of: rows.rows[visible.location..<end])
+        decorations.requestVisible(old: lines.old, new: lines.new)
+    }
+
+    /// 飾りが届いた行のうち、見えている行を読み直す
+    private func decorationsDidChange(old: IndexSet, new: IndexSet) {
+        guard isViewLoaded else { return }
+        let visible = tableView.rows(in: tableView.visibleRect)
+        guard visible.length > 0 else { return }
+        let end = min(visible.location + visible.length, rows.rows.count)
+        var affected = IndexSet()
+        for index in visible.location..<max(end, visible.location) {
+            let lines = Self.lines(of: rows.rows[index])
+            if lines.old.map(old.contains) == true || lines.new.map(new.contains) == true {
+                affected.insert(index)
+            }
+        }
+        if !affected.isEmpty {
+            tableView.reloadData(forRowIndexes: affected, columnIndexes: IndexSet(integer: 0))
+        }
     }
 
     // MARK: - 表示の設定（DF-07）
@@ -209,6 +317,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     func expand(_ gap: DiffGap, _ direction: DiffExpansionDirection) {
         expansions.expand(gap, direction)
         apply(DiffRowBuilder.rows(for: content.diff, layout: layout, context: contextLineCount, expansions: expansions))
+        requestVisibleDecorations()
     }
 
     /// 新しい行を差で当てる。識別子が同じで内容の変わった行（折りたたみ、ハンク見出し）は、その行だけ読み直す
@@ -248,6 +357,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         let anchor = isViewLoaded ? visibleAnchor() : nil
         content = newContent
         expansions = DiffExpansions()
+        replaceDecorations()
         widestTextWidth = Self.widestTextWidth(of: newContent, style: renderContext.style)
         renderContext.update(lineCount: max(newContent.oldLines.count, newContent.newLines.count))
         rows = DiffRowBuilder.rows(for: newContent.diff, layout: layout, context: contextLineCount, expansions: expansions)
@@ -257,6 +367,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         if let anchor {
             restore(anchor)
         }
+        requestVisibleDecorations()
     }
 
     // MARK: - レイアウトの切り替え（DF-01）
@@ -272,6 +383,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         if let anchor {
             restore(anchor)
         }
+        requestVisibleDecorations()
     }
 
     /// 見えている先頭の行の行番号と、見える範囲の上端からのずれ
@@ -404,28 +516,35 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         )
     }
 
-    /// 行の片側（並列）か全体（インライン。`left` だけ）
+    /// 行の片側（並列）か全体（インライン。`left` だけ）。ハイライトと行内差分の強調は、求め終えていれば付ける
     func sides(of row: DiffRow) -> (DiffLineSide?, DiffLineSide?) {
-        switch row {
-        case .context(let old, let new):
-            let text = content.newLines[new]
-            if layout == .inline {
-                return (DiffLineSide(kind: .context, oldNumber: old, newNumber: new, text: text), nil)
-            }
-            return (
-                DiffLineSide(kind: .context, oldNumber: old, newNumber: new, text: content.oldLines[old]),
-                DiffLineSide(kind: .context, oldNumber: old, newNumber: new, text: text)
+        func old(_ kind: DiffPresentation.LineKind, _ line: Int, newNumber: Int? = nil) -> DiffLineSide {
+            DiffLineSide(
+                kind: kind, oldNumber: line, newNumber: newNumber, text: content.oldLines[line],
+                highlights: decorations.highlights(.old, line: line),
+                changes: kind == .context ? nil : decorations.inlineChanges(.old, line: line)
             )
-        case .removed(let old):
-            return (DiffLineSide(kind: .removed, oldNumber: old, newNumber: nil, text: content.oldLines[old]), nil)
-        case .added(let new):
-            return (DiffLineSide(kind: .added, oldNumber: nil, newNumber: new, text: content.newLines[new]), nil)
-        case .pair(let old, let new):
-            let left = old.map { DiffLineSide(kind: .removed, oldNumber: $0, newNumber: nil, text: content.oldLines[$0]) }
-                ?? DiffLineSide(kind: .filler, oldNumber: nil, newNumber: nil, text: "")
-            let right = new.map { DiffLineSide(kind: .added, oldNumber: nil, newNumber: $0, text: content.newLines[$0]) }
-                ?? DiffLineSide(kind: .filler, oldNumber: nil, newNumber: nil, text: "")
-            return (left, right)
+        }
+        func new(_ kind: DiffPresentation.LineKind, _ line: Int, oldNumber: Int? = nil) -> DiffLineSide {
+            DiffLineSide(
+                kind: kind, oldNumber: oldNumber, newNumber: line, text: content.newLines[line],
+                highlights: decorations.highlights(.new, line: line),
+                changes: kind == .context ? nil : decorations.inlineChanges(.new, line: line)
+            )
+        }
+        let filler = DiffLineSide(kind: .filler, oldNumber: nil, newNumber: nil, text: "")
+        switch row {
+        case .context(let oldLine, let newLine):
+            if layout == .inline {
+                return (new(.context, newLine, oldNumber: oldLine), nil)
+            }
+            return (old(.context, oldLine, newNumber: newLine), new(.context, newLine, oldNumber: oldLine))
+        case .removed(let line):
+            return (old(.removed, line), nil)
+        case .added(let line):
+            return (new(.added, line), nil)
+        case .pair(let oldLine, let newLine):
+            return (oldLine.map { old(.removed, $0) } ?? filler, newLine.map { new(.added, $0) } ?? filler)
         case .fileHeader, .collapsed, .hunkHeader:
             return (nil, nil)
         }
