@@ -56,6 +56,68 @@
         }
       }
     },
+    "%@. %@" : {
+      "comment" : "VoiceOver label of a side-by-side diff row that has a removed line and an added line. The arguments are the labels of the two sides",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@。%2$@"
+          }
+        }
+      }
+    },
+    "%lld unchanged lines hidden" : {
+      "comment" : "Collapsed row in a diff. The argument is the number of hidden lines",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld unchanged line hidden"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld unchanged lines hidden"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更のない %lld 行を折りたたみ"
+          }
+        }
+      }
+    },
+    ", No Newline at End" : {
+      "comment" : "Appended to the VoiceOver label of a diff line that has no line break at the end of the file. Starts with a comma",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "、改行なし"
+          }
+        }
+      }
+    },
+    "Added, line %@: %@" : {
+      "comment" : "VoiceOver label of an added line in a diff. The arguments are the line number and the text",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追加、行 %1$@: %2$@"
+          }
+        }
+      }
+    },
     "Also used as the number of spaces the Tab key inserts in files whose indentation can’t be detected." : {
       "comment" : "Explanation below the tab width field in Settings",
       "localizations" : {
@@ -144,6 +206,28 @@
         }
       }
     },
+    "Diff" : {
+      "comment" : "Accessibility label of the table that shows a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分"
+          }
+        }
+      }
+    },
+    "Diff Layout" : {
+      "comment" : "Toolbar item that switches the diff between side-by-side and inline",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分のレイアウト"
+          }
+        }
+      }
+    },
     "Enter a line number from 1 to %lld." : {
       "comment" : "Explanation below the field in the Jump to Line sheet. The argument is the number of lines in the document",
       "localizations" : {
@@ -151,6 +235,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1〜%lld の行番号を入力してください。"
+          }
+        }
+      }
+    },
+    "Expand All" : {
+      "comment" : "Button in a collapsed diff row that shows all hidden unchanged lines",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべて展開"
+          }
+        }
+      }
+    },
+    "Expand Down" : {
+      "comment" : "Button in a collapsed diff row that shows more unchanged lines below the previous hunk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下へ展開"
+          }
+        }
+      }
+    },
+    "Expand Up" : {
+      "comment" : "Button in a collapsed diff row that shows more unchanged lines above the next hunk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上へ展開"
           }
         }
       }
@@ -228,6 +345,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "一般"
+          }
+        }
+      }
+    },
+    "Horizontal Position" : {
+      "comment" : "Accessibility label of the horizontal scroller under a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "横の位置"
+          }
+        }
+      }
+    },
+    "Hunk, %@" : {
+      "comment" : "VoiceOver label of a hunk header row in a diff. The argument is the header such as @@ -1,7 +1,8 @@",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハンク、%@"
           }
         }
       }
@@ -419,6 +558,17 @@
         }
       }
     },
+    "Removed, line %@: %@" : {
+      "comment" : "VoiceOver label of a removed line in a diff. The arguments are the line number and the text",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除、行 %1$@: %2$@"
+          }
+        }
+      }
+    },
     "Revoke Folder Trust…" : {
       "comment" : "File menu item that revokes trust in the folder and returns to Restricted Mode",
       "localizations" : {
@@ -503,6 +653,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SF Mono"
+          }
+        }
+      }
+    },
+    "Show Diff Inline" : {
+      "comment" : "View menu item that switches the diff to the inline layout",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分をインラインで表示"
+          }
+        }
+      }
+    },
+    "Show Diff Side by Side" : {
+      "comment" : "View menu item that switches the diff to the side-by-side layout",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分を並べて表示"
           }
         }
       }
@@ -613,6 +785,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このファイルはディスク上で変更されています。エディタには保存していない変更があります。"
+          }
+        }
+      }
+    },
+    "Unchanged, line %@: %@" : {
+      "comment" : "VoiceOver label of an unchanged line in a diff. The arguments are the line number and the text",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更なし、行 %1$@: %2$@"
+          }
+        }
+      }
+    },
+    "Unchanged, old line %@, new line %@: %@" : {
+      "comment" : "VoiceOver label of an unchanged line whose line numbers differ between the two sides. The arguments are the old and new line numbers and the text",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更なし、旧 %1$@、新 %2$@: %3$@"
           }
         }
       }
