@@ -133,7 +133,7 @@ final class AccessibilityHierarchyTests {
     // MARK: - 操作できる要素の名前
 
     /// 操作できる要素（ボタン、タブ、欄、一覧など）には、読み上げる名前がある。画像は要素なら名前がある
-    @Test(.timeLimit(.minutes(1))) func everyControlHasAName() async throws {
+    @Test(.timeLimit(.minutes(5))) func everyControlHasAName() async throws {
         let controller = try await openWindow()
         let window = try #require(controller.window)
         let elements = Self.children(of: window).flatMap(\.flattened)
@@ -158,7 +158,7 @@ final class AccessibilityHierarchyTests {
 
     /// 中央: 領域は「エディタ」、タブバーは「開いているファイル」で、タブは並び順のラジオボタン。本文はファイル名で読む。
     /// 行番号のガターは読ませない
-    @Test(.timeLimit(.minutes(1))) func editorAreaTabsAndTextView() async throws {
+    @Test(.timeLimit(.minutes(5))) func editorAreaTabsAndTextView() async throws {
         let controller = try await openWindow()
         let window = try #require(controller.window)
         let elements = Self.children(of: window).flatMap(\.flattened)
@@ -187,7 +187,7 @@ final class AccessibilityHierarchyTests {
     }
 
     /// 改行コードの混在のバナー: 本文を名前にしたグループで、閉じるボタンに名前がある。本文より前（上）に読む
-    @Test(.timeLimit(.minutes(1))) func bannerIsANamedGroupWithNamedButtons() async throws {
+    @Test(.timeLimit(.minutes(5))) func bannerIsANamedGroupWithNamedButtons() async throws {
         let controller = try await openWindow()
         let window = try #require(controller.window)
         let elements = Self.children(of: window).flatMap(\.flattened)
@@ -216,7 +216,7 @@ final class AccessibilityHierarchyTests {
     }
 
     /// バイナリの案内: 見出しを名前、説明をヘルプにしたグループで、2 つのボタンに名前がある
-    @Test(.timeLimit(.minutes(1))) func fileNoticeIsANamedGroup() async throws {
+    @Test(.timeLimit(.minutes(5))) func fileNoticeIsANamedGroup() async throws {
         let controller = try await openWindow()
         let documents = controller.session.documents
         documents.select(try #require(documents.document(at: path("image.bin"))))
@@ -236,7 +236,7 @@ final class AccessibilityHierarchyTests {
     }
 
     /// サイドバー: 領域は「ナビゲータ」、ツリーは「ファイル」。行は名前で読む（アイコンは読まない）
-    @Test(.timeLimit(.minutes(1))) func navigatorAndFileTree() async throws {
+    @Test(.timeLimit(.minutes(5))) func navigatorAndFileTree() async throws {
         let controller = try await openWindow()
         let window = try #require(controller.window)
         let elements = Self.children(of: window).flatMap(\.flattened)

@@ -232,7 +232,7 @@ final class FileNavigatorTests {
 
         fixture.controller.handleMonitoredKeyEvent(KeyEvents.downArrow(.keyUp, window: fixture.window))
         // 並行するテストでメインアクターが混むと、20 ミリ秒後の要求が届くまで秒単位でかかることがある（CI で 2 秒を超えた）
-        try await waitUntil(timeout: .seconds(10)) { !fixture.openHandler.requests.isEmpty }
+        try await waitUntil { !fixture.openHandler.requests.isEmpty }
         #expect(fixture.openHandler.requests == [Self.preview("b.txt")])
     }
 
