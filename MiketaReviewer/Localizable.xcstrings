@@ -129,6 +129,17 @@
         }
       }
     },
+    "(Only the end of the output is shown.)" : {
+      "comment" : "Note in the details of a failed Git command when the output was cut",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（出力の末尾だけを表示しています。）"
+          }
+        }
+      }
+    },
     ", No Newline at End" : {
       "comment" : "Appended to the VoiceOver label of a diff line that has no line break at the end of the file. Starts with a comma",
       "localizations" : {
@@ -169,6 +180,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "インデントを判定できないファイルで、Tab キーが入れるスペースの数にもなります。"
+          }
+        }
+      }
+    },
+    "Amend" : {
+      "comment" : "Checkbox under the commit message that replaces the last commit",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Amend"
           }
         }
       }
@@ -239,6 +261,72 @@
         }
       }
     },
+    "Choose a remote to push to." : {
+      "comment" : "Title of the sheet that asks which remote to push a branch without upstream to",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プッシュ先のリモートを選んでください。"
+          }
+        }
+      }
+    },
+    "Commit" : {
+      "comment" : "Button under the commit message in the Changes navigator",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミット"
+          }
+        }
+      }
+    },
+    "Commit and Push" : {
+      "comment" : "Menu item of the Commit button that commits and then pushes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミットしてプッシュ"
+          }
+        }
+      }
+    },
+    "Commit the staged changes (⌘Return in the message)" : {
+      "comment" : "Help tag of the Commit button when it can commit",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ステージした変更をコミットします（メッセージの欄で ⌘Return）"
+          }
+        }
+      }
+    },
+    "Committing…" : {
+      "comment" : "Shown under the commit message while committing",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミット中…"
+          }
+        }
+      }
+    },
+    "Commit…" : {
+      "comment" : "Source Control menu item that shows the Changes navigator and moves the focus to the commit message",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミット…"
+          }
+        }
+      }
+    },
     "Comparison" : {
       "comment" : "Accessibility label of the pop-up button that chooses what a diff tab compares",
       "localizations" : {
@@ -290,6 +378,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ダーク"
+          }
+        }
+      }
+    },
+    "Description" : {
+      "comment" : "Placeholder of the commit message body in the Changes navigator",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "説明"
           }
         }
       }
@@ -356,6 +455,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1〜%lld の行番号を入力してください。"
+          }
+        }
+      }
+    },
+    "Enter a summary to commit." : {
+      "comment" : "Help tag of the Commit button when the summary is empty",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミットするには件名を入力してください。"
           }
         }
       }
@@ -459,6 +569,17 @@
         }
       }
     },
+    "Folder: %@" : {
+      "comment" : "Line in the details of a failed Git command. The argument is the working directory",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダ: %@"
+          }
+        }
+      }
+    },
     "Font:" : {
       "comment" : "Label of the editor font in Settings",
       "localizations" : {
@@ -481,6 +602,17 @@
         }
       }
     },
+    "Git couldn’t be run, or it was stopped before it finished." : {
+      "comment" : "Alert detail when the git process couldn't start, timed out, or produced too much output",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git を実行できなかったか、終わる前に止まりました。"
+          }
+        }
+      }
+    },
     "Git couldn’t read the contents to compare." : {
       "comment" : "Message shown in a diff tab when reading the contents failed",
       "localizations" : {
@@ -492,6 +624,39 @@
         }
       }
     },
+    "Git couldn’t sign in to the remote over HTTPS. Check the user name and password or token saved for the remote." : {
+      "comment" : "Alert detail when a push failed because HTTPS authentication failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTPS でリモートにサインインできませんでした。リモート用に保存したユーザ名とパスワード（またはトークン）を確かめてください。"
+          }
+        }
+      }
+    },
+    "Git exited with code %d." : {
+      "comment" : "Line in the details of a failed Git command. The argument is the exit code",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git は終了コード %d で終了しました。"
+          }
+        }
+      }
+    },
+    "Git isn’t installed. In Terminal, run “xcode-select --install” to install the Command Line Tools for Xcode." : {
+      "comment" : "Alert detail when Git isn't installed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git がインストールされていません。ターミナルで「xcode-select --install」を実行して、Xcode の Command Line Tools をインストールしてください。"
+          }
+        }
+      }
+    },
     "Git LFS pointer. The contents of the large file aren’t compared." : {
       "comment" : "Note in a diff tab for a Git LFS pointer file",
       "localizations" : {
@@ -499,6 +664,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Git LFS のポインタです。大きなファイルの中身は比べていません。"
+          }
+        }
+      }
+    },
+    "Git Output" : {
+      "comment" : "Accessibility label of the Git output in an error alert",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git の出力"
+          }
+        }
+      }
+    },
+    "Git was stopped before it finished." : {
+      "comment" : "Line in the details of a failed Git command that timed out or was stopped",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git は終わる前に止まりました。"
+          }
+        }
+      }
+    },
+    "Git was terminated by signal %d." : {
+      "comment" : "Line in the details of a failed Git command. The argument is the signal number",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git はシグナル %d で終了しました。"
           }
         }
       }
@@ -811,6 +1009,61 @@
         }
       }
     },
+    "Push" : {
+      "comment" : "Default button of the sheet that asks which remote to push to",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プッシュ"
+          }
+        }
+      }
+    },
+    "Pushing: %@" : {
+      "comment" : "Shown under the commit message while pushing. The argument is Git's progress line",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プッシュ中: %@"
+          }
+        }
+      }
+    },
+    "Pushing: %@ %@" : {
+      "comment" : "Shown under the commit message while pushing. The arguments are Git's progress phase and the percentage",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プッシュ中: %1$@ %2$@"
+          }
+        }
+      }
+    },
+    "Pushing…" : {
+      "comment" : "Shown under the commit message while pushing",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プッシュ中…"
+          }
+        }
+      }
+    },
+    "Remote" : {
+      "comment" : "Accessibility label of the remote pop-up in the sheet that asks which remote to push to",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモート"
+          }
+        }
+      }
+    },
     "Removed, line %@: %@" : {
       "comment" : "VoiceOver label of a removed line in a diff. The arguments are the line number and the text",
       "localizations" : {
@@ -840,6 +1093,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ から名前を変更（類似度 %2$lld%%）"
+          }
+        }
+      }
+    },
+    "Resolve the conflicts and stage the files to commit." : {
+      "comment" : "Help tag of the Commit button when conflicts remain",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミットするには、競合を解決してファイルをステージしてください。"
           }
         }
       }
@@ -932,6 +1196,17 @@
         }
       }
     },
+    "Show Details" : {
+      "comment" : "Disclosure button in an error alert that shows Git's output",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詳細を表示"
+          }
+        }
+      }
+    },
     "Show Diff" : {
       "comment" : "Button in a diff tab that computes the diff of a large file",
       "localizations" : {
@@ -965,6 +1240,17 @@
         }
       }
     },
+    "Sign-off" : {
+      "comment" : "Checkbox under the commit message that adds a Signed-off-by trailer",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-off"
+          }
+        }
+      }
+    },
     "spaces" : {
       "comment" : "Unit after the tab width field in Settings",
       "localizations" : {
@@ -987,6 +1273,17 @@
         }
       }
     },
+    "Stage changes to commit." : {
+      "comment" : "Help tag of the Commit button when nothing is staged",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミットする変更をステージしてください。"
+          }
+        }
+      }
+    },
     "Stage Hunk" : {
       "comment" : "Button on a hunk header in a diff that stages the hunk",
       "localizations" : {
@@ -994,6 +1291,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ハンクをステージ"
+          }
+        }
+      }
+    },
+    "Standard error:" : {
+      "comment" : "Heading of the standard error output in the details of a failed Git command",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準エラー:"
+          }
+        }
+      }
+    },
+    "Standard output:" : {
+      "comment" : "Heading of the standard output in the details of a failed Git command",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準出力:"
           }
         }
       }
@@ -1042,6 +1361,17 @@
         }
       }
     },
+    "Summary" : {
+      "comment" : "Placeholder of the commit subject field in the Changes navigator",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "件名"
+          }
+        }
+      }
+    },
     "Symbolic links can only be staged, unstaged, or discarded as a whole." : {
       "comment" : "Alert detail when selected lines can't be staged because the item is a symbolic link",
       "localizations" : {
@@ -1082,6 +1412,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "タブ幅:"
+          }
+        }
+      }
+    },
+    "The branch has no upstream. It’ll be pushed to a branch with the same name on the remote you choose, and that branch becomes its upstream." : {
+      "comment" : "Explanation in the sheet that asks which remote to push to",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このブランチには上流がありません。選んだリモートの同じ名前のブランチにプッシュし、そのブランチを上流にします。"
+          }
+        }
+      }
+    },
+    "The commit couldn’t be created." : {
+      "comment" : "Alert title when git commit failed, for example because a hook failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミットを作成できませんでした。"
+          }
+        }
+      }
+    },
+    "The commit couldn’t be pushed." : {
+      "comment" : "Alert title when Commit and Push can't push, so nothing was committed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミットをプッシュできません。"
+          }
+        }
+      }
+    },
+    "The commit was created, but it couldn’t be pushed." : {
+      "comment" : "Alert title when Commit and Push committed but the push failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミットは作成しましたが、プッシュできませんでした。"
           }
         }
       }
@@ -1174,6 +1548,17 @@
         }
       }
     },
+    "The Git operation couldn’t be completed." : {
+      "comment" : "Alert title when a Git command failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git の操作を完了できませんでした。"
+          }
+        }
+      }
+    },
     "The Git repository isn’t available. Trust the folder, or check that Git is installed." : {
       "comment" : "Message shown in a diff tab when the repository isn't loaded",
       "localizations" : {
@@ -1185,6 +1570,72 @@
         }
       }
     },
+    "The remote branch changed after it was last fetched, so it wasn’t replaced." : {
+      "comment" : "Alert detail when a force push with lease was rejected because the remote branch moved",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後に取得した後にリモートのブランチが変わったため、置き換えませんでした。"
+          }
+        }
+      }
+    },
+    "The remote branch has commits that aren’t in your branch. Pull, then push again." : {
+      "comment" : "Alert detail when a push was rejected as non-fast-forward",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートのブランチに、手元のブランチにないコミットがあります。プルしてから、もう一度プッシュしてください。"
+          }
+        }
+      }
+    },
+    "The remote didn’t accept your SSH key. Check that the key is loaded in ssh-agent and registered with the remote." : {
+      "comment" : "Alert detail when a push failed because the SSH key was rejected",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートが SSH 鍵を受け付けませんでした。鍵が ssh-agent に読み込まれ、リモートに登録されていることを確かめてください。"
+          }
+        }
+      }
+    },
+    "The repository has no remote. Add one with “git remote add”, then try again. Nothing was committed." : {
+      "comment" : "Alert detail when Commit and Push is used in a repository without remotes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リポジトリにリモートがありません。「git remote add」でリモートを追加してから、もう一度試してください。コミットはしていません。"
+          }
+        }
+      }
+    },
+    "The repository isn’t available. Check that the folder is trusted and that Git can read the repository." : {
+      "comment" : "Alert detail when a Git operation was requested but the repository isn't open",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リポジトリを使用できません。フォルダを信頼していること、Git がリポジトリを読めることを確かめてください。"
+          }
+        }
+      }
+    },
+    "The repository isn’t ready, or another Git operation is running." : {
+      "comment" : "Help tag of the Commit button while the repository isn't loaded or busy",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リポジトリの準備ができていないか、ほかの Git の操作が実行中です。"
+          }
+        }
+      }
+    },
     "The selected unstaged changes go back to the staged content, or to the last commit if nothing is staged. MiketaReviewer records a snapshot of the files before discarding." : {
       "comment" : "Explanation in the alert shown before discarding the selected changes in a diff",
       "localizations" : {
@@ -1192,6 +1643,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選択した未ステージの変更を、ステージした内容（なければ最後のコミットの内容）に戻します。破棄の前に、MiketaReviewer はファイルの状態をスナップショットとして記録します。"
+          }
+        }
+      }
+    },
+    "The SSH host key of the remote couldn’t be verified. Connect to the host once in Terminal to check its key." : {
+      "comment" : "Alert detail when a push failed because the SSH host key is unknown or changed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートの SSH ホスト鍵を確認できませんでした。ターミナルで一度ホストに接続して、鍵を確かめてください。"
           }
         }
       }
@@ -1379,6 +1841,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "行を折り返す"
+          }
+        }
+      }
+    },
+    "You aren’t on a branch, so there’s nothing to push. Nothing was committed." : {
+      "comment" : "Alert detail when Commit and Push is used on a detached HEAD",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチにいないため、プッシュするものがありません。コミットはしていません。"
           }
         }
       }

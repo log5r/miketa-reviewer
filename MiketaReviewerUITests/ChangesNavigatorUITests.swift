@@ -12,6 +12,9 @@ final class ChangesNavigatorUITests: XCTestCase {
         static let placeholder = "changes-placeholder"
         static let trust = "changes-trust"
         static let createRepository = "changes-create-repository"
+        /// アプリの `CommitViewController.Identifier`（T47）
+        static let commitSubject = "commit-subject"
+        static let commitBody = "commit-body"
     }
 
     /// アプリの `WorkspaceTrustAlert.ButtonIdentifier.restrictedMode`
@@ -84,6 +87,40 @@ final class ChangesNavigatorUITests: XCTestCase {
         XCTAssertTrue(unstaged.waitForNonExistence(timeout: 5))
         let cached = try UITestGit.run(["diff", "--cached", "--name-only"], in: launch.workspaceFolder)
         XCTAssertEqual(cached, "a.txt\n")
+    }
+
+    /// ステージした後に、件名と本文を入れて ⌘↩ を押すと、テストのプロセスの `git log -1` にそのメッセージが出る（GIT-04。T47）。
+    /// 件名の欄の Return はコミットせずに本文の欄へ移る
+    @MainActor
+    func testCommandReturnCommitsStagedChanges() throws {
+        let launch = try UITestLaunch(for: self)
+        try UITestGit.makeRepository(launch, files: ["a.txt"])
+        try UITestGit.run(["config", "user.name", "UI Test"], in: launch.workspaceFolder)
+        try UITestGit.run(["config", "user.email", "ui-test@example.invalid"], in: launch.workspaceFolder)
+        let app = makeApplication(launch)
+        let window = launchChanges(app)
+        XCTAssertTrue(window.outlines.element(identifiedBy: Identifier.list).waitForExistence(timeout: 10))
+
+        try Data("changed\n".utf8).write(to: launch.workspaceFolder.appending(path: "a.txt"))
+        let unstaged = row("unstaged", "a.txt", in: window)
+        XCTAssertTrue(unstaged.waitForExistence(timeout: 10))
+        unstaged.click()
+        chooseSourceControlItem("Stage", in: app)
+        XCTAssertTrue(row("staged", "a.txt", in: window).waitForExistence(timeout: 10))
+
+        // ソース管理 > コミット… で件名の欄へ移る
+        chooseSourceControlItem("Commit…", in: app)
+        let subject = window.textFields.element(identifiedBy: Identifier.commitSubject)
+        XCTAssertTrue(subject.waitForExistence(timeout: 5))
+        app.typeText("Change a.txt\r")
+        app.typeText("Body line")
+        app.typeKey(.return, modifierFlags: .command)
+
+        // 一覧からステージ済みの行が消え、git log にメッセージが出る
+        XCTAssertTrue(row("staged", "a.txt", in: window).waitForNonExistence(timeout: 10))
+        let message = try UITestGit.run(["log", "-1", "--format=%B"], in: launch.workspaceFolder)
+        XCTAssertEqual(message.trimmingCharacters(in: .newlines), "Change a.txt\n\nBody line")
+        XCTAssertEqual(subject.value as? String ?? "", "")
     }
 
     /// リポジトリでないフォルダでは `git init` の提案が出て、押すとリポジトリになる（WS-06、GIT-10）

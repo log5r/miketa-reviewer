@@ -147,6 +147,15 @@ final class FakeGitClient: GitClient {
         var filteredBlobs: [String: Data] = [:]
         /// `readBlob` を呼んだ引数（T43）
         var blobReads: [FakeBlobRead] = []
+        /// `headCommitMessage()`、`mergeMessage()`、`remotes()` が返す値（T47）
+        var headMessage: String? = "head message\n"
+        var mergeMessage: String?
+        var remotes = ["origin"]
+        /// push だけを失敗させる（T47。コミットは成功させる）
+        var pushFailure: FakeGitError?
+        /// push を `releasePush()` まで止める（T47）
+        var isPushHeld = false
+        var heldPush: CheckedContinuation<Void, Never>?
     }
 
     private let state = Mutex(State())
@@ -356,13 +365,25 @@ final class FakeGitClient: GitClient {
     }
 
     func headCommitMessage() async throws -> String? {
-        state.withLock { $0.otherCalls += 1 }
-        return "head message\n"
+        state.withLock {
+            $0.otherCalls += 1
+            return $0.headMessage
+        }
     }
 
     func mergeMessage() async throws -> String? {
-        state.withLock { $0.otherCalls += 1 }
-        return nil
+        state.withLock {
+            $0.otherCalls += 1
+            return $0.mergeMessage
+        }
+    }
+
+    /// 以後の `headCommitMessage()` と `mergeMessage()` が返す値（T47）
+    func setMessages(head: String?, merge: String?) {
+        state.withLock {
+            $0.headMessage = head
+            $0.mergeMessage = merge
+        }
     }
 
     func control(_ operation: InProgressOperation, _ action: OperationAction) async throws -> OperationOutcome {
@@ -404,8 +425,35 @@ final class FakeGitClient: GitClient {
     var remoteTerminations: Int { state.withLock { $0.remoteTerminations } }
 
     func remotes() async throws -> [String] {
-        state.withLock { $0.otherCalls += 1 }
-        return ["origin"]
+        state.withLock {
+            $0.otherCalls += 1
+            return $0.remotes
+        }
+    }
+
+    /// 以後の `remotes()` が返す名前（T47）
+    func setRemotes(_ remotes: [String]) {
+        state.withLock { $0.remotes = remotes }
+    }
+
+    /// 以後の push だけを失敗させる（T47）。nil で戻す
+    func setPushFailure(_ failure: FakeGitError?) {
+        state.withLock { $0.pushFailure = failure }
+    }
+
+    /// 以後の push を、進捗を流した後に `releasePush()` まで止める（T47）
+    func holdPush() {
+        state.withLock { $0.isPushHeld = true }
+    }
+
+    /// 止めている push を進め、以後は止めない
+    func releasePush() {
+        let held = state.withLock { state in
+            state.isPushHeld = false
+            defer { state.heldPush = nil }
+            return state.heldPush
+        }
+        held?.resume()
     }
 
     func fetch() -> AsyncThrowingStream<RemoteEvent, any Error> {
@@ -431,7 +479,13 @@ final class FakeGitClient: GitClient {
         Task {
             continuation.yield(.progress(RemoteProgress(parsing: Self.progressLine)!))
             do {
+                if case .push = operation {
+                    await holdPushIfNeeded()
+                }
                 try await write(operation)
+                if case .push = operation, let failure = state.withLock({ $0.pushFailure }) {
+                    throw failure
+                }
                 if let stop {
                     continuation.yield(.stopped(stop))
                 }
@@ -441,6 +495,20 @@ final class FakeGitClient: GitClient {
             }
         }
         return stream
+    }
+
+    /// push を止めていれば進めるまで待つ（T47）
+    private func holdPushIfNeeded() async {
+        if state.withLock({ $0.isPushHeld }) {
+            await withCheckedContinuation { continuation in
+                let resumeNow = state.withLock { state in
+                    if !state.isPushHeld { return true }
+                    state.heldPush = continuation
+                    return false
+                }
+                if resumeNow { continuation.resume() }
+            }
+        }
     }
 
     // MARK: - スナップショット（T36）

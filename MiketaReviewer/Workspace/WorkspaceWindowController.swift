@@ -793,6 +793,8 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             canCreateFileItem(keyWindow: NSApp.keyWindow)
         case #selector(createGitRepository(_:)):
             canCreateGitRepository
+        case #selector(showCommitMessage(_:)):
+            canShowCommitMessage
         case #selector(showFileNavigator(_:)):
             checkNavigatorItem(menuItem, .files)
         case #selector(showChangesNavigator(_:)):

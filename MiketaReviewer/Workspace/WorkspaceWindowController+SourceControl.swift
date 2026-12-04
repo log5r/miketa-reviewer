@@ -28,6 +28,19 @@ extension WorkspaceWindowController {
         splitViewController.navigatorViewController.changesNavigator?.createRepository()
     }
 
+    /// ソース管理 > コミット…（T47。計画 2 の G21）。変更のナビゲータを出して、件名の欄にフォーカスを移す
+    @objc func showCommitMessage(_ sender: Any?) {
+        guard canShowCommitMessage else { return }
+        showNavigator(.changes)
+        splitViewController.navigatorViewController.changesNavigator?.commitController.focusSubject()
+    }
+
+    /// コミットの入力欄を出せるか（信頼済みで、読み込み済み）
+    var canShowCommitMessage: Bool {
+        guard session.isTrusted, case .loaded = session.repository.state else { return false }
+        return true
+    }
+
     /// リポジトリを作れるか（信頼済みで、リポジトリでない）
     var canCreateGitRepository: Bool {
         guard session.isTrusted, case .notRepository = session.repository.state else { return false }

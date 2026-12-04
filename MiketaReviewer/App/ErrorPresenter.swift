@@ -1,4 +1,5 @@
 import AppKit
+import GitCLI
 import GitKit
 import WorkspaceKit
 import os
@@ -28,6 +29,14 @@ struct ErrorPresenter {
     nonisolated struct Content: Equatable {
         var message: String
         var informativeText: String
+        /// 「詳細を表示」で開く文字（git の出力など。GIT-08）。nil なら出さない
+        var details: String?
+
+        init(message: String, informativeText: String, details: String? = nil) {
+            self.message = message
+            self.informativeText = informativeText
+            self.details = details
+        }
     }
 
     private let logger = Logger(subsystem: AppLog.subsystem, category: "App.error")
@@ -37,15 +46,29 @@ struct ErrorPresenter {
     func present(_ error: any Error, for window: NSWindow? = nil) {
         guard let content = Self.content(for: error) else { return }
         logger.error("Presenting error: \(String(describing: error), privacy: .private)")
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = content.message
-        alert.informativeText = content.informativeText
+        present(content, for: window)
+    }
+
+    /// 文言を知らせる。詳細があれば、アラートに「詳細を表示」を付ける（設計書 9 章。GIT-08）
+    func present(_ content: Content, for window: NSWindow? = nil) {
+        let alert = Self.makeAlert(content)
         if let window {
             alert.beginSheetModal(for: window)
         } else {
             alert.runModal()
         }
+    }
+
+    /// アラートを作る。詳細があれば付属のビューに「詳細を表示」を置く
+    static func makeAlert(_ content: Content) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = content.message
+        alert.informativeText = content.informativeText
+        if let details = content.details {
+            alert.accessoryView = ErrorDetailsView(details: details) { [weak alert] in alert?.layout() }
+        }
+        return alert
     }
 
     /// `error` の文言。知らせないエラー（キャンセル）なら nil。
@@ -56,6 +79,11 @@ struct ErrorPresenter {
             return folderContent(for: error)
         case GitIndexError.lineEditingUnsupported(let path, let limitation):
             return lineEditingContent(path: path, limitation: limitation)
+        case let error as GitError:
+            return gitContent(
+                message: String(localized: "The Git operation couldn’t be completed.", comment: "Alert title when a Git command failed"),
+                error: error
+            )
         default:
             return Content(
                 message: String(localized: "The operation couldn’t be completed.", comment: "Alert title for an unexpected error"),

@@ -31,6 +31,18 @@ struct MainMenuBuilderTests {
         #expect(try submenu(at: 6) === mainMenu.helpMenu)
     }
 
+    /// ソース管理 > コミット…（T47。計画 2 の G21）。入力欄へ移るだけなので、キー等価を付けない（コミットは入力欄の ⌘↩）
+    @Test func sourceControlMenuStartsWithCommit() throws {
+        let menu = try submenu(at: 4)
+        let commit = menu.items[0]
+        #expect(commit.title == SourceControlStrings.commit)
+        #expect(commit.action == #selector(WorkspaceWindowController.showCommitMessage(_:)))
+        #expect(commit.keyEquivalent.isEmpty)
+        #expect(commit.target == nil)
+        #expect(menu.items[1].isSeparatorItem)
+        #expect(menu.items[2].action == #selector(ChangesNavigatorViewController.stageSelectedChanges(_:)))
+    }
+
     @Test func servicesMenuIsInTheAppMenu() throws {
         let appMenu = try submenu(at: 0)
         #expect(appMenu.items.contains { $0.submenu === mainMenu.servicesMenu })
