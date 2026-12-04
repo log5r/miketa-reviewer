@@ -78,6 +78,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             locator: WorkspaceFileLocator(session: session),
             commands: fileCommands
         )
+        editorTabs.diffLineOperator = session.repository
         editorTabs.onHasTabsChange = { [weak editorArea, weak editorTabs] hasTabs in
             editorArea?.contentViewController = hasTabs ? editorTabs : nil
         }

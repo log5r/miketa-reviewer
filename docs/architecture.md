@@ -289,7 +289,7 @@ AppDelegate
 - 破棄の確認（NFR-06。計画 2 の K7、K8）: ウィンドウのシートの `NSAlert` で、「キャンセル」を既定（Return）、「変更を破棄」を破壊的な操作のボタン（既定にしない）にする。説明には、未ステージの変更をステージした内容（なければ最後のコミット）に戻すこと、未追跡のファイルはゴミ箱に移すこと、破棄の前の状態をスナップショットとして記録することを書く。対象に未保存の変更がある開いている文書があれば、その名前を説明に足す。確認を切る設定（SET-05）は T52 で足し、それまでは常に確認する。
 - 操作の失敗は、ウィンドウのシートで知らせる（`ErrorPresenter`）。スナップショットで除外したファイル（大きすぎる、ネストしたリポジトリ）があれば、破棄の後にその旨を知らせる。
 - コンテキストメニューは「ステージ」「アンステージ」「変更を破棄…」、区切り、「Finder に表示」。「Finder に表示」はファイルのナビゲータと同じセレクタ（`showInFinder(_:)`）なので、ファイルメニューの項目（⌥⌘R）も一覧で働く。削除したファイルとワークスペースの外のファイルは対象にしない。
-- 「ソース管理」のメニュー（L6。Xcode の「Integrate」に当たる）は「表示」と「ウインドウ」の間に置く。項目は「ステージ」「アンステージ」「変更を破棄…」、区切り、「Git リポジトリを作成」。受け手は、ステージなどが「変更」ナビゲータ（一覧にフォーカスがあるとき）、リポジトリの作成がワークスペースのウィンドウである。ステージなどにキー等価は付けない（Xcode にも既定のキーがなく、⌘⌫ などはテキスト編集の標準のキーと重なるため）。後続のタスク（T47〜T49）は、コミット、ブランチ、リモート、進行中の操作の項目をこのメニューに足す。
+- 「ソース管理」のメニュー（L6。Xcode の「Integrate」に当たる）は「表示」と「ウインドウ」の間に置く。項目は「ステージ」「アンステージ」「変更を破棄…」、区切り、「Git リポジトリを作成」。受け手は、ステージなどが「変更」ナビゲータ（一覧にフォーカスがあるとき）か差分のタブ（差分の表にフォーカスがあるとき。選んだ行に対して働く。T46）、リポジトリの作成がワークスペースのウィンドウである。ステージなどにキー等価は付けない（Xcode にも既定のキーがなく、⌘⌫ などはテキスト編集の標準のキーと重なるため）。後続のタスク（T47〜T49）は、コミット、ブランチ、リモート、進行中の操作の項目をこのメニューに足す。
 - 一覧から差分を開く操作は T43、コミットの入力欄は T47 で足す。
 
 設定ウィンドウの組み立て（T21。仕様 SET-01〜SET-03、ED-08、NFR-08。アプリターゲットの `MiketaReviewer/Settings/`）:
@@ -638,6 +638,7 @@ public struct RepositorySnapshot: Sendable {
 - エラー: ホストの Git の口は `GitCLI` の `GitError` をそのまま投げる（`WorkspaceKit` は型を知らない。文言にするのはアプリの `ErrorPresenter`。9 章）。`RepositoryPathMapping` を作れない（作業ツリーの根がワークスペースのルートを含まない）ときは `RepositoryError.workspaceOutsideWorkTree` にする。
 - 書き込みの入口（T35）: `stage(_:)`、`unstage(_:)`、`writeIndexEntry(_:path:expected:)`、`lineEditingSupport(for:)`。信頼済みで開けているときだけ `GitClient` に渡し、そうでなければ `RepositoryError.notAvailable` を投げる。終わったら（失敗しても）状態を読み直す。書き込みは実行中の読み直しと違って、信頼の取り消しや次の変化でキャンセルしない（2.2）。
 - 破棄の入口（T36）: `discard(_ items: [DiscardItem]) async throws -> Snapshot`。項目は、追跡中のファイル（`.trackedFile`）、未追跡のファイル（`.untrackedFile`）、選択した行（`.lines(path:diff:selection:order:)`。差分は作業ツリー対インデックスで、新側はディスクのバイト列）の 3 種類である。手順は、(1) 未追跡と選択した行のパスをワークスペースのパスに変え、変えられなければ何もせずに `RepositoryError.outsideWorkspace` を投げる、(2) `pre-discard` のスナップショットを記録し、失敗したら何も破棄せずに投げる、(3) 追跡中のファイルをまとめて `GitClient.discard(_:)` で戻す、(4) 未追跡のファイルをホストの `trashItem` でゴミ箱へ移す、(5) 選択した行は、ホストでファイルを読み、差分の新側と同じバイト列のときだけ `IndexEdit.discard` の結果を `.unchanged(スタンプ)` の前提で書く。違えば `RepositoryError.workingTreeChanged` を投げる。途中で失敗したら、そこで止めて投げる（記録したスナップショットから戻せる）。終わったら（失敗しても）状態を読み直す。記録したスナップショットを返す（除外したファイルを UI に出すため）。破棄は作業ツリーとインデックスの差だけを対象にし、ステージ済みの変更は戻さない（仕様 GIT-03。計画 2 の 8.4 の H1 で 2026-12-04 に決定）。
+- 選択単位の入口（T46）: `apply(_ operation: DiffLineOperation, to diff: FileDiff, basis: DiffEditBasis, selection: IndexEdit.Selection, order: IndexEdit.LineOrder = .paired) async throws -> Snapshot?`。差分のタブで選んだ変更（ハンクか行）を、`basis`（差分を計算したときの前提。下の「差分のタブ」）に沿って git に渡す。手順は次のとおり。(1) 操作が比較対象で使えなければ（`DiffLineOperation.available(in:)`）`RepositoryError.notAvailable` を投げる。選択から変更でない行を除き、空なら何もせずに nil を返す。(2) 選択が変更のすべてで、片側の内容がない（ファイルの追加か削除）ときは、ファイル単位の操作にする。ステージで新側がない（作業ツリーで削除）なら `stage(_:)`、アンステージで旧側か新側がない（ステージ済みの追加か削除）なら `unstage(_:)`、破棄で未追跡なら `.untrackedFile` の破棄（ゴミ箱）である。blob 方式で書くと、削除の代わりに空のファイルが残るためである。(3) それ以外は `lineEditingSupport(for:)` で確かめ、許さないものは `GitIndexError.lineEditingUnsupported` を投げる。(4) ステージは `IndexEdit.stage`、アンステージは `IndexEdit.unstage` の結果を `writeIndexEntry(_:path:expected:)` で書き、`expected` に `basis.indexID` を渡す（照合で食い違えば `GitIndexError.indexChanged`）。破棄は `.lines` の項目で `discard(_:)` を呼ぶ（記録の後に書く。上の破棄の入口）。並び（`order`）は引数で受け、設定（SET-05）は T52 で足すので、それまでは呼び出し側が既定の `.paired` を渡す。返すのは破棄で記録したスナップショット（ステージとアンステージは nil）。
 - コミットと進行中の操作の入口（T37）: `commit(_:)`、`control(_:_:)` は書き込みと同じく、終わったら読み直す。`headCommitMessage()`、`mergeMessage()` は読むだけ。`initializeRepository()` は `.notRepository` のときだけホストの `initializeGitRepository` を呼び、開き直す（それ以外は `RepositoryError.notAvailable`）。
 - テストは、偽のホストと偽の `GitClient`（呼ばれた回数を数える）で行う（`WorkspaceKitTests`）。
 
@@ -917,6 +918,19 @@ extension OpenDocument {
 public struct DiffTabContent: Sendable {                           // 計算の結果。DiffTabComputer.compute がメインアクターの外で作る
     public var body: DiffTabBody
     public var notes: [DiffNote]                                    // 見出しの下に並べる注記（DF-17）
+    public var editBasis: DiffEditBasis?                            // 選んだ変更の操作の前提（T46）。テキストの差分で、状態の項目があるときだけ
+}
+public enum DiffLineOperation: Sendable, Hashable, CaseIterable {   // T46
+    case stage, unstage, discard
+    public static func available(in comparison: DiffComparison) -> [DiffLineOperation]   // 作業ツリー対インデックスはステージと破棄、インデックス対 HEAD はアンステージ
+}
+public struct DiffEditBasis: Sendable, Hashable {                   // T46
+    public var path: RepoPath                                       // 書くパス（名前変更なら新しいパス）
+    public var comparison: DiffComparison                           // 計算した比較対象（切り替えの直後の古い内容で操作しないため）
+    public var indexID: ObjectID?                                   // 計算したときの状態の項目のインデックスの oid。nil は中身がない
+    public var oldExists: Bool, newExists: Bool                     // 片側の内容があったか（空のファイルと、ないことを分ける）
+    public var isUntracked: Bool
+    public var operations: [DiffLineOperation] { get }
 }
 public enum DiffTabBody: Sendable {
     case text(TextDiff)                 // FileDiff と、両側の表示用の行（改行を除いて復号した文字列）
@@ -942,6 +956,7 @@ public enum DiffNote: Sendable, Hashable {
 - 計算し直し: `RepositoryModel.state` が変わるたび（作業ツリーかインデックスの変化で状態を読み直した後）に `invalidateDiffs()` を呼ぶ。選択中の差分のタブはすぐに計算し直し、ほかの差分のタブは `.notLoaded` に戻して選ばれたときに計算する。計算し直す間は前の内容を見せたままにする（`.loading` にしない）ので、画面はちらつかない。差分ビューは、新しい内容が届いたら見ていた行の近くを保って組み立て直す（展開の状態は差分に結び付くので捨てる）。
 - 内容の振り分け（DF-17）: 両側の大きさの合計が閾値（ED-15 の暫定値。約 4MB 超）を超え、`allowsLargeFile` でなければ、読み込んだだけで差分を計算せず `.tooLarge` にする（行の数の閾値 10 万行は、行に分けた後に同じく判定する）。どちらかが `TextFileDecoder` でバイナリか復号できなければ `.binary`。どちらも読めなければ（サブモジュール、ディレクトリ）、状態の項目のモードがサブモジュールなら `.submodule`、そうでなければ両側を空とする。テキストは両側をそれぞれ復号し、行を `DiffText`（改行の単位はエンコーディングから選ぶ）と表示用の文字列に分ける。両側が同じバイト列なら `.identical`。注記は、名前変更（元のパスと類似度）、モードの変化（`headMode`／`indexMode`／`worktreeMode` のうち比べる 2 つ）、エンコーディングか BOM の違い、改行コードの違い（`LineEnding` の判定）、LFS のポインタ（`GitParser.lfsPointer`）、打ち切り（`LineDiff.approximation`）を、この順に並べる。末尾の改行の有無は差分ビューが行で示す（T42 の「改行なし」）。
 - 未保存の変更（K8）: 作業ツリー側を含む比較で、同じパスのエディタのタブに未保存の変更があれば、差分のタブにバナーで「このファイルには未保存の変更があります。差分はディスクの内容と比べています。」と出す。バナーの「比較する」（DF-19 の未保存のバッファ対ディスク）は、外部変更のバナーの「比較する」と同じ画面を使うので T51 で足す。
+- 選んだ変更の操作の前提（T46）: `DiffTabComputer.compute` が、テキストの差分（`.text`）で状態の項目（追跡中か未追跡）があるときだけ `editBasis` を作る。競合、無視、状態に出ないファイル（状態を読んだ後に変わったもの）では nil にし、操作を出さない。`indexID` は状態（porcelain v2）の `hI` で、0 なら nil にする。状態を読んだ後で内容を読む前にインデックスが変わっても、照合（設計 5.3 の手順 2）で食い違うので、書き込みは安全側に止まる。比較対象を切り替えた直後は、計算し直す間も前の内容を見せるので、操作は `editBasis.comparison` で決め、タブの比較対象では決めない。
 - 保存（WS-05）: `OpenDocumentTabState` に `diff`（比較対象の rawValue。エディタのタブでは書かない）を足し、選択中のタブは `selectedPath` と `selectedIsDiff` で表す。同じパスでもエディタと差分のタブは別に残す。差分のタブはファイルが存在しなくても復元する（削除した変更も差分になる）。比較対象の値が読めなければ、そのタブは捨てる。
 
 ファイル名の索引とクイックオープン（T20。仕様 NAV-01、NFR-01）:
@@ -2655,6 +2670,36 @@ extension ChangeList {   // WorkspaceKit
 - キーは、テキスト編集の標準のキーバインド（⌘・⌥・⌃ の 1 つと矢印）と重ならない 3 つの修飾キーの組にした（2.1）。Xcode の既定のキーは確かめられなかったので暫定とし、計画 8.4 の H4 で開発者に確認する。
 - スクローラの印（DF-06）: 表のスクロールビューの右に幅 6 ポイントの帯（`DiffChangeOverviewView`）を置き、変更ごとに、表の行の位置の割合で印を描く。追加だけは `systemGreen`、削除だけは `systemRed`、両方は `systemBlue`。重ね表示のスクローラ（既定）はふだん隠れているので、スクローラ自身の溝（`drawKnobSlot`）には描かない。帯をクリックすると、その位置の行を見える範囲の中央に出す。帯は読み上げの対象にしない（変更の位置は「次の変更」と行のラベルで分かる）。
 - 検索（`NSTextFinder`。編集 > 検索の項目）: 差分ビューが `NSTextFinder` を 1 つ持ち、クライアント（`DiffFindClient`）を `DiffTextSegments` で作る。文字列は、表の行の順に、行の片側（並列では左、右の順）の本文を区間としてつなぎ、区間ごとに検索の境界にする（`endsWithSearchBoundary`。行をまたいで一致させない）。空の行は区間にしない。並列の文脈の行は左右に同じ本文があるので、両方で一致する。検索バーはスクロールビューの上に出す（`findBarContainer`）。一致を選ぶと文字の選択にし、行を見える範囲へ、本文の位置を横のずれの範囲へスクロールする。置換は無効（`isEditable` が偽）。差分ビューにフォーカスがあれば差分ビューが受け、ないときは `WorkspaceWindowController` が選択中の差分のタブの表を最初の応答者にしてから送る（2.3 の検索の項目と同じ形）。検索の対象は表に出ている行だけで、折りたたみで隠れた行は探さない（計画 8.4 の H4）。
+
+ステージ、アンステージ、破棄（T46。仕様 DF-15、GIT-03、NFR-06、NFR-07）:
+
+```swift
+@MainActor protocol DiffLineOperating: AnyObject {             // アプリ。RepositoryModel が準拠する（テストは偽物）
+    func apply(_ operation: DiffLineOperation, to diff: FileDiff, basis: DiffEditBasis,
+               selection: IndexEdit.Selection, order: IndexEdit.LineOrder) async throws -> Snapshot?
+}
+@MainActor protocol DiffLineOperationDelegate: AnyObject {      // 差分ビューのボタンとメニューの受け手（差分のタブ）
+    func diffView(_ controller: DiffViewController, canPerform operation: DiffLineOperation) -> Bool
+    func diffView(_ controller: DiffViewController, perform operation: DiffLineOperation, selection: IndexEdit.Selection)
+}
+extension DiffViewController {
+    func setLineOperations(_ operations: [DiffLineOperation], enabled: Bool)   // 出す操作（差分のタブが editBasis から決める）と押せるか
+    weak var lineOperationDelegate: (any DiffLineOperationDelegate)?
+    func selection(forHunkAt row: Int) -> IndexEdit.Selection?   // ハンク見出しの行のハンクのすべての変更
+    var selectedLineSelection: IndexEdit.Selection?               // 選んだ行の変更（変更の行がなければ nil）
+    func contextLineSelection(clickedRow row: Int) -> IndexEdit.Selection?   // コンテキストメニューの対象
+}
+extension OpenDocuments {
+    public func reloadDiff(_ document: OpenDocument)              // 計算した後に変わっていたときの計算し直し
+}
+enum DiffLineOperationPresentation { … }          // アプリ。ボタンとメニューの題、破棄の確認の文言（純粋な関数。テストする）
+```
+
+- ハンク見出しのボタン: 見出しの行の右端に、操作ごとの小さなボタン（「ハンクをステージ」「ハンクをアンステージ」「ハンクを破棄…」。識別子は `diff-hunk-stage` など）を置く。出すのは `lineOperations` のものだけで、作業ツリー対インデックスではステージと破棄、インデックス対 HEAD ではアンステージ、作業ツリー対 HEAD と、前提（`editBasis`）がないときは出さない。ボタンは見出しの行の読み上げの子にし、VoiceOver で押せる（NFR-09）。選択は `IndexEdit.Selection(changes:)` にハンクの変更を渡す。
+- 選んだ行: 表の行の選択（T45 の `selectedDiffRows`）を `IndexEdit.Selection(rows:in:)` にする。並列でもインラインでも、同じ行を選べば同じ選択になり、追加と削除をまたいでよい。文脈の行は無視し、変更の行が 1 つもなければ操作は無効にする。受け手は差分のタブ（`DiffTabViewController`）で、「ソース管理」のメニューの「ステージ」「アンステージ」「変更内容を破棄…」と同じセレクタ（`stageSelectedChanges(_:)` など）を受ける。差分の表にフォーカスがあれば、応答チェーンで「変更」ナビゲータより先に届く。表のコンテキストメニューは使える操作の項目だけで（題は「ソース管理」のメニューと同じ。操作がなければメニューを出さない）、右クリックした行が選択の中ならその選択、外ならその行（ハンク見出しならそのハンク）に働く。キーボードだけでは、次・前の変更（T45）で変更の行を選び、「ソース管理」のメニューから操作する。
+- 実行: 差分のタブは、操作を `RepositoryModel.apply(_:to:basis:selection:order:)`（2.5）に渡す。受け手（`DiffLineOperating`）はウィンドウのコントローラが中央のタブに渡し、差分のタブを作るときに受ける（受け手がなければ操作を出さない）。前提（`editBasis`）は、差分ビューに渡した差分と同じ計算の結果のものを使う。比較対象を切り替えると、新しい差分が届くまで（読み込み中の表示の間）操作は無効になる。同時に 1 つだけにする（実行中は操作を無効にする）。破棄は確認（下）を経る。`GitIndexError.indexChanged` と `RepositoryError.workingTreeChanged`（計算した後にインデックスか作業ツリーが変わった）は、差分を計算し直し、「差分が変わったので、もう一度選んでください」をシートで知らせる。選択単位を許さないファイル（`GitIndexError.lineEditingUnsupported`）は、理由（フィルタ、サブモジュール、シンボリックリンク、競合、UTF-8 でないパス）と、ファイル単位で操作できることを知らせる。ほかの失敗は `ErrorPresenter` のシートで知らせる。成功したら、状態の読み直し（`RepositoryModel` が行う）から `invalidateDiffs()` で差分が計算し直される。
+- 破棄の確認（K7、K8）: 「変更」ナビゲータと同じ `ChangesPrompting` のシートで、「キャンセル」を既定にする。題は「“名前”の選んだ変更を破棄しますか？」、説明は、選んだ変更をステージした内容（なければ最後のコミット）に戻すことと、破棄の前の状態をスナップショットとして記録すること。同じファイルのエディタのタブに未保存の変更があれば、そのことを足す（破棄した後は外部変更として文書に届く）。確認を切る設定（SET-05）は T52 で足す。スナップショットで除外したファイルがあれば、破棄の後に知らせる（ナビゲータと同じ）。
+- 採否の意味づけ（RV-03）はフェーズ 3。空白を無視した表示での範囲（設計 5.3 の手順 5）は DF-08（P1）とともに足す。
 
 行差分のエンジン（T26。仕様 4.4、10.4、DF-17、NFR-04）:
 

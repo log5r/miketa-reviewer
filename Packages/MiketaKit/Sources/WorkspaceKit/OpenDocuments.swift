@@ -141,6 +141,12 @@ public final class OpenDocuments: FileOpenRequestHandling {
         return true
     }
 
+    /// 差分を計算し直す（選んだ変更の操作で、計算した後にインデックスか作業ツリーが変わっていたとき。T46）
+    public func reloadDiff(_ document: OpenDocument) {
+        guard contains(document), document.diff != nil else { return }
+        diffLoader?.loadDiff(of: document)
+    }
+
     /// 閾値を超えた差分を計算する（「差分を表示」。計画 2 の K10）
     public func showLargeDiff(_ document: OpenDocument) {
         guard contains(document), let diff = document.diff, !diff.allowsLargeFile else { return }

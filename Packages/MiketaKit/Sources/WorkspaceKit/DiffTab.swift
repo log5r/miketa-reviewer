@@ -120,10 +120,13 @@ public struct DiffTabContent: Sendable {
     public var body: DiffTabBody
     /// 見出しの下に並べる注記
     public var notes: [DiffNote]
+    /// 選んだ変更の操作の前提（T46）。テキストの差分で、状態の項目（追跡中か未追跡）があるときだけ
+    public var editBasis: DiffEditBasis?
 
-    public init(body: DiffTabBody, notes: [DiffNote] = []) {
+    public init(body: DiffTabBody, notes: [DiffNote] = [], editBasis: DiffEditBasis? = nil) {
         self.body = body
         self.notes = notes
+        self.editBasis = editBasis
     }
 }
 
@@ -228,7 +231,8 @@ public enum DiffTabComputer {
             notes.append(.approximate)
         }
         let diff = TextDiff(diff: FileDiff(old: old.text, new: new.text, lines: lines), oldLines: old.lines, newLines: new.lines)
-        return DiffTabContent(body: .text(diff), notes: notes)
+        let basis = DiffEditBasis.make(entry: input.entry, comparison: input.comparison, oldExists: input.old != nil, newExists: input.new != nil)
+        return DiffTabContent(body: .text(diff), notes: notes, editBasis: basis)
     }
 
     /// 名前変更とモードの変化の注記
