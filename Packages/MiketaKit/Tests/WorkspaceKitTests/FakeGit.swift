@@ -156,6 +156,10 @@ final class FakeGitClient: GitClient {
         /// push を `releasePush()` まで止める（T47）
         var isPushHeld = false
         var heldPush: CheckedContinuation<Void, Never>?
+        /// `branches()` が返す参照（T48）
+        var refs = [Ref(name: "refs/heads/main", target: FakeGit.commit, isHead: true)]
+        /// 強制でない push を non-fast-forward で断る（T48）
+        var rejectsPush = false
     }
 
     private let state = Mutex(State())
@@ -394,8 +398,20 @@ final class FakeGitClient: GitClient {
     // MARK: - ブランチ（T38）
 
     func branches() async throws -> [Ref] {
-        state.withLock { $0.otherCalls += 1 }
-        return [Ref(name: "refs/heads/main", target: FakeGit.commit, isHead: true)]
+        state.withLock {
+            $0.otherCalls += 1
+            return $0.refs
+        }
+    }
+
+    /// 以後の `branches()` が返す参照（T48）
+    func setRefs(_ refs: [Ref]) {
+        state.withLock { $0.refs = refs }
+    }
+
+    /// 以後の強制でない push を、non-fast-forward の拒否で失敗させる（T48）
+    func setRejectsPush(_ rejects: Bool) {
+        state.withLock { $0.rejectsPush = rejects }
     }
 
     func isValidBranchName(_ name: String) async throws -> Bool {
@@ -486,6 +502,9 @@ final class FakeGitClient: GitClient {
                 if case .push = operation, let failure = state.withLock({ $0.pushFailure }) {
                     throw failure
                 }
+                if case .push(let request) = operation, request.force == .none, state.withLock({ $0.rejectsPush }) {
+                    throw FakeRemoteRejection()
+                }
                 if let stop {
                     continuation.yield(.stopped(stop))
                 }
@@ -566,6 +585,11 @@ enum FakeGitWrite: Hashable {
 
 struct FakeGitError: Error, Hashable {
     var name: String
+}
+
+/// non-fast-forward の拒否（T48。`GitError.remoteFailed` の代わり）
+struct FakeRemoteRejection: RemoteFailureReporting, Hashable {
+    var remoteFailure: RemoteFailure? { .pushRejected(.nonFastForward) }
 }
 
 /// `FakeGitClient.readBlob` の呼び出し（T43）

@@ -86,3 +86,9 @@ public enum GitError: Error, Sendable, Hashable {
     /// fetch・pull・push の失敗のうち、原因を分類できたもの（認証、push の拒否。設計書 5.1。仕様 GIT-07）
     case remoteFailed(RemoteFailure, CommandRecord)
 }
+
+extension GitError: RemoteFailureReporting {
+    public var remoteFailure: RemoteFailure? {
+        if case .remoteFailed(let failure, _) = self { failure } else { nil }
+    }
+}

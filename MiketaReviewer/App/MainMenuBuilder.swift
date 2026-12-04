@@ -385,6 +385,20 @@ struct MainMenuBuilder {
         menu.addItem(title: SourceControlStrings.unstage, action: #selector(ChangesNavigatorViewController.unstageSelectedChanges(_:)))
         menu.addItem(title: SourceControlStrings.discard, action: #selector(ChangesNavigatorViewController.discardSelectedChanges(_:)))
         menu.addItem(.separator())
+        // リモート操作とブランチ（T48）。受け手はワークスペースのウィンドウ。キー等価は付けない（Xcode の Integrate にもない）
+        menu.addItem(title: SourceControlPresentation.fetch, action: #selector(WorkspaceWindowController.fetchFromRemote(_:)))
+        menu.addItem(title: SourceControlPresentation.pull, action: #selector(WorkspaceWindowController.pullFromRemote(_:)))
+        // プッシュと、その代替の項目（⌥ を押している間だけ出る。計画 2 の K11）。代替は修飾キーだけが違う同じキー等価にする
+        let push = NSMenuItem(title: SourceControlPresentation.push, action: #selector(WorkspaceWindowController.pushToRemote(_:)), keyEquivalent: "")
+        push.keyEquivalentModifierMask = []
+        menu.addItem(push)
+        let forcePush = NSMenuItem(title: SourceControlPresentation.forcePush, action: #selector(WorkspaceWindowController.forcePushToRemote(_:)), keyEquivalent: "")
+        forcePush.keyEquivalentModifierMask = .option
+        forcePush.isAlternate = true
+        menu.addItem(forcePush)
+        menu.addItem(.separator())
+        menu.addItem(title: SourceControlPresentation.newBranch, action: #selector(WorkspaceWindowController.createNewBranch(_:)))
+        menu.addItem(.separator())
         menu.addItem(title: SourceControlStrings.createRepository, action: #selector(WorkspaceWindowController.createGitRepository(_:)))
         return menu
     }

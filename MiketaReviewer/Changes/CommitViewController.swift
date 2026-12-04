@@ -68,32 +68,6 @@ nonisolated enum CommitPresentation {
     }
 }
 
-/// コミットの入力欄の確認（テストで差し替える）
-protocol CommitPrompting {
-    /// プッシュ先のリモートを選ばせる（K11）。キャンセルなら nil
-    func chooseRemote(_ remotes: [String], on window: NSWindow) async -> String?
-}
-
-/// リモートを選ぶシート（`NSAlert` にポップアップを付けたもの）
-struct CommitAlert: CommitPrompting {
-    func chooseRemote(_ remotes: [String], on window: NSWindow) async -> String? {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "Choose a remote to push to.", comment: "Title of the sheet that asks which remote to push a branch without upstream to")
-        alert.informativeText = String(
-            localized: "The branch has no upstream. It’ll be pushed to a branch with the same name on the remote you choose, and that branch becomes its upstream.",
-            comment: "Explanation in the sheet that asks which remote to push to"
-        )
-        let popUp = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 240, height: 26), pullsDown: false)
-        popUp.addItems(withTitles: remotes)
-        popUp.setAccessibilityLabel(String(localized: "Remote", comment: "Accessibility label of the remote pop-up in the sheet that asks which remote to push to"))
-        alert.accessoryView = popUp
-        alert.addButton(withTitle: String(localized: "Push", comment: "Default button of the sheet that asks which remote to push to"))
-        alert.addButton(withTitle: CommitPresentation.cancel)
-        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
-        return popUp.titleOfSelectedItem
-    }
-}
-
 /// コミットの入力欄をまとめたビュー。入力欄にフォーカスがあるときの ⌘↩ を受ける（GIT-04）
 final class CommitPanelView: NSView {
     /// ⌘↩ を押したときに呼ぶ
@@ -187,7 +161,8 @@ final class CommitViewController: NSViewController {
 
     /// ナビゲータのほかの操作（ステージなど）が動いていないか。持ち主が設定する
     var canStartOperation: @MainActor () -> Bool = { true }
-    private let prompter: any CommitPrompting
+    /// プッシュ先のリモートを選ぶシート、強制プッシュの確認、拒否の知らせ（T48。ツールバーのプッシュと同じ）
+    private let prompter: any SourceControlPrompting
     private let logger = Logger(subsystem: AppLog.subsystem, category: "App.commit")
     private var observation: Task<Void, Never>?
     /// 実行中のコミット（としてプッシュ）。同時に 2 つ始めない
@@ -195,7 +170,7 @@ final class CommitViewController: NSViewController {
         didSet { updateControls() }
     }
 
-    init(composer: CommitComposer, prompter: any CommitPrompting = CommitAlert()) {
+    init(composer: CommitComposer, prompter: any SourceControlPrompting = SourceControlAlert()) {
         self.composer = composer
         self.prompter = prompter
         super.init(nibName: nil, bundle: nil)
@@ -439,7 +414,7 @@ final class CommitViewController: NSViewController {
         let prompter = prompter
         commitTask = Task { [weak self] in
             do {
-                _ = try await composer.commit(push: push) { remotes in await prompter.chooseRemote(remotes, on: window) }
+                _ = try await composer.commit(push: push, prompts: prompter.remotePrompts(for: window))
             } catch {
                 self?.logger.error("Committing failed: \(String(describing: error), privacy: .private)")
                 if let content = ErrorPresenter.content(forCommit: error) {

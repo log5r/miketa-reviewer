@@ -87,6 +87,14 @@ public enum ForcePush: Sendable, Hashable {
     case withLease(expected: ObjectID?)
 }
 
+/// リモートの失敗の分類を持つエラー（T48。設計書 5.1）。
+///
+/// `GitCLI` の `GitError` が準拠する。`WorkspaceKit` は、これで push の拒否を見分けて強制プッシュを勧める
+public protocol RemoteFailureReporting: Error {
+    /// 分類できたリモートの失敗。分類できない失敗なら nil
+    var remoteFailure: RemoteFailure? { get }
+}
+
 /// 分類できたリモートの失敗（仕様 GIT-07）
 public enum RemoteFailure: Sendable, Hashable {
     case authentication(AuthenticationFailure)

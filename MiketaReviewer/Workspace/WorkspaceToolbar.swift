@@ -5,7 +5,8 @@ import AppKit
 /// 項目は左から次の順に並べる。
 /// 1. サイドバーの切り替え（標準の項目）と、サイドバーの区切り（`NSTrackingSeparatorToolbarItem`）
 /// 2. 差分のレイアウトの切り替え（T42。差分ビューを見せている間だけ出す）
-/// 3. 状態の表示（`statusItemIdentifiers`）。制限モードの表示（T05）。Git とエージェントの項目（フェーズ 2・3）もここに足す
+/// 3. 状態の表示（`statusItemIdentifiers`）。リモート操作の進捗、ブランチピッカー、フェッチ、プル、プッシュ（T48）、制限モードの表示（T05）。
+///    エージェントの項目（フェーズ 3）もここに足す
 /// 4. インスペクタの区切りと切り替え（標準の項目）。インスペクタがあるときだけ
 ///
 /// 標準の切り替えの項目は、target を nil にして `toggleSidebar(_:)`／`toggleInspector(_:)` を送る。
@@ -29,7 +30,14 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
 
     /// 状態の表示の項目。可変スペースの後ろ（右寄せ）に並ぶ。状態によって出し隠しする項目は、並びから外さずに
     /// `NSToolbarItem.isHidden` で切り替える（設計書 2.3）
-    let statusItemIdentifiers: [NSToolbarItem.Identifier] = [WorkspaceToolbar.restrictedModeItemIdentifier]
+    let statusItemIdentifiers: [NSToolbarItem.Identifier] = WorkspaceToolbar.sourceControlItemIdentifiers + [WorkspaceToolbar.restrictedModeItemIdentifier]
+
+    /// Git の項目に最後に当てた中身（T48。項目を後から作るときに使う）
+    var sourceControlState: SourceControlToolbarState?
+    /// ブランチピッカーのメニューの delegate（ウィンドウ。開くたびに中身を作り直す）。ピッカーができる前に設定してもよい
+    weak var branchMenuDelegate: (any NSMenuDelegate)? {
+        didSet { branchPopUp?.menu?.delegate = branchMenuDelegate }
+    }
 
     /// ツールバーを作る。区切りが分割の位置に揃うよう、`NSToolbar` は分割ビューと同じウィンドウに付ける。
     /// `NSToolbar` は delegate を弱く参照するので、呼び出し側がこのオブジェクトを保持する。
@@ -39,7 +47,7 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
         super.init()
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
-        // 項目が揃うフェーズ 2 以降に、カスタマイズを許すかを決める
+        // カスタマイズを許すかは未決（計画 1 の G58。計画 2 の 8.4 の H6）。決まるまで切っておく
         toolbar.allowsUserCustomization = false
     }
 
@@ -77,7 +85,7 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
         case Self.diffLayoutItemIdentifier:
             Self.makeDiffLayoutItem()
         default:
-            nil
+            makeSourceControlItem(itemIdentifier)
         }
     }
 
@@ -162,7 +170,10 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
         case .toggleInspector:
             item.view?.setAccessibilityIdentifier(Self.toggleInspectorAccessibilityIdentifier)
         default:
-            break
+            // Git の項目は、ウィンドウが先に当てた中身で始める（T48）
+            if let state = sourceControlState, Self.sourceControlItemIdentifiers.contains(item.itemIdentifier) {
+                Self.apply(state, to: item)
+            }
         }
     }
 }

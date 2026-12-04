@@ -133,22 +133,26 @@ public final class CommitComposer {
     public private(set) var activity: Activity = .idle
 
     @ObservationIgnored private let repository: RepositoryModel
+    /// プッシュ先の決定とプッシュ（T48。ツールバーと同じ流れ。計画 2 の 8.4 の H5）
+    @ObservationIgnored public let remote: RemoteOperations
     /// amend で欄に入れたメッセージ。外したときに、欄がこのままなら空に戻す
     @ObservationIgnored private var amendPrefill: (subject: String, body: String)?
     /// このマージでマージのメッセージを入れた（K12。1 回のマージで 1 回だけ入れる）
     @ObservationIgnored private var didPrefillMerge = false
 
-    public init(repository: RepositoryModel) {
+    /// - Parameter remote: プッシュに使うモデル。nil なら専用のものを作る（テスト用）。アプリはセッションの `remote` を渡す
+    public init(repository: RepositoryModel, remote: RemoteOperations? = nil) {
         self.repository = repository
+        self.remote = remote ?? RemoteOperations(repository: repository)
     }
 
     private var status: RepositoryStatus? {
         if case .loaded(let snapshot) = repository.state { snapshot.status } else { nil }
     }
 
-    /// コミットできない理由。nil ならコミットできる
+    /// コミットできない理由。nil ならコミットできる。リモート操作（ツールバーの fetch など）の最中もコミットできない
     public var blocker: CommitBlocker? {
-        guard activity == .idle, let status else { return .unavailable }
+        guard activity == .idle, remote.activity == .idle, let status else { return .unavailable }
         if subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .emptySubject }
         if status.entries.contains(where: { if case .conflict = $0 { true } else { false } }) { return .unresolvedConflicts }
         let hasStaged = status.entries.contains { entry in
@@ -160,7 +164,7 @@ public final class CommitComposer {
 
     /// amend を選べるか（読み込み済みで HEAD にコミットがあり、操作の最中でない）
     public var canAmend: Bool {
-        activity == .idle && status?.branch.commit != nil
+        activity == .idle && remote.activity == .idle && status?.branch.commit != nil
     }
 
     /// amend を切り替える。入れたときに欄が両方とも空なら、HEAD のメッセージを入れる。
@@ -207,27 +211,25 @@ public final class CommitComposer {
         subject.isEmpty && body.isEmpty
     }
 
-    /// コミットする。`push` なら、先にプッシュ先を決め、コミットが成功したときだけプッシュする。
+    /// コミットする。`push` なら、先にプッシュ先を決め、コミットが成功したときだけプッシュする（T48 から `RemoteOperations` を通す）。
     ///
     /// 成功したら欄を空にし、amend を外す。コミットに失敗したら欄を残す。
-    /// 呼んだ Task をキャンセルすると、プッシュの消費をやめて（git が止まる）`.pushCancelled` を返す
-    /// - Parameter chooseRemote: 上流がなく既定のリモートを決められないときに、プッシュ先のリモートを選ばせる。nil はキャンセル
+    /// 呼んだ Task をキャンセルするか、`remote.cancel()`（ツールバーの中止）でプッシュを止めると `.pushCancelled` を返す。
+    /// 拒否の知らせで強制プッシュを選ばなかったときも `.pushCancelled` を返す（知らせは済んでいる）
+    /// - Parameter prompts: プッシュ先のリモートを選ばせる、強制プッシュを確かめる、拒否を知らせる
     /// - Throws: コミットできない（`blocker` が nil でない）ときは `RepositoryError.notAvailable`。
     ///   プッシュ先を決められなければ `CommitError.cannotPush`、プッシュの失敗は `CommitError.pushFailed`
-    public func commit(push: Bool, chooseRemote: @MainActor ([String]) async -> String? = { _ in nil }) async throws -> CommitOutcome {
-        guard blocker == nil, let status else { throw RepositoryError.notAvailable }
+    public func commit(push: Bool, prompts: RemotePrompts = RemotePrompts()) async throws -> CommitOutcome {
+        guard blocker == nil, status != nil else { throw RepositoryError.notAvailable }
         activity = .committing
         defer { activity = .idle }
 
         var pushRequest: PushRequest?
         if push {
-            switch PushDestination.resolve(branch: status.branch, remotes: try await repository.remotes()) {
-            case .request(let request):
+            do {
+                guard let request = try await remote.pushRequest(prompts: prompts) else { return .cancelled }
                 pushRequest = request
-            case .chooseRemote(let remotes):
-                guard case .branch(let branch) = status.branch.head, let remote = await chooseRemote(remotes) else { return .cancelled }
-                pushRequest = PushRequest(remote: remote, branch: branch, setsUpstream: true)
-            case let destination:
+            } catch RemoteOperationError.cannotPush(let destination) {
                 throw CommitError.cannotPush(destination)
             }
         }
@@ -242,15 +244,18 @@ public final class CommitComposer {
         guard let pushRequest else { return .committed(commit) }
         activity = .pushing(nil)
         do {
-            for try await event in try repository.push(pushRequest) {
-                if case .progress(let progress) = event {
-                    activity = .pushing(progress)
-                }
+            let outcome = try await remote.push(pushRequest, prompts: prompts) { [weak self] progress in
+                self?.activity = .pushing(progress)
             }
+            return outcome == .cancelled || Task.isCancelled ? .pushCancelled(commit) : .pushed(commit)
         } catch {
             if Task.isCancelled || error is CancellationError { return .pushCancelled(commit) }
             throw CommitError.pushFailed(commit: commit, underlying: error)
         }
-        return Task.isCancelled ? .pushCancelled(commit) : .pushed(commit)
+    }
+
+    /// `commit(push:prompts:)` のうち、リモートを選ばせることだけを渡す形
+    public func commit(push: Bool, chooseRemote: @escaping @MainActor @Sendable ([String]) async -> String?) async throws -> CommitOutcome {
+        try await commit(push: push, prompts: RemotePrompts(chooseRemote: chooseRemote))
     }
 }
