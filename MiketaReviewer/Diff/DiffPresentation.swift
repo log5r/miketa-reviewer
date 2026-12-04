@@ -182,4 +182,30 @@ nonisolated enum DiffPresentation {
     static var layoutToolbarLabel: String {
         String(localized: "Diff Layout", comment: "Toolbar item that switches the diff between side-by-side and inline")
     }
+
+    // MARK: - 移動（T45。DF-06）
+
+    static var nextChangeTitle: String {
+        String(localized: "Next Change", comment: "View menu item that moves to the next change in the diff, continuing to the next changed file")
+    }
+
+    static var previousChangeTitle: String {
+        String(localized: "Previous Change", comment: "View menu item that moves to the previous change in the diff, continuing to the previous changed file")
+    }
+
+    static var nextFileTitle: String {
+        String(localized: "Next Changed File", comment: "View menu item that opens the diff of the next file in the Changes navigator")
+    }
+
+    static var previousFileTitle: String {
+        String(localized: "Previous Changed File", comment: "View menu item that opens the diff of the previous file in the Changes navigator")
+    }
+
+    /// 変更へ移ったときに VoiceOver に知らせる文
+    static func changePosition(_ number: Int, of count: Int) -> String {
+        String(
+            localized: "Change \(number) of \(count)",
+            comment: "VoiceOver announcement after moving to a change in a diff. The arguments are the position of the change and the number of changes"
+        )
+    }
 }

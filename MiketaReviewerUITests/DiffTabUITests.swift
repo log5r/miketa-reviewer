@@ -148,4 +148,44 @@ final class DiffTabUITests: XCTestCase {
         XCTAssertTrue(app.menuBars.menuItems["Show Diff Side by Side"].waitForExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
     }
+
+    /// キーボード（⌃⌥⌘↓、表示 > 次の変更）で次の変更へ移り、変更の行を選ぶ。ファイルの最後の変更の次は、
+    /// 「変更」ナビゲータの次のファイルの差分を開く（T45。DF-06）
+    @MainActor
+    func testKeyboardMovesToNextChange() throws {
+        let launch = try UITestLaunch(for: self)
+        try UITestGit.makeRepository(launch, files: ["a.txt", "b.txt"])
+        // a.txt を 40 行にしてコミットし、離れた 2 か所（3 行目と 35 行目）を変える
+        var lines = (1...40).map { "line \($0)" }
+        let a = launch.workspaceFolder.appending(path: "a.txt")
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: a)
+        try UITestGit.run(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-am", "Lines"], in: launch.workspaceFolder)
+        lines[2] = "changed 3"
+        lines[34] = "changed 35"
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: a)
+        try Data("text\nchanged b\n".utf8).write(to: launch.workspaceFolder.appending(path: "b.txt"))
+        let app = makeApplication(launch)
+        let window = launchChanges(app)
+
+        let row = row("unstaged", "a.txt", in: window)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        let table = window.tables.element(identifiedBy: Identifier.table)
+        XCTAssertTrue(table.waitForExistence(timeout: 10))
+        let selected = table.tableRows.matching(NSPredicate(format: "selected == true"))
+        func selectedRowContains(_ text: String) -> Bool {
+            let match = selected.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            return match.waitForExistence(timeout: 5)
+        }
+
+        app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
+        XCTAssertTrue(selectedRowContains("changed 3"))
+        app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
+        XCTAssertTrue(selectedRowContains("changed 35"))
+
+        // 最後の変更の次は b.txt の差分（プレビューなので a.txt のタブと置き換わる）
+        app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
+        XCTAssertTrue(diffTab("b.txt", in: window).waitForExistence(timeout: 10))
+        XCTAssertTrue(selectedRowContains("changed b"))
+    }
 }

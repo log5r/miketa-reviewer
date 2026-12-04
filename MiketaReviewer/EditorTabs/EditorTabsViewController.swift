@@ -233,6 +233,11 @@ final class EditorTabsViewController: NSViewController {
     /// 選択中の差分のタブ（T43）
     var selectedDiffTabViewController: DiffTabViewController? {
         guard let selected = documents.selected else { return nil }
-        return tabContents.first { $0.document === selected } as? DiffTabViewController
+        return diffTabViewController(for: selected)
+    }
+
+    /// 文書の差分のタブ（T45）
+    func diffTabViewController(for document: OpenDocument) -> DiffTabViewController? {
+        tabContents.first { $0.document === document } as? DiffTabViewController
     }
 }

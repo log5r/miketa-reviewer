@@ -1,3 +1,4 @@
+import DiffCore
 import GitKit
 
 /// 「変更」ナビゲータのグループ（設計 2.3。仕様 GIT-01）。並びは表示の順
@@ -164,5 +165,29 @@ public enum ChangeAction: Sendable, Hashable, CaseIterable {
             result.append(item.group == .untracked ? .untrackedFile(item.path) : .trackedFile(item.path))
         }
         return result
+    }
+}
+
+// MARK: - 次・前のファイル（T45。仕様 DF-06。設計 8.2 の「移動、選択、コピー、検索」）
+
+extension ChangeList {
+    /// 差分を開ける項目を、ナビゲータの並び（グループ、項目の順）で。ワークスペースの外の項目は開けないので除く（T55 まで）
+    public var navigableItems: [ChangeItem] {
+        groups.flatMap(\.items).filter { $0.workspacePath != nil }
+    }
+
+    /// 今の差分の次・前の項目。
+    ///
+    /// 今の項目は、パスが同じで比較対象がグループの既定（`DiffComparison.default(for:)`）のもの、なければパスが同じ最初のもの。
+    /// どちらもなければ、次は先頭、前は末尾の項目。端の先は nil
+    public func item(adjacentTo path: WorkspacePath?, comparison: DiffComparison?, direction: DiffNavigationDirection) -> ChangeItem? {
+        let items = navigableItems
+        let current = items.firstIndex { $0.workspacePath == path && DiffComparison.default(for: $0.group) == comparison }
+            ?? items.firstIndex { $0.workspacePath == path }
+        guard let current else {
+            return direction == .next ? items.first : items.last
+        }
+        let target = direction == .next ? current + 1 : current - 1
+        return items.indices.contains(target) ? items[target] : nil
     }
 }

@@ -2,10 +2,32 @@ import AppKit
 import DiffCore
 import SyntaxKit
 
-/// 差分ビューの表（T42。設計書 8.2）。横向きのスクロールを本文のずれに変える（本文は折り返さず、行番号はずらさない）
+/// 差分ビューの表（T42。設計書 8.2）。横向きのスクロールを本文のずれに変える（本文は折り返さず、行番号はずらさない）。
+/// 本文の欄のクリックは文字の選択に回す（T45）
 final class DiffTableView: NSTableView {
     /// 横向きのスクロールを受ける。引数は本文を右へ動かす量（ポイント。負なら左へ）
     var horizontalScrollHandler: ((CGFloat) -> Void)?
+    /// マウスのボタンを押した。文字の選択として扱ったら true を返す（行の選択にしない）
+    var mouseDownHandler: ((NSEvent) -> Bool)?
+    /// 最初の応答者になった・やめた（文字の選択の色を変える）
+    var firstResponderHandler: ((Bool) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        if mouseDownHandler?(event) == true { return }
+        super.mouseDown(with: event)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { firstResponderHandler?(true) }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { firstResponderHandler?(false) }
+        return resigned
+    }
 
     override func scrollWheel(with event: NSEvent) {
         // トラックパッドの横の動きと Shift+ホイール（AppKit が横の量にする）は本文のずれに変え、縦は表に任せる
@@ -68,6 +90,64 @@ final class DiffRenderContext {
         }
     }
 
+    // MARK: - 文字の選択と位置（T45）
+
+    /// 文字の選択。行が変わると差分ビューが外す
+    var textSelection: DiffTextSelection?
+    /// 表が最初の応答者か（選択の色を変える）
+    var selectionIsActive = false
+
+    var selectionColor: NSColor {
+        selectionIsActive ? .selectedTextBackgroundColor : .unemphasizedSelectedTextBackgroundColor
+    }
+
+    /// 列の本文の欄（クリップする範囲）。`bounds` は行のセルの範囲。インラインの右は空
+    func textArea(_ column: DiffColumn, in bounds: NSRect) -> NSRect {
+        let minX: CGFloat
+        let maxX: CGFloat
+        switch (layout, column) {
+        case (.sideBySide, .left):
+            minX = numberWidth + markerWidth
+            maxX = bounds.width / 2
+        case (.sideBySide, .right):
+            minX = bounds.width / 2 + numberWidth + markerWidth
+            maxX = bounds.width
+        case (.inline, .left):
+            minX = numberWidth * 2 + markerWidth
+            maxX = bounds.width
+        case (.inline, .right):
+            return .zero
+        }
+        return NSRect(x: bounds.minX + minX, y: bounds.minY, width: max(maxX - minX, 0), height: bounds.height)
+    }
+
+    /// 列の本文を描き始める x（横のずれを引いたもの）
+    func textOrigin(_ column: DiffColumn, in bounds: NSRect) -> CGFloat {
+        textArea(column, in: bounds).minX + 2 - horizontalOffset
+    }
+
+    /// x の位置の列
+    func column(atX x: CGFloat, width: CGFloat) -> DiffColumn {
+        layout == .sideBySide && x >= width / 2 ? .right : .left
+    }
+
+    /// 本文の中の位置（UTF-16）の、本文の先頭からの x。描くときと同じ字体と段落の属性で Core Text に測らせる
+    func x(ofOffset offset: Int, in text: String) -> CGFloat {
+        guard offset > 0, !text.isEmpty else { return 0 }
+        return CTLineGetOffsetForStringIndex(coreTextLine(for: text), min(offset, text.utf16.count), nil)
+    }
+
+    /// 本文の先頭からの x にもっとも近い文字の境目（UTF-16）
+    func offset(atX x: CGFloat, in text: String) -> Int {
+        guard !text.isEmpty else { return 0 }
+        let index = CTLineGetStringIndexForPosition(coreTextLine(for: text), CGPoint(x: x, y: 0))
+        return index == kCFNotFound ? 0 : min(max(index, 0), text.utf16.count)
+    }
+
+    private func coreTextLine(for text: String) -> CTLine {
+        CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: textAttributes))
+    }
+
     /// 本文の属性つき文字列。ハイライトの前景色と、行内差分の強調の背景を重ねる（T44。DF-02、DF-03）。
     /// 「カラーで区別しない」のときは、強調した範囲に下線も引く
     func attributedText(for side: DiffLineSide) -> NSAttributedString {
@@ -119,6 +199,8 @@ struct DiffLineSide: Equatable {
 final class DiffLineCellView: NSTableCellView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("DiffLineCell")
     weak var context: DiffRenderContext?
+    /// 設定したときの表の行の番号。展開で上に行が挿入されても読み直されないセルがあるので、描くときは `currentRow` を使う
+    private(set) var row = -1
     /// 並列は左右、インラインは `left` だけ
     private(set) var left: DiffLineSide?
     private(set) var right: DiffLineSide?
@@ -137,7 +219,8 @@ final class DiffLineCellView: NSTableCellView {
 
     override var isFlipped: Bool { true }
 
-    func configure(left: DiffLineSide?, right: DiffLineSide?, accessibilityLabel: String, context: DiffRenderContext) {
+    func configure(row: Int, left: DiffLineSide?, right: DiffLineSide?, accessibilityLabel: String, context: DiffRenderContext) {
+        self.row = row
         self.left = left
         self.right = right
         self.context = context
@@ -145,13 +228,32 @@ final class DiffLineCellView: NSTableCellView {
         needsDisplay = true
     }
 
+    /// 表の今の行の番号（文字の選択を描く。T45）。表に載っていなければ設定したときの番号
+    var currentRow: Int {
+        var view = superview
+        while let current = view, !(current is NSTableView) {
+            view = current.superview
+        }
+        if let table = view as? NSTableView {
+            let index = table.row(for: self)
+            if index >= 0 { return index }
+        }
+        return row
+    }
+
+    /// 列に出している片側（詰め行は本文がないので nil）
+    func side(in column: DiffColumn) -> DiffLineSide? {
+        let side = column == .left ? left : right
+        return side?.kind == .filler ? nil : side
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let context else { return }
         switch context.layout {
         case .sideBySide:
             let half = bounds.width / 2
-            drawSide(left, in: NSRect(x: 0, y: 0, width: half, height: bounds.height), showsNewNumber: false, context: context)
-            drawSide(right, in: NSRect(x: half, y: 0, width: bounds.width - half, height: bounds.height), showsNewNumber: true, context: context)
+            drawSide(left, column: .left, in: NSRect(x: 0, y: 0, width: half, height: bounds.height), showsNewNumber: false, context: context)
+            drawSide(right, column: .right, in: NSRect(x: half, y: 0, width: bounds.width - half, height: bounds.height), showsNewNumber: true, context: context)
             NSColor.separatorColor.setFill()
             NSRect(x: half - 0.5, y: 0, width: 1, height: bounds.height).fill()
         case .inline:
@@ -159,7 +261,25 @@ final class DiffLineCellView: NSTableCellView {
         }
     }
 
-    private func drawSide(_ side: DiffLineSide?, in rect: NSRect, showsNewNumber: Bool, context: DiffRenderContext) {
+    /// 本文の範囲（UTF-16）の矩形（セルの座標）。検索の印に使う（T45）
+    func rect(forCharacters range: Range<Int>, in column: DiffColumn) -> NSRect? {
+        guard let context, let side = side(in: column) else { return nil }
+        let origin = context.textOrigin(column, in: bounds)
+        let minX = origin + context.x(ofOffset: range.lowerBound, in: side.text)
+        let maxX = origin + context.x(ofOffset: range.upperBound, in: side.text)
+        return NSRect(x: minX, y: bounds.minY, width: max(maxX - minX, 1), height: bounds.height)
+    }
+
+    /// 本文の範囲だけを描く（検索の印の中に文字を描く。T45）
+    func drawCharacters(_ range: Range<Int>, in column: DiffColumn) {
+        guard let context, let side = side(in: column), let rect = rect(forCharacters: range, in: column) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        rect.intersection(context.textArea(column, in: bounds)).clip()
+        context.attributedText(for: side).draw(at: NSPoint(x: context.textOrigin(column, in: bounds), y: textY(for: side, context: context)))
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private func drawSide(_ side: DiffLineSide?, column: DiffColumn, in rect: NSRect, showsNewNumber: Bool, context: DiffRenderContext) {
         guard let side else { return }
         if side.kind == .filler {
             drawFiller(in: rect)
@@ -173,8 +293,8 @@ final class DiffLineCellView: NSTableCellView {
         drawNumber(number, in: NSRect(x: rect.minX, y: rect.minY, width: context.numberWidth, height: rect.height), context: context)
         let markerRect = NSRect(x: rect.minX + context.numberWidth, y: rect.minY, width: context.markerWidth, height: rect.height)
         drawMarker(side.kind, in: markerRect, context: context)
-        let textRect = NSRect(x: markerRect.maxX, y: rect.minY, width: max(rect.maxX - markerRect.maxX, 0), height: rect.height)
-        drawText(side, in: textRect, context: context)
+        drawSelection(side, column: column, context: context)
+        drawText(side, column: column, context: context)
     }
 
     private func drawInline(_ side: DiffLineSide?, context: DiffRenderContext) {
@@ -188,7 +308,8 @@ final class DiffLineCellView: NSTableCellView {
         drawNumber(DiffPresentation.lineNumber(side.newNumber), in: NSRect(x: width, y: 0, width: width, height: bounds.height), context: context)
         let markerRect = NSRect(x: width * 2, y: 0, width: context.markerWidth, height: bounds.height)
         drawMarker(side.kind, in: markerRect, context: context)
-        drawText(side, in: NSRect(x: markerRect.maxX, y: 0, width: max(bounds.width - markerRect.maxX, 0), height: bounds.height), context: context)
+        drawSelection(side, column: .left, context: context)
+        drawText(side, column: .left, context: context)
     }
 
     private func drawNumber(_ number: String, in rect: NSRect, context: DiffRenderContext) {
@@ -206,14 +327,32 @@ final class DiffLineCellView: NSTableCellView {
         string.draw(at: NSPoint(x: rect.minX + (rect.width - size.width) / 2, y: rect.minY + (rect.height - size.height) / 2))
     }
 
-    private func drawText(_ side: DiffLineSide, in rect: NSRect, context: DiffRenderContext) {
-        guard !side.text.isEmpty, rect.width > 0 else { return }
+    private func textY(for side: DiffLineSide, context: DiffRenderContext) -> CGFloat {
+        let height = NSAttributedString(string: side.text.isEmpty ? " " : side.text, attributes: context.textAttributes).size().height
+        return bounds.minY + (bounds.height - height) / 2
+    }
+
+    private func drawText(_ side: DiffLineSide, column: DiffColumn, context: DiffRenderContext) {
+        let area = context.textArea(column, in: bounds)
+        guard !side.text.isEmpty, area.width > 0 else { return }
         NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: rect).addClip()
-        let string = context.attributedText(for: side)
-        let height = string.size().height
-        string.draw(at: NSPoint(x: rect.minX + 2 - context.horizontalOffset, y: rect.minY + (rect.height - height) / 2))
+        NSBezierPath(rect: area).addClip()
+        context.attributedText(for: side).draw(at: NSPoint(x: context.textOrigin(column, in: bounds), y: textY(for: side, context: context)))
         NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// 文字の選択（T45）。本文の下に塗る。改行まで選んだ行は列の右端まで塗る
+    private func drawSelection(_ side: DiffLineSide, column: DiffColumn, context: DiffRenderContext) {
+        guard let selection = context.textSelection, selection.column == column,
+              let selected = selection.range(inRow: currentRow, length: side.text.utf16.count) else { return }
+        let area = context.textArea(column, in: bounds)
+        let origin = context.textOrigin(column, in: bounds)
+        let minX = origin + context.x(ofOffset: selected.range.lowerBound, in: side.text)
+        let maxX = selected.includesLineBreak ? area.maxX : origin + context.x(ofOffset: selected.range.upperBound, in: side.text)
+        let rect = NSRect(x: minX, y: bounds.minY, width: maxX - minX, height: bounds.height).intersection(area)
+        guard !rect.isEmpty else { return }
+        context.selectionColor.setFill()
+        rect.fill()
     }
 
     /// 詰め行は斜線の模様（色だけに頼らず、行がないことを示す）

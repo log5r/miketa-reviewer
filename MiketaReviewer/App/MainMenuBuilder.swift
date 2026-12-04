@@ -327,6 +327,25 @@ struct MainMenuBuilder {
             title: DiffPresentation.toggleLayoutTitle(current: .sideBySide),
             action: #selector(DiffViewController.toggleDiffLayout(_:))
         )
+        // 差分の移動（T45。設計書 8.2）。受け手はワークスペースのウィンドウ。テキスト編集の矢印のキー（⌘・⌥・⌃ の 1 つ）と重ねない
+        let arrowModifiers: NSEvent.ModifierFlags = [.command, .option, .control]
+        menu.addItem(.separator())
+        menu.addItem(
+            title: DiffPresentation.nextChangeTitle,
+            action: #selector(WorkspaceWindowController.showNextChange(_:)), key: Self.arrowKey(NSDownArrowFunctionKey), modifiers: arrowModifiers
+        )
+        menu.addItem(
+            title: DiffPresentation.previousChangeTitle,
+            action: #selector(WorkspaceWindowController.showPreviousChange(_:)), key: Self.arrowKey(NSUpArrowFunctionKey), modifiers: arrowModifiers
+        )
+        menu.addItem(
+            title: DiffPresentation.nextFileTitle,
+            action: #selector(WorkspaceWindowController.showNextChangedFile(_:)), key: Self.arrowKey(NSRightArrowFunctionKey), modifiers: arrowModifiers
+        )
+        menu.addItem(
+            title: DiffPresentation.previousFileTitle,
+            action: #selector(WorkspaceWindowController.showPreviousChangedFile(_:)), key: Self.arrowKey(NSLeftArrowFunctionKey), modifiers: arrowModifiers
+        )
         menu.addItem(.separator())
         // 明示的に置くと、AppKit は同じ項目を足さず、タイトル（フルスクリーンにする／解除する）を状態に合わせて変える
         menu.addItem(
@@ -334,6 +353,11 @@ struct MainMenuBuilder {
             action: #selector(NSWindow.toggleFullScreen(_:)), key: "f", modifiers: [.command, .control]
         )
         return menu
+    }
+
+    /// 矢印のキーのキー等価の文字
+    private static func arrowKey(_ key: Int) -> String {
+        String(UnicodeScalar(UInt16(key)).map(Character.init) ?? " ")
     }
 
     /// 表示 > ナビゲータ（T40。設計書 2.3）。受け手はワークスペースのウィンドウ。Xcode のナビゲータの切り替えと同じ数字の並び
