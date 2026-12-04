@@ -160,10 +160,8 @@ final class WorkspaceWindowLayoutTests {
         #expect(toolbar === controller.toolbar.toolbar)
         #expect(toolbar.delegate === controller.toolbar)
         #expect(window.toolbarStyle == .unified)
-        // 状態の表示（制限モード）は並びに入っているが、信頼済みのウィンドウでは隠れている
-        #expect(toolbar.items.map(\.itemIdentifier) == [
-            .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, WorkspaceToolbar.restrictedModeItemIdentifier,
-        ])
+        // 差分の表示と状態の表示（Git の項目、制限モード）は並びに入っている。見せるかどうかは状態で決まる
+        #expect(toolbar.items.map(\.itemIdentifier) == controller.toolbar.itemIdentifiers)
 
         // サイドバーの切り替えは、表示メニューの項目と同じセレクタをレスポンダチェーンへ送る
         let toggle = try #require(toolbar.items.first { $0.itemIdentifier == .toggleSidebar })

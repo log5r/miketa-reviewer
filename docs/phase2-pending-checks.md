@@ -7,31 +7,15 @@
 
 ## 実行できなかったテスト
 
-| タスク | テスト | 理由 | 済んだこと |
-|---|---|---|---|
-| T26 | アプリのユニットテスト（`xcodebuild test … -only-testing:MiketaReviewerTests`） | 実装した機械の macOS が 27.0.1 で、テストのターゲットの配置先（macOS 27.2）より古く、xcodebuild が実行を断った | アプリのビルドと `build-for-testing` は通った。T26 はアプリのコードを変えていない（パッケージに `DiffCore` を足し、`MiketaCore` に加えただけ） |
-| T27 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T27 はアプリのコードを変えていない（`DiffCore` の中だけ） |
-| T28 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T28 はアプリのコードを変えていない（`DiffCore` の中だけ） |
-| T29 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T29 はアプリのコードを変えていない（`DiffCore` の中だけ） |
-| T30 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T30 はアプリのコードを変えていない（`DiffCore` の中だけ） |
-| T31 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T31 はアプリのコードを変えていない（パッケージに `GitKit` を足し、`MiketaCore` に加えただけ） |
-| T32 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T32 はアプリのコードを変えていない（パッケージに `GitCLI` を足し、`MiketaMac` に加え、`ProcessKit` に進捗を受け取りながらの実行を足しただけ） |
-| T33 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T33 はアプリのコードを変えていない（`GitKit` と `GitCLI` の中だけ） |
-| T34 | 同上（T34 で足したのは `WorkspaceTrustTests` の取り消しの 5 本と、`AppLaunchConfigurationTests` の `-MiketaIsolateGitConfig` の 2 本） | 同上 | アプリのビルドと `build-for-testing` は通った。T34 はアプリのコードを変えた（ホストに git の設定を渡す、DEBUG の起動引数、ファイルメニューの「フォルダの信頼を取り消す…」と確認のシート）ので、ユニットテストの実行が要る |
-| T35 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T35 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ） |
-| T36 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T36 で変えたアプリのコードは、ホストにスナップショットの除外のファイルの場所を渡す 1 か所だけで、足したアプリのテストはない |
-| T37 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T37 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit`、`LocalHost` の中だけ） |
-| T38 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T38 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ） |
-| T39 | 同上 | 同上 | アプリのビルドと `build-for-testing` は通った。T39 はアプリのコードを変えていない（`GitKit`、`GitCLI`、`WorkspaceKit` の中だけ）。リモートはどれも一時ディレクトリの bare リポジトリか偽の ssh で、外へ通信しない |
-| T40 | 同上（T40 で足したのは `ChangesNavigatorTests` の 9 本と、`MainMenuBuilderTests`、`MenuResponderChainTests`、`WorkspaceWindowLayoutTests` の更新） | 同上 | アプリのビルドと `build-for-testing` は通った。一覧の振り分けと操作の対象は `WorkspaceKit` の `ChangeListTests`（7 本）に置き、この機械で通った |
-| T41 | 同上（T41 で足したのは `FileTreeGitDecorationTests` の 4 本） | 同上 | アプリのビルドと `build-for-testing` は通った。状態の振り分け、サブタイトルの文字、索引の切り替えは `WorkspaceKit` の `FileGitStatusTests`（7 本）と `GitFileIndexTests`（9 本）に、git の一覧のサブモジュールの除外は `GitCLI` のテストに置き、この機械で通った。性能テスト（`GitFileIndexPerformanceTests`）も通った（562 ミリ秒、上限 3 秒） |
-| T42 | 同上（T42 で足したのは `DiffViewTests` の 24 本（引数つきを 1 本と数える。レビューの指摘で 2 本足した）と、`WorkspaceWindowLayoutTests` のツールバーの並びの更新） | 同上 | アプリのビルドと `build-for-testing` は通った。行モデル（並び、展開、詰め行）は T29 の `DiffCore` のテストで、この機械で通っている。画面外のビューで確かめるテスト（行の数、展開でセルが残る、切り替えで見ていた行が残る、横スクロールの範囲）は CI で初めて走る。手で確かめる項目は T43 で差分のタブに載せた後に行う（計画の T42） |
-| T43 | 同上（T43 で足したのは `DiffTabTests` の 14 本と、`ChangesNavigatorTests` の差分を開く 1 本） | 同上 | アプリのビルドと `build-for-testing` は通った。比較対象ごとの内容の取得、DF-17 の振り分け、注記、計算し直しと古い計算の破棄、タブの一覧の操作、保存と復元は `WorkspaceKit` の `DiffTabTests`（31 本。レビューの指摘で LFS のポインタとシンボリックリンクの 4 本を足した）に置き、この機械で通った。アプリのテストは偽の受け手（`FakeDiffLoader`）で結果を渡す |
-| T44 | 同上（T44 で足したのは `DiffDecorationsTests` の 15 本と、`DiffTabTests` の名前の変更の 1 本。レビューの指摘で 4 本足した） | 同上 | アプリのビルドと `build-for-testing` は通った。テストの期待値のうち、行内差分の範囲（T28 の `InlineDiffer`）と Swift のハイライトの区間（`SyntaxHighlighter`）は、パッケージの一時的なテストで同じ入力を流して確かめた。見えている行の飾りを差分ビューのセルに付けるところと、外観での色の解決は CI で初めて走る |
-| T45 | 同上（T45 で足したのは `DiffNavigationViewTests` の 16 本（レビューの指摘で 1 本足した）、`DiffTabTests` の変更を見せる 1 本、`ChangesNavigatorTests` の行を選ぶ 1 本） | 同上 | アプリのビルドと `build-for-testing` は通った。変更の移動の基準、コピーする文字、検索の文字列の区間、次・前のファイルの並びは、`DiffCore` と `WorkspaceKit` のテスト（`DiffNavigationTests` の 9 本、`ChangeListTests` の 2 本）でこの機械でも確かめた。マウスでの文字の選択（ドラッグの追跡）はユニットテストにない（手で確かめる） |
-| T46 | 同上（T46 で足したのは `DiffLineOperationTests` の 16 本（引数つきを 1 本と数える）） | 同上 | アプリのビルドと `build-for-testing` は通った。選択から作る要求の中身（ステージ、アンステージ、破棄の書き込み、ファイル単位への切り替え、比較対象で使えない操作と選択単位を許さないファイルの拒否、破棄の前の記録）と、差分の前提（`editBasis`）の作り方は、`WorkspaceKit` の `RepositoryModelTests`（5 本）と `DiffTabTests`（2 本）でこの機械で通った。アプリのテストの期待値のうち、行の並び（変更の行の範囲、ハンクの数）と行の選択から作る `IndexEdit.Selection` は、パッケージの一時的なテストで同じ入力を流して確かめた。ハンクのボタン、メニューの有効・無効、確認、計算し直しは CI で初めて走る |
-| T47 | 同上（T47 で足したのは `CommitViewTests` の 13 本（⌘↩ のキーと IME の変換中、入力欄の出し分け、無効の状態と読み上げ、件名の Return、文言、git の失敗の詳細、「詳細を表示」）と、`MainMenuBuilderTests` の「コミット…」の 1 本） | 同上 | アプリのビルドと `build-for-testing` は通った。コミットの可否、メッセージの組み立てと分け方、amend とマージのメッセージ、コミットしてプッシュの順序（プッシュ先の決め方、コミットが成功したときだけプッシュする、プッシュの失敗とキャンセル）は、`WorkspaceKit` の `CommitComposerTests`（15 本）、`CommitMessageTests`（3 本）、`PushDestinationTests`（3 本）に置き、この機械で通った |
-| T48 | 同上（T48 で足したのは `SourceControlTests` の 13 本（ブランチのメニューの項目、detached HEAD、ahead／behind の数と読み上げ、ツールバーの状態と項目、「ソース管理」のメニュー、強制プッシュの確認と拒否のシート、新しいブランチのシートの検証、失敗の文言と認証の直し方）と、`WorkspaceWindowLayoutTests`、`WorkspaceTrustTests` のツールバーの並びの更新） | 同上 | アプリのビルドと `build-for-testing` は通った。操作の可否、排他、キャンセル、プッシュ先の決め方、強制プッシュの lease と確認、拒否からの強制プッシュの提案、コミットしてプッシュとの共通化、ブランチの切り替えと作成、名前の検証は `WorkspaceKit` の `RemoteOperationsTests`（19 本。レビューの指摘で、ブランチの切り替え・作成の最中にコミットを断る 1 本を足した）に、ピッカーの一覧の組み立ては `BranchMenuTests`（5 本）に置き、この機械で通った |
+いま、実行できなかったテストはない。
+
+実行済み:
+
+- T26〜T48 のアプリのユニットテスト（2026-12-05）: 配置先を macOS 27.2 から 27.0 に下げ（仕様 2.5）、この機械（macOS 27.0.1）と CI のランナーで実行できるようにした。`MiketaReviewerTests` の 673 本を実行し、初回に 5 本が失敗した。直して、すべて通った。
+  - `WorkspaceWindowLayoutTests.toolbarHasSidebarToggleAndTrackingSeparator`: ツールバーの並びの期待値が、T42 の差分の表示と T48 の Git の項目を含んでいなかった（テストの誤り）。
+  - `WorkspaceTrustTests.fileMenuHasRevokeCommandAfterTrustCommand`: 別に組み立てたメニューの項目を `===` で比べていた（テストの誤り）。
+  - `FileNavigatorTests.rowsCanBeFoundByRelativePath`: 状態のないファイルの行で、名前の文字の要素の値がなくなっていた（アプリの不具合。T41）。一度値を当てたセルは、nil を当てても名前の文字に戻らない。状態がなければ名前を値に当てるように直し、`FileTreeGitDecorationTests` に確かめる式を足した。
+  - `DiffViewTests.backgroundFollowsAppearanceAndContrast`（追加と削除の 2 本）: 差分の背景の色が、作ったときの外観で固定されていた（アプリの不具合。T42、T44）。`withAlphaComponent(_:)` がセマンティックカラーを固定するためで、外観ごとに作り直す色に直した（設計 8.2）。
 
 ## UI テスト
 
@@ -39,7 +23,7 @@
 
 | タスク | テスト | 理由 | 実行の前に確かめること |
 |---|---|---|---|
-| T40 | `ChangesNavigatorUITests`（3 本: 変更が「未ステージ」に出て、メニューでステージすると「ステージ済み」に移る／リポジトリでないフォルダで「Git リポジトリを作成」を押すとリポジトリになる／制限モードでは説明と信頼のボタンが出て、`core.fsmonitor` の印が書かれない） | アプリのユニットテストと同じく、この機械の macOS が配置先より古い。ビルド（`build-for-testing`）は通った | テストのプロセスが `/usr/bin/git` を実行する（リポジトリの用意と `git diff --cached` の確認）。UI テストのランナーはサンドボックスの中で動くので、git の実行を断られたら、その旨をここに書き、用意の方法を考え直す |
+| T40 | `ChangesNavigatorUITests`（3 本: 変更が「未ステージ」に出て、メニューでステージすると「ステージ済み」に移る／リポジトリでないフォルダで「Git リポジトリを作成」を押すとリポジトリになる／制限モードでは説明と信頼のボタンが出て、`core.fsmonitor` の印が書かれない） | まだ実行していない（2026-12-05 に配置先を 27.0 に下げたので、この機械でも実行できる）。ビルド（`build-for-testing`）は通った | テストのプロセスが `/usr/bin/git` を実行する（リポジトリの用意と `git diff --cached` の確認）。UI テストのランナーはサンドボックスの中で動くので、git の実行を断られたら、その旨をここに書き、用意の方法を考え直す |
 | T41 | `TreeGitStatusUITests`（2 本: サブタイトルにブランチ名が出る／変更したファイルと未追跡のファイルの行の読み上げの値に状態が出る）。T40 で足した `ChangesNavigatorUITests` の git の補助は `UITestGit` に移した | 同上 | T40 と同じく、テストのプロセスが `/usr/bin/git` を実行する。サブタイトルはタイトルバーの文字として探す（`staticTexts["feature-subtitle"]`）ので、見つからなければ探し方を直す |
 | T43 | `DiffTabUITests`（3 本: 「変更」ナビゲータのクリックで差分のタブがプレビューで開き、差分の表が出る。次のクリックで置き換わり、ダブルクリックで固定になる／ポップアップで「Index vs. HEAD」を選ぶと「変更なし」の案内が出て、再起動で差分のタブと比較対象が戻る／表示メニューで並べる表示とインラインを切り替える） | 同上 | T40 と同じく、テストのプロセスが `/usr/bin/git` を実行する。ポップアップの値（選んだ項目の名前）を `value` で読めなければ、読み方を直す |
 | T45 | `DiffTabUITests.testKeyboardMovesToNextChange`（⌃⌥⌘↓ で次の変更の行が選ばれ、ファイルの最後の変更の次で次のファイルの差分が開く） | 同上 | T40 と同じく、テストのプロセスが `/usr/bin/git` を実行する。選んだ行を `selected` の述語で探すので、見つからなければ探し方を直す |

@@ -182,13 +182,15 @@ final class FileTreeCellView: NSTableCellView {
         statusField.isHidden = gitDecoration.badge == nil || isEditingName
         applyGitColors()
         guard !isEditingName else { return }
-        // 状態があるときだけ、名前をラベルに、状態を値にする（ないときは名前の文字がそのまま値になる）
+        // 状態があるときだけ、名前をラベルに、状態を値にする。ないときは名前の文字を値にする。
+        // 一度 `setAccessibilityValue(_:)` で値を当てたセルは、nil を当てても名前の文字に戻らず値がなくなる
+        // （`accessibilityValue()` が nil を返す）ので、名前を明示する
         if let value = gitDecoration.accessibilityValue {
             nameField.cell?.setAccessibilityLabel(nameField.stringValue)
             nameField.cell?.setAccessibilityValue(value)
         } else {
             nameField.cell?.setAccessibilityLabel(nil)
-            nameField.cell?.setAccessibilityValue(nil)
+            nameField.cell?.setAccessibilityValue(nameField.stringValue)
         }
     }
 

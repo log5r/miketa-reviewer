@@ -58,20 +58,20 @@
 
 | タスク | 名前 | 前提 | 主な要件 | 状態 |
 |---|---|---|---|---|
-| T26 | DiffCore: 行差分のエンジン | フェーズ 1 | DF-17（打ち切り）、NFR-02、NFR-04、NFR-14 | 作業中 |
-| T27 | DiffCore: 差分の後処理 | T26 | 仕様 4.4（後処理） | 作業中 |
-| T28 | DiffCore: 行内差分 | T26 | DF-02、NFR-04 | 作業中 |
-| T29 | DiffCore: ハンクと行モデル | T26 | DF-01、DF-04、DF-05、DF-06、NFR-02 | 作業中 |
-| T30 | DiffCore: 選択からの新しい内容（IndexEdit） | T26 | DF-15、NFR-14 | 作業中 |
-| T31 | GitKit: 領域モデルとパーサ | フェーズ 1 | GIT-01、DF-17、NFR-14 | 作業中 |
+| T26 | DiffCore: 行差分のエンジン | フェーズ 1 | DF-17（打ち切り）、NFR-02、NFR-04、NFR-14 | 完了 |
+| T27 | DiffCore: 差分の後処理 | T26 | 仕様 4.4（後処理） | 完了 |
+| T28 | DiffCore: 行内差分 | T26 | DF-02、NFR-04 | 完了 |
+| T29 | DiffCore: ハンクと行モデル | T26 | DF-01、DF-04、DF-05、DF-06、NFR-02 | 完了 |
+| T30 | DiffCore: 選択からの新しい内容（IndexEdit） | T26 | DF-15、NFR-14 | 完了 |
+| T31 | GitKit: 領域モデルとパーサ | フェーズ 1 | GIT-01、DF-17、NFR-14 | 完了 |
 | T32 | GitCLI: git 実行の土台 | T31 | GIT-08、NFR-04、NFR-15 | 作業中 |
 | T33 | GitCLI: 状態の読み取りと内容の取得 | T32 | GIT-01、GIT-09（判定）、DF-13、NAV-01 | 作業中 |
 | T34 | リポジトリの状態のモデルと、制限モードでの git の停止 | T33 | GIT-01、WS-06、WS-07、NFR-03、NFR-11 | 作業中 |
-| T35 | GitCLI: ステージとアンステージ | T30、T33 | GIT-02、DF-15、NFR-15 | 作業中 |
-| T36 | 破棄の前のスナップショットと破棄 | T35 | GIT-03、DF-15、NFR-06、NFR-07 | 作業中 |
+| T35 | GitCLI: ステージとアンステージ | T30、T33 | GIT-02、DF-15、NFR-15 | 完了 |
+| T36 | 破棄の前のスナップショットと破棄 | T35 | GIT-03、DF-15、NFR-06、NFR-07 | 完了 |
 | T37 | GitCLI: コミット、init、進行中の操作 | T33 | GIT-04、GIT-09、GIT-10 | 作業中 |
-| T38 | GitCLI: ブランチ | T33 | GIT-05 | 作業中 |
-| T39 | GitCLI: fetch、pull、push | T38 | GIT-06、GIT-07、GIT-08、NFR-12 | 作業中 |
+| T38 | GitCLI: ブランチ | T33 | GIT-05 | 完了 |
+| T39 | GitCLI: fetch、pull、push | T38 | GIT-06、GIT-07、GIT-08、NFR-12 | 完了 |
 | T40 | 「変更」ナビゲータ | T34、T35、T36、T37 | GIT-01、GIT-02、GIT-03、GIT-10、WS-06 | 作業中 |
 | T41 | ツリーの Git 状態、サブタイトル、クイックオープンの一覧 | T34 | FT-03、WS-03、NAV-01 | 作業中 |
 | T42 | 差分ビューアの土台 | T29 | DF-01、DF-04、DF-05、DF-07、NFR-09 | 作業中 |
