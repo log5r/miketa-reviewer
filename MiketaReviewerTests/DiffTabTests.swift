@@ -1,0 +1,333 @@
+import AppKit
+import DiffCore
+import Foundation
+import GitKit
+@testable import MiketaReviewer
+import Testing
+import WorkspaceKit
+
+/// 差分の計算の代わり。比較対象ごとに決めた結果をその場で写す
+@MainActor
+final class FakeDiffLoader: DiffLoading {
+    struct Load: Equatable {
+        var path: WorkspacePath
+        var comparison: DiffComparison
+        var allowsLargeFile: Bool
+    }
+
+    /// 比較対象ごとの結果。なければ計算中のまま
+    var results: [DiffComparison: DiffDocumentContent] = [:]
+    private(set) var loads: [Load] = []
+    private(set) var cancelCount = 0
+
+    func loadDiff(of document: OpenDocument) {
+        guard let diff = document.diff else { return }
+        loads.append(Load(path: document.path, comparison: diff.comparison, allowsLargeFile: diff.allowsLargeFile))
+        let generation = diff.beginLoading()
+        if let result = results[diff.comparison] {
+            diff.deliver(result, generation: generation)
+        }
+    }
+
+    func cancelDiff(of document: OpenDocument) {
+        cancelCount += 1
+        document.diff?.cancelLoading()
+    }
+}
+
+/// 差分のタブ（T43。設計書 2.5 の「差分のタブ」。仕様 DF-13、DF-17、WS-05）
+@MainActor
+final class DiffTabTests {
+    private let temporaryDirectory: URL
+    private var fixtures: [EditorTabsFixture] = []
+    private let loader = FakeDiffLoader()
+
+    init() throws {
+        temporaryDirectory = FileManager.default.temporaryDirectory
+            .appending(path: "DiffTabTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: temporaryDirectory)
+    }
+
+    private func tearDown() {
+        fixtures.forEach { $0.tearDown() }
+    }
+
+    private func makeFixture(_ files: [String: String] = ["a.txt": "one\ntwo\n"]) throws -> EditorTabsFixture {
+        let fixture = try EditorTabsFixture(files: files.mapValues { Data($0.utf8) }, in: temporaryDirectory)
+        fixture.documents.diffLoader = loader
+        fixtures.append(fixture)
+        return fixture
+    }
+
+    private static func path(_ string: String) -> WorkspacePath { WorkspacePath(string)! }
+
+    private static func textContent(old: String = "one\ntwo\n", new: String = "one\nTWO\n", notes: [DiffNote] = []) async throws -> DiffDocumentContent {
+        let content = try await DiffViewContent.make(title: "a.txt", old: old, new: new)
+        return .loaded(DiffTabContent(
+            body: .text(TextDiff(diff: content.diff, oldLines: content.oldLines, newLines: content.newLines)),
+            notes: notes
+        ))
+    }
+
+    private static func isLoading(_ content: DiffDocumentContent) -> Bool {
+        if case .loading = DiffTabPresentation.display(of: content, title: "a.txt") { true } else { false }
+    }
+
+    private static func notice(of content: DiffDocumentContent) -> DiffTabPresentation.Notice? {
+        if case .notice(let notice) = DiffTabPresentation.display(of: content, title: "a.txt") { notice } else { nil }
+    }
+
+    /// 差分のタブを開き、画面に写す
+    private func openDiff(
+        _ fixture: EditorTabsFixture, _ path: String = "a.txt", comparison: DiffComparison = .workingTreeToIndex,
+        _ presentation: FileOpenRequest.Presentation = .pinned
+    ) throws -> (OpenDocument, DiffTabViewController) {
+        let document = fixture.documents.openDiff(Self.path(path), comparison: comparison, presentation: presentation)
+        fixture.tabs.applyModelChanges()
+        let controller = try #require(fixture.tabs.selectedDiffTabViewController)
+        _ = controller.view
+        controller.applyModelChanges()
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        return (document, controller)
+    }
+
+    // MARK: - 見せ方（DF-17）
+
+    @Test func displayForEachBody() async throws {
+        #expect(Self.isLoading(.notLoaded))
+        #expect(Self.isLoading(.loading))
+
+        guard case .diff(let diff) = DiffTabPresentation.display(of: try await Self.textContent(), title: "a.txt") else {
+            Issue.record("テキストの差分を出していない")
+            return
+        }
+        #expect(diff.title == "a.txt")
+        #expect(diff.newLines == ["one", "TWO"])
+
+        let identical = try #require(Self.notice(of: .loaded(DiffTabContent(body: .identical))))
+        #expect(identical.actionTitle == nil)
+
+        // 片側がないときの大きさは「なし」
+        let binary = try #require(Self.notice(of: .loaded(DiffTabContent(body: .binary(oldSize: nil, newSize: 2048)))))
+        #expect(binary.actionTitle == nil)
+        #expect(binary.message.contains(DiffTabPresentation.noneText))
+
+        // 巨大ファイルだけ「差分を表示」がある（計画 2 の K10）
+        let large = try #require(Self.notice(of: .loaded(DiffTabContent(body: .tooLarge(oldSize: 5_000_000, newSize: 6_000_000)))))
+        #expect(large.actionTitle == DiffTabPresentation.showDiffTitle)
+        #expect(large.title != binary.title)
+
+        let old = ObjectID(hex: String(repeating: "a", count: 40))!
+        let new = ObjectID(hex: String(repeating: "b", count: 40))!
+        let submodule = try #require(Self.notice(of: .loaded(DiffTabContent(body: .submodule(old: old, new: new, workingTreeChanged: false)))))
+        #expect(submodule.message.contains("aaaaaaa"))
+        #expect(submodule.message.contains("bbbbbbb"))
+        let moved = try #require(Self.notice(of: .loaded(DiffTabContent(body: .submodule(old: old, new: old, workingTreeChanged: true)))))
+        #expect(moved.message != submodule.message)
+    }
+
+    /// リポジトリがないときと、読めなかったときで案内を分ける
+    @Test func failureNoticeExplainsTheReason() throws {
+        struct Failure: Error {}
+        let notAvailable = try #require(Self.notice(of: .failed(RepositoryError.notAvailable)))
+        let failed = try #require(Self.notice(of: .failed(Failure())))
+        #expect(notAvailable.title == DiffTabPresentation.cannotShowTitle)
+        #expect(notAvailable.message != failed.message)
+        #expect(failed.actionTitle == nil)
+    }
+
+    /// 注記はどれも別の文で、元のパス、類似度、モード、エンコーディング、改行コードの名前を含む
+    @Test func notesNameWhatChanged() {
+        let notes: [DiffNote] = [
+            .renamed(from: RepoPath("old/name.txt"), similarity: 87),
+            .renamed(from: RepoPath("old/name.txt"), similarity: nil),
+            .modeChanged(old: .regular, new: .executable),
+            .encodingDiffers(old: TextFormat(encoding: .shiftJIS), new: TextFormat(encoding: .utf8, hasByteOrderMark: true)),
+            .lineEndingDiffers(old: .crlf, new: .lf),
+            .lfsPointer,
+            .approximate,
+        ]
+        let texts = notes.map(DiffTabPresentation.text(of:))
+        #expect(Set(texts).count == notes.count)
+        #expect(texts[0].contains("old/name.txt"))
+        #expect(texts[0].contains("87"))
+        #expect(texts[2].contains("100644"))
+        #expect(texts[2].contains("100755"))
+        #expect(texts[3].contains(UnsavedChangesAlert.displayName(of: .shiftJIS)))
+        #expect(texts[3].contains(DiffTabPresentation.name(of: TextFormat(encoding: .utf8, hasByteOrderMark: true))))
+        #expect(texts[4].contains(LineEndingBannerText.name(of: .crlf)))
+    }
+
+    /// 未保存の変更のバナー（K8）は、作業ツリーを含む比較で、エディタのタブに未保存の変更があるときだけ
+    @Test func unsavedBannerOnlyForWorkingTreeComparisons() {
+        #expect(DiffTabPresentation.showsUnsavedBanner(comparison: .workingTreeToIndex, editorHasUnsavedChanges: true))
+        #expect(DiffTabPresentation.showsUnsavedBanner(comparison: .workingTreeToHead, editorHasUnsavedChanges: true))
+        #expect(!DiffTabPresentation.showsUnsavedBanner(comparison: .indexToHead, editorHasUnsavedChanges: true))
+        #expect(!DiffTabPresentation.showsUnsavedBanner(comparison: .workingTreeToIndex, editorHasUnsavedChanges: false))
+    }
+
+    @Test func comparisonTitlesAreDistinct() {
+        let titles = DiffComparison.allCases.map(DiffTabPresentation.title(of:))
+        #expect(Set(titles).count == DiffComparison.allCases.count)
+        #expect(DiffTabPresentation.tabAccessibilityLabel(name: "a.txt").contains("a.txt"))
+    }
+
+    // MARK: - タブの画面（DF-13）
+
+    /// 開くと計算を求め、届いたら差分ビューと注記を出す
+    @Test func diffTabShowsLoadedDiffAndNotes() async throws {
+        defer { tearDown() }
+        let fixture = try makeFixture()
+        let (document, controller) = try openDiff(fixture)
+        #expect(loader.loads == [FakeDiffLoader.Load(path: Self.path("a.txt"), comparison: .workingTreeToIndex, allowsLargeFile: false)])
+        // まだ届いていない
+        #expect(controller.loadingView != nil)
+        #expect(controller.diffViewController == nil)
+
+        let generation = try #require(document.diff).beginLoading()
+        let delivered = try await Self.textContent(notes: [.lineEndingDiffers(old: .crlf, new: .lf)])
+        #expect(try #require(document.diff).deliver(delivered, generation: generation))
+        controller.applyModelChanges()
+
+        let diffView = try #require(controller.diffViewController)
+        #expect(diffView.content.newLines == ["one", "TWO"])
+        #expect(controller.loadingView == nil)
+        #expect(controller.noteTexts == [DiffTabPresentation.text(of: .lineEndingDiffers(old: .crlf, new: .lf))])
+        #expect(controller.comparisonPopUp.indexOfSelectedItem == DiffComparison.allCases.firstIndex(of: .workingTreeToIndex))
+    }
+
+    /// 古い世代の結果は捨てる
+    @Test func staleDeliveryIsIgnored() async throws {
+        defer { tearDown() }
+        let fixture = try makeFixture()
+        let (document, _) = try openDiff(fixture)
+        let diff = try #require(document.diff)
+        let stale = diff.beginLoading()
+        _ = diff.beginLoading()
+        #expect(!diff.deliver(try await Self.textContent(), generation: stale))
+        #expect(diff.loadedContent == nil)
+    }
+
+    /// ポップアップで比較対象を変えると計算し直す。同じパスの差分のタブは 1 つ
+    @Test func comparisonPopUpRecomputes() async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        loader.results[.indexToHead] = .loaded(DiffTabContent(body: .identical))
+        let fixture = try makeFixture()
+        let (document, controller) = try openDiff(fixture)
+        #expect(controller.diffViewController != nil)
+
+        let index = try #require(DiffComparison.allCases.firstIndex(of: .indexToHead))
+        controller.comparisonPopUp.selectItem(at: index)
+        controller.comparisonChanged(controller.comparisonPopUp)
+        controller.applyModelChanges()
+
+        #expect(document.diff?.comparison == .indexToHead)
+        #expect(loader.loads.map(\.comparison) == [.workingTreeToIndex, .indexToHead])
+        #expect(controller.noticeView != nil)
+
+        // 別の比較で開き直しても、同じタブを使う
+        let again = fixture.documents.openDiff(Self.path("a.txt"), comparison: .workingTreeToHead, presentation: .pinned)
+        #expect(again === document)
+        #expect(fixture.documents.documents.count == 1)
+        #expect(document.diff?.comparison == .workingTreeToHead)
+    }
+
+    /// 巨大ファイルの案内の「差分を表示」で、閾値を超えて計算し直す
+    @Test func largeFileNoticeComputesOnRequest() async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = .loaded(DiffTabContent(body: .tooLarge(oldSize: 5_000_000, newSize: 5_000_001)))
+        let fixture = try makeFixture()
+        let (_, controller) = try openDiff(fixture)
+        let notice = try #require(controller.noticeView)
+        let button = try #require(notice.actionButton)
+
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        button.performClick(nil)
+        controller.applyModelChanges()
+
+        #expect(loader.loads.last?.allowsLargeFile == true)
+        #expect(controller.diffViewController != nil)
+        #expect(controller.noticeView == nil)
+    }
+
+    /// エディタのタブに未保存の変更があり、作業ツリーを含む比較ならバナーを出す（K8）
+    @Test func unsavedBannerFollowsEditorAndComparison() async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        loader.results[.indexToHead] = try await Self.textContent()
+        let fixture = try makeFixture()
+        let file = await fixture.open("a.txt", .pinned)
+        let editor = try #require(try fixture.controller(for: file).editor)
+        editor.textView.insertText("X", replacementRange: NSRange(location: 0, length: 0))
+        #expect(file.hasUnsavedChanges)
+
+        let (_, controller) = try openDiff(fixture)
+        let banner = try #require(controller.unsavedBanner)
+        #expect(banner.accessibilityIdentifier() == EditorBannerKind.unsavedChangesInDiff.accessibilityIdentifier)
+
+        let index = try #require(DiffComparison.allCases.firstIndex(of: .indexToHead))
+        controller.comparisonPopUp.selectItem(at: index)
+        controller.comparisonChanged(controller.comparisonPopUp)
+        controller.applyModelChanges()
+        #expect(controller.unsavedBanner == nil)
+    }
+
+    /// 差分のタブはエディタのタブと並ぶ。タブバーでは別の識別子と「名前、差分」の読み上げ
+    @Test func diffTabSitsBesideEditorTab() async throws {
+        defer { tearDown() }
+        let fixture = try makeFixture()
+        let file = await fixture.open("a.txt", .pinned)
+        let (diff, _) = try openDiff(fixture)
+        #expect(file !== diff)
+        #expect(fixture.documents.document(at: Self.path("a.txt")) === file)
+        #expect(fixture.documents.diffDocument(at: Self.path("a.txt")) === diff)
+        #expect(fixture.tabs.documentViewControllers.count == 1)
+
+        let tabView = try #require(fixture.tabs.tabBar.tabViews.last)
+        #expect(tabView.item.isDiff)
+        #expect(tabView.accessibilityIdentifier() == EditorTabBarView.diffTabAccessibilityIdentifierPrefix + "a.txt")
+        #expect(tabView.accessibilityLabel() == DiffTabPresentation.tabAccessibilityLabel(name: "a.txt"))
+        #expect(fixture.tabs.tabBar.tabViews.first?.item.isDiff == false)
+    }
+
+    /// 閉じると計算を止める
+    @Test func closingDiffTabCancelsLoading() throws {
+        defer { tearDown() }
+        let fixture = try makeFixture()
+        let (document, _) = try openDiff(fixture)
+        fixture.documents.close(document)
+        fixture.tabs.applyModelChanges()
+        #expect(loader.cancelCount >= 1)
+        #expect(fixture.tabs.selectedDiffTabViewController == nil)
+    }
+
+    // MARK: - 表示メニュー（T42 の切り替えを差分のタブから届ける）
+
+    @Test func layoutToggleIsForwardedToDiffView() async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        let fixture = try makeFixture()
+        let (_, controller) = try openDiff(fixture)
+        let diffView = try #require(controller.diffViewController)
+        let before = diffView.layout
+
+        let item = NSMenuItem(title: "", action: #selector(DiffTabViewController.toggleDiffLayout(_:)), keyEquivalent: "")
+        #expect(controller.validateMenuItem(item))
+        controller.toggleDiffLayout(item)
+        #expect(diffView.layout != before)
+    }
+
+    @Test func layoutToggleIsDisabledWithoutTextDiff() throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = .loaded(DiffTabContent(body: .identical))
+        let fixture = try makeFixture()
+        let (_, controller) = try openDiff(fixture)
+        let item = NSMenuItem(title: "", action: #selector(DiffTabViewController.toggleDiffLayout(_:)), keyEquivalent: "")
+        #expect(!controller.validateMenuItem(item))
+    }
+}

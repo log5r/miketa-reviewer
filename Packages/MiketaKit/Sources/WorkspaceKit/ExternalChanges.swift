@@ -98,7 +98,7 @@ extension OpenDocuments: WorkspaceChangeReceiving {
     /// `.repository` は受けない
     public func workspaceDidChange(_ change: WorkspaceChange) {
         guard case .workTree(let changes) = change else { return }
-        for document in documents where changes.scope(affecting: document.path) != nil {
+        for document in documents where document.kind == .file && changes.scope(affecting: document.path) != nil {
             requestDiskCheck(document)
         }
     }

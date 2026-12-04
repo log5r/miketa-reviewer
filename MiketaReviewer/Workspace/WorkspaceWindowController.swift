@@ -140,6 +140,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         editedObservation?.cancel()
         trustObservation?.cancel()
         subtitleObservation?.cancel()
+        diffTabObservation?.cancel()
     }
 
     /// タイトルにフォルダの表示名を、`representedURL` にフォルダを設定する。
@@ -593,6 +594,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private var trustObservation: Task<Void, Never>?
     /// サブタイトル（現在のブランチ）の購読（T41。`+SourceControl`）
     var subtitleObservation: Task<Void, Never>?
+    /// 選択中のタブが差分のタブかの購読（T43。`+Diff`）
+    var diffTabObservation: Task<Void, Never>?
     private static let trustLogger = Logger(subsystem: AppLog.subsystem, category: "App.trust")
 
     /// 信頼の記録を読む（DEBUG の `.assumeTrusted` では信頼済みにする）。制限モードの表示を当て、以後の変化を購読する
@@ -607,6 +610,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         trustDidChange(session.trust)
         observeTrust()
         observeBranchForSubtitle()
+        observeSelectedDiffTab()
     }
 
     /// `session.trust` の変化を受けて、制限モードの表示を切り替える（設計書 2.4）。購読はウィンドウを閉じるときに止める
@@ -732,6 +736,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         trustObservation = nil
         subtitleObservation?.cancel()
         subtitleObservation = nil
+        diffTabObservation?.cancel()
+        diffTabObservation = nil
         quickOpenController?.dismiss(restoringFocus: false)
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
         stateKeeper.saveNow()
@@ -789,6 +795,8 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             checkNavigatorItem(menuItem, .files)
         case #selector(showChangesNavigator(_:)):
             checkNavigatorItem(menuItem, .changes)
+        case #selector(DiffViewController.toggleDiffLayout(_:)):
+            validateDiffLayoutItem(menuItem)
         default:
             true
         }

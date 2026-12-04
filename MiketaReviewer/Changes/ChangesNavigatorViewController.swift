@@ -92,6 +92,9 @@ final class ChangesNavigatorViewController: NSViewController {
         outline.dataSource = self
         outline.delegate = self
         outline.menu = makeContextMenu()
+        outline.target = self
+        outline.action = #selector(outlineViewClicked(_:))
+        outline.doubleAction = #selector(outlineViewDoubleClicked(_:))
         outline.setAccessibilityLabel(ChangesPresentation.navigatorTitle)
         outline.setAccessibilityIdentifier(Self.outlineAccessibilityIdentifier)
 
@@ -222,6 +225,25 @@ final class ChangesNavigatorViewController: NSViewController {
     var canOperate: Bool {
         guard session.isTrusted, operationTask == nil, case .list = content else { return false }
         return true
+    }
+
+    // MARK: - 差分を開く（T43。計画 2 の K4、K5。仕様 DF-13）
+
+    @objc private func outlineViewClicked(_ sender: Any?) {
+        openDiff(atRow: outlineView.clickedRow, presentation: .preview)
+    }
+
+    @objc private func outlineViewDoubleClicked(_ sender: Any?) {
+        openDiff(atRow: outlineView.clickedRow, presentation: .pinned)
+    }
+
+    /// 行の差分を開く。シングルクリックはプレビュー、ダブルクリックは固定（ファイルツリーと同じ）。
+    /// 比較対象はグループの既定（K5）。複数選択（⌘、⇧ クリック）のシングルクリックと、ワークスペースの外のファイルでは開かない
+    func openDiff(atRow row: Int, presentation: FileOpenRequest.Presentation) {
+        guard row >= 0, presentation == .pinned || outlineView.selectedRowIndexes == IndexSet(integer: row),
+              let item = (outlineView.item(atRow: row) as? ItemNode)?.item, let path = item.workspacePath
+        else { return }
+        session.documents.openDiff(path, comparison: .default(for: item.group), presentation: presentation)
     }
 
     // MARK: - 操作（GIT-02、GIT-03）

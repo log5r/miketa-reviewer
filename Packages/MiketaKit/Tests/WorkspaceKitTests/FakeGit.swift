@@ -137,6 +137,12 @@ final class FakeGitClient: GitClient {
         /// `listFiles()` が返す一覧と、呼ばれた回数（T41）
         var listedFiles: [RepoPath] = []
         var listCount = 0
+        /// `readBlob` が返す内容（T43）。出どころとパスで引く（形は問わない）
+        var blobs: [String: Data] = [:]
+        /// 作業ツリーの形（`BlobForm.workingTree`）で読んだときだけ返す内容。ないなら `blobs` を返す
+        var filteredBlobs: [String: Data] = [:]
+        /// `readBlob` を呼んだ引数（T43）
+        var blobReads: [FakeBlobRead] = []
     }
 
     private let state = Mutex(State())
@@ -219,8 +225,34 @@ final class FakeGitClient: GitClient {
     }
 
     func readBlob(_ source: BlobSource, path: RepoPath, form: BlobForm) async throws -> Data? {
-        state.withLock { $0.otherCalls += 1 }
-        return nil
+        state.withLock {
+            $0.otherCalls += 1
+            $0.blobReads.append(FakeBlobRead(source: source, path: path.string, form: form))
+            let key = Self.blobKey(source, path.string)
+            if form == .workingTree, let filtered = $0.filteredBlobs[key] { return filtered }
+            return $0.blobs[key]
+        }
+    }
+
+    /// 作業ツリーの形で読んだときだけ返す内容（smudge のフィルタを通した内容の代わり）
+    func setFilteredBlob(_ source: BlobSource, _ path: String, _ contents: String) {
+        state.withLock { $0.filteredBlobs[Self.blobKey(source, path)] = Data(contents.utf8) }
+    }
+
+    /// 以後の `readBlob` が返す内容（T43）。nil で消す
+    func setBlob(_ source: BlobSource, _ path: String, _ contents: String?) {
+        setBlob(source, path, bytes: contents.map { Data($0.utf8) })
+    }
+
+    func setBlob(_ source: BlobSource, _ path: String, bytes: Data?) {
+        state.withLock { $0.blobs[Self.blobKey(source, path)] = bytes }
+    }
+
+    /// `readBlob` を呼んだ引数（T43）
+    var blobReads: [FakeBlobRead] { state.withLock { $0.blobReads } }
+
+    private static func blobKey(_ source: BlobSource, _ path: String) -> String {
+        "\(source)|\(path)"
     }
 
     func listFiles() async throws -> [RepoPath] {
@@ -446,6 +478,13 @@ enum FakeGitWrite: Hashable {
 
 struct FakeGitError: Error, Hashable {
     var name: String
+}
+
+/// `FakeGitClient.readBlob` の呼び出し（T43）
+struct FakeBlobRead: Equatable {
+    var source: BlobSource
+    var path: String
+    var form: BlobForm
 }
 
 enum FakeGit {

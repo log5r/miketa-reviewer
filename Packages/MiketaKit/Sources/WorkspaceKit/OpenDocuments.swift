@@ -32,6 +32,8 @@ public final class OpenDocuments: FileOpenRequestHandling {
     @ObservationIgnored let content: any FileContentAccessing
     @ObservationIgnored let maximumFileSize: Int64
     @ObservationIgnored let makeTextDocument: TextDocumentFactory
+    /// 差分のタブの計算を受け持つ（T43。設計 2.5）。`WorkspaceSession` が設定する
+    @ObservationIgnored public weak var diffLoader: (any DiffLoading)?
     /// 読み込みの Task（文書ごと）。`waitForPendingLoads()` が待つ
     @ObservationIgnored private var loadTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// 保存の列の最後の Task（文書ごと。T12）。次の保存はこれを待ってから始める
@@ -64,9 +66,14 @@ public final class OpenDocuments: FileOpenRequestHandling {
         documents.first { $0.isPreview }
     }
 
-    /// `path` のファイルを開いているタブ
+    /// `path` のファイルを開いているエディタのタブ（差分のタブは含めない）
     public func document(at path: WorkspacePath) -> OpenDocument? {
-        documents.first { $0.path == path }
+        documents.first { $0.kind == .file && $0.path == path }
+    }
+
+    /// `path` の差分のタブ（T43）
+    public func diffDocument(at path: WorkspacePath) -> OpenDocument? {
+        documents.first { $0.kind == .diff && $0.path == path }
     }
 
     // MARK: - 開く（仕様 ED-10、FT-01）
@@ -89,6 +96,74 @@ public final class OpenDocuments: FileOpenRequestHandling {
             return existing
         }
         let document = OpenDocument(path: path, isPreview: presentation == .preview)
+        insert(document, presentation: presentation)
+        select(document)
+        return document
+    }
+
+    /// 差分のタブを開いて選ぶ（T43。設計 2.5 の「差分のタブ」）。
+    ///
+    /// 差分のタブはパスごとに 1 つで、エディタのタブとは別に開く。開いていれば、そのタブを選んで比較対象を変える
+    /// （固定の要求なら固定にする）。プレビュー・固定の規則はエディタのタブと同じで、プレビュータブを共有する
+    @discardableResult
+    public func openDiff(_ path: WorkspacePath, comparison: DiffComparison, presentation: FileOpenRequest.Presentation) -> OpenDocument {
+        if let existing = diffDocument(at: path) {
+            if presentation == .pinned {
+                existing.isPreview = false
+            }
+            if let diff = existing.diff, case .failed = diff.content {
+                diff.content = .notLoaded
+            }
+            resetComparison(comparison, of: existing)
+            select(existing)
+            return existing
+        }
+        let document = OpenDocument(path: path, isPreview: presentation == .preview, comparison: comparison)
+        insert(document, presentation: presentation)
+        select(document)
+        return document
+    }
+
+    /// 差分のタブの比較対象を変える（タブの中の切り替え）。計算し直す
+    public func setComparison(_ comparison: DiffComparison, of document: OpenDocument) {
+        guard contains(document), resetComparison(comparison, of: document), selected === document else { return }
+        diffLoader?.loadDiff(of: document)
+    }
+
+    /// 比較対象を変え、計算を止めて未計算に戻す。変えたら true
+    @discardableResult
+    private func resetComparison(_ comparison: DiffComparison, of document: OpenDocument) -> Bool {
+        guard let diff = document.diff, diff.comparison != comparison else { return false }
+        diffLoader?.cancelDiff(of: document)
+        diff.comparison = comparison
+        diff.allowsLargeFile = false
+        diff.content = .notLoaded
+        return true
+    }
+
+    /// 閾値を超えた差分を計算する（「差分を表示」。計画 2 の K10）
+    public func showLargeDiff(_ document: OpenDocument) {
+        guard contains(document), let diff = document.diff, !diff.allowsLargeFile else { return }
+        diff.allowsLargeFile = true
+        diffLoader?.loadDiff(of: document)
+    }
+
+    /// 作業ツリーかインデックスが変わった（リポジトリの状態を読み直した）。選択中の差分のタブはすぐに計算し直し、
+    /// ほかの差分のタブは選ばれたときに計算する。計算し直す間は前の内容を見せたままにする
+    public func invalidateDiffs() {
+        for document in documents {
+            guard let diff = document.diff else { continue }
+            if selected === document {
+                diffLoader?.loadDiff(of: document)
+            } else if !diff.isNotLoaded {
+                diffLoader?.cancelDiff(of: document)
+                diff.content = .notLoaded
+            }
+        }
+    }
+
+    /// 新しいタブを並びに入れる。プレビューは今のプレビュータブを同じ位置で置き換える（なければ選択中の右に入れる）
+    private func insert(_ document: OpenDocument, presentation: FileOpenRequest.Presentation) {
         if presentation == .preview, let old = preview, old.hasUnsavedChanges || old.isSaving {
             // 規則の外の守り（T12）: 未保存の変更があるプレビューは置き換えずに固定にし、新しいプレビュータブを作る
             old.isPreview = false
@@ -102,8 +177,6 @@ public final class OpenDocuments: FileOpenRequestHandling {
             let index = selected.flatMap { selected in documents.firstIndex { $0 === selected } }.map { $0 + 1 }
             documents.insert(document, at: index ?? documents.endIndex)
         }
-        select(document)
-        return document
     }
 
     public func handleOpenRequest(_ request: FileOpenRequest) {
@@ -121,7 +194,11 @@ public final class OpenDocuments: FileOpenRequestHandling {
         if selected !== document {
             selected = document
         }
-        if case .notLoaded = document.content {
+        if let diff = document.diff {
+            if diff.isNotLoaded {
+                diffLoader?.loadDiff(of: document)
+            }
+        } else if case .notLoaded = document.content {
             load(document)
         }
     }
@@ -177,6 +254,9 @@ public final class OpenDocuments: FileOpenRequestHandling {
 
     /// 一覧から外した文書の読み込みを止める
     private func discard(_ document: OpenDocument) {
+        if document.kind == .diff {
+            diffLoader?.cancelDiff(of: document)
+        }
         document.isClosed = true
         document.loadGeneration += 1
         loadTasks.removeValue(forKey: ObjectIdentifier(document))?.cancel()
@@ -185,6 +265,12 @@ public final class OpenDocuments: FileOpenRequestHandling {
     /// 読み込みとディスクとの照合をすべて止める（セッションの終了）
     public func cancelLoading() {
         for document in documents {
+            if let diff = document.diff {
+                diffLoader?.cancelDiff(of: document)
+                if case .loading = diff.content {
+                    diff.content = .notLoaded
+                }
+            }
             document.loadGeneration += 1
             document.needsDiskCheckAfterLoad = false
             if case .loading = document.content {
@@ -211,10 +297,12 @@ public final class OpenDocuments: FileOpenRequestHandling {
 
     // MARK: - 名前変更・移動（T14、T15。設計 2.5、3.4）
 
-    /// `paths` のどれか自身か配下を開いている文書（タブの並び順）
+    /// `paths` のどれか自身か配下を開いているエディタの文書（タブの並び順）。差分のタブは含めない
     public func documents(affectedBy paths: some Sequence<WorkspacePath>) -> [OpenDocument] {
         let paths = Array(paths)
-        return documents.filter { document in paths.contains { document.path.isSelfOrDescendant(of: $0) } }
+        return documents.filter { document in
+            document.kind == .file && paths.contains { document.path.isSelfOrDescendant(of: $0) }
+        }
     }
 
     /// アプリ内の名前変更・移動の結果で、開いている文書のパスを付け替える。付け替えた文書を返す。
@@ -223,14 +311,15 @@ public final class OpenDocuments: FileOpenRequestHandling {
     /// - 付け替えた文書は、新しいパスでディスクと照合し直す（元のパスの変化で `.missing` になっていても `.present` に戻る）。
     ///   読み込み中の文書は、新しいパスで読み直す
     /// - 移動先を開いていた別の文書（ディスク上にない古いタブ）は、未保存の変更がなければ閉じる（同じパスのタブを 2 つにしない）
+    /// - 差分のタブ（T43）も付け替え、新しいパスで計算し直す
     /// - 動かす前の保存の待ちは呼び出し側（`WorkspaceSession.moveItem(at:to:)`）が行う
     @discardableResult
     public func relocate(for move: PathMove) -> [OpenDocument] {
         let moving = documents.filter { move.relocated($0.path) != nil }
         guard !moving.isEmpty else { return [] }
-        let destinations = Set(moving.compactMap { move.relocated($0.path) })
+        let destinations = Set(moving.compactMap { document in move.relocated(document.path).map { TabKey(path: $0, kind: document.kind) } })
         let stale = documents.filter { document in
-            destinations.contains(document.path) && !moving.contains { $0 === document }
+            destinations.contains(TabKey(path: document.path, kind: document.kind)) && !moving.contains { $0 === document }
         }
         for document in stale where !document.hasUnsavedChanges && !document.isSaving {
             close(document)
@@ -238,7 +327,13 @@ public final class OpenDocuments: FileOpenRequestHandling {
         for document in moving {
             guard let destination = move.relocated(document.path) else { continue }
             document.path = destination
-            if case .loading = document.content {
+            if let diff = document.diff {
+                diffLoader?.cancelDiff(of: document)
+                diff.content = .notLoaded
+                if selected === document {
+                    diffLoader?.loadDiff(of: document)
+                }
+            } else if case .loading = document.content {
                 load(document)
             } else {
                 requestDiskCheck(document)
@@ -249,6 +344,12 @@ public final class OpenDocuments: FileOpenRequestHandling {
 
     private func contains(_ document: OpenDocument) -> Bool {
         documents.contains { $0 === document }
+    }
+
+    /// タブの識別（パスと種類）
+    struct TabKey: Hashable {
+        var path: WorkspacePath
+        var kind: OpenDocumentKind
     }
 
     // MARK: - 読み込み（仕様 NFR-04、設計 2.5）
@@ -326,8 +427,11 @@ public final class OpenDocuments: FileOpenRequestHandling {
     /// 保存する状態（タブの並び、選択中のタブ、プレビューか固定か、カーソルとスクロールの位置）
     public var state: OpenDocumentsState {
         OpenDocumentsState(
-            tabs: documents.map { OpenDocumentTabState(path: $0.path, isPreview: $0.isPreview, viewState: $0.viewState) },
-            selectedPath: selected?.path
+            tabs: documents.map {
+                OpenDocumentTabState(path: $0.path, isPreview: $0.isPreview, viewState: $0.viewState, diff: $0.diff?.comparison)
+            },
+            selectedPath: selected?.path,
+            selectedIsDiff: selected?.kind == .diff
         )
     }
 
@@ -341,7 +445,10 @@ public final class OpenDocuments: FileOpenRequestHandling {
         // 存在の確認（保存した並びの位置とともに残す）
         var kept: [(savedIndex: Int, tab: OpenDocumentTabState)] = []
         for (savedIndex, tab) in state.tabs.enumerated() {
-            guard await exists(tab.path) else { continue }
+            // 差分のタブは、ファイルがなくても復元する（削除した変更も差分になる。T43）
+            if tab.diff == nil {
+                guard await exists(tab.path) else { continue }
+            }
             if Task.isCancelled { return }
             kept.append((savedIndex, tab))
         }
@@ -351,12 +458,14 @@ public final class OpenDocuments: FileOpenRequestHandling {
         documents = kept.map { entry in
             let isPreview = entry.tab.isPreview && !hasPreview
             hasPreview = hasPreview || isPreview
-            let document = OpenDocument(path: entry.tab.path, isPreview: isPreview)
+            let document = OpenDocument(path: entry.tab.path, isPreview: isPreview, comparison: entry.tab.diff)
             document.viewState = entry.tab.viewState
             return document
         }
         // 選択中のタブ。除かれていたら、保存した並びで次にあったタブを、なければ最後のタブを選ぶ
-        let savedSelection = state.selectedPath.flatMap { path in state.tabs.firstIndex { $0.path == path } } ?? 0
+        let savedSelection = state.selectedPath.flatMap { path in
+            state.tabs.firstIndex { $0.path == path && ($0.diff != nil) == state.selectedIsDiff }
+        } ?? 0
         let position = kept.firstIndex { $0.savedIndex >= savedSelection } ?? kept.count - 1
         select(documents[position])
     }
@@ -398,10 +507,17 @@ public final class OpenDocument {
     @ObservationIgnored var loadGeneration: UInt64 = 0
     /// 読んでいる間に変化が届いた。読み終えたら照合する（T13）
     @ObservationIgnored var needsDiskCheckAfterLoad = false
+    /// タブの種類（T43）
+    public let kind: OpenDocumentKind
+    /// 差分のタブの状態。`kind` が `.diff` のときだけ（T43）
+    public let diff: DiffDocument?
 
-    init(path: WorkspacePath, isPreview: Bool) {
+    /// - Parameter comparison: 差分のタブなら比較対象。nil ならエディタのタブ
+    init(path: WorkspacePath, isPreview: Bool, comparison: DiffComparison? = nil) {
         self.path = path
         self.isPreview = isPreview
+        kind = comparison == nil ? .file : .diff
+        diff = comparison.map(DiffDocument.init(comparison:))
     }
 
     /// ファイルの名前（パスの最後の要素）

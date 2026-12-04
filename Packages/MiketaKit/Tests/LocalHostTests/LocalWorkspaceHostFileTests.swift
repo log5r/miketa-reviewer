@@ -241,6 +241,22 @@ struct LocalWorkspaceHostFileTests {
         #expect(stamp == diskStamp(dir.path + "/target.txt"))
     }
 
+    /// リンク先のパスの文字列を、リンクをたどらずに読む（T43。差分の作業ツリー側）。壊れたリンクも読める
+    @Test func readsSymbolicLinkTargets() async throws {
+        let dir = try TemporaryDirectory()
+        dir.write("target.txt", "contents")
+        symlink("target.txt", dir.path + "/link.txt")
+        symlink("../nowhere/\u{304C}", dir.path + "/broken")
+        let host = try dir.makeHost()
+
+        #expect(try await host.readSymbolicLink(at: path("link.txt")) == Data("target.txt".utf8))
+        #expect(try await host.readSymbolicLink(at: path("broken")) == Data("../nowhere/\u{304C}".utf8))
+        #expect(try await host.readSymbolicLink(at: path("target.txt")) == nil)
+        await #expect(throws: WorkspaceError.itemNotFound(path("missing"))) {
+            try await host.readSymbolicLink(at: path("missing"))
+        }
+    }
+
     /// 修正 2: 拡張属性、ACL、アクセス権を引き継ぎ、スタンプは書いた内容のもの
     @Test(arguments: allLocations)
     func preservesExtendedAttributesAndACLOnAtomicWrite(location: LocalWorkspaceHost.TemporaryLocation) async throws {

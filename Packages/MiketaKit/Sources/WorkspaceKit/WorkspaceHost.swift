@@ -24,6 +24,9 @@ public protocol FileContentAccessing: Sendable {
     func writeFile(_ data: Data, to path: WorkspacePath, precondition: WritePrecondition) async throws -> FileStamp
     /// 内容を読まずにスタンプを得る。存在しなければ nil
     func stamp(at path: WorkspacePath) async throws -> FileStamp?
+    /// シンボリックリンクなら、リンク先のパスの文字列（`readlink(2)` のバイト列）。リンクをたどらない。
+    /// リンクでなければ nil。存在しなければ `WorkspaceError.itemNotFound`
+    func readSymbolicLink(at path: WorkspacePath) async throws -> Data?
 }
 
 /// ファイル操作

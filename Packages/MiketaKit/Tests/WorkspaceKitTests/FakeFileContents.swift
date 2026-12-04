@@ -10,6 +10,8 @@ import WorkspaceKit
 final class FakeFileContents: FileContentAccessing {
     private struct State {
         var files: [WorkspacePath: Data] = [:]
+        /// シンボリックリンクのリンク先（T43）。`files` より先に引く
+        var symbolicLinks: [WorkspacePath: Data] = [:]
         /// ファイルごとの更新時刻（秒）。スタンプは（この秒、0、サイズ）
         var modificationSeconds: [WorkspacePath: Int64] = [:]
         var writeFailures: [WorkspacePath: WorkspaceError] = [:]
@@ -50,6 +52,11 @@ final class FakeFileContents: FileContentAccessing {
             state.files[path] = Data(bytes)
             state.modificationSeconds[path] = modificationSeconds
         }
+    }
+
+    /// シンボリックリンクを置く。`readFile` は通常のファイルの内容だけを返す（リンク先は読まない）
+    func setSymbolicLink(_ path: String, to target: String) {
+        state.withLock { $0.symbolicLinks[WorkspacePath(path)!] = Data(target.utf8) }
     }
 
     func remove(_ path: String) {
@@ -249,6 +256,14 @@ final class FakeFileContents: FileContentAccessing {
             state.nextWriteSeconds += 1
             state.writes.append(Write(path: path, data: data, precondition: precondition))
             return .success(Self.stamp(of: path, in: state)!)
+        }
+        return try result.get()
+    }
+
+    func readSymbolicLink(at path: WorkspacePath) async throws -> Data? {
+        let result: Result<Data?, WorkspaceError> = state.withLock { state in
+            if let link = state.symbolicLinks[path] { return .success(link) }
+            return state.files[path] == nil ? .failure(.itemNotFound(path)) : .success(nil)
         }
         return try result.get()
     }

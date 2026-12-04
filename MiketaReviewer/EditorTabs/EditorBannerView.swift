@@ -13,6 +13,8 @@ enum EditorBannerKind: Hashable, CaseIterable {
     case autosaveFailed
     /// 改行コードが混在している（仕様 ED-05）
     case mixedLineEndings
+    /// 差分のタブで、エディタのタブに未保存の変更がある（T43。計画 2 の K8）
+    case unsavedChangesInDiff
 
     /// UI テストでバナーを探すための識別子（NFR-09）
     var accessibilityIdentifier: String {
@@ -21,6 +23,7 @@ enum EditorBannerKind: Hashable, CaseIterable {
         case .missingOnDisk: "missing-file-banner"
         case .autosaveFailed: "autosave-failure-banner"
         case .mixedLineEndings: "line-ending-banner"
+        case .unsavedChangesInDiff: "diff-unsaved-banner"
         }
     }
 }

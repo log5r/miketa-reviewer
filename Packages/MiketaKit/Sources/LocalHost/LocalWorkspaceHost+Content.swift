@@ -32,6 +32,17 @@ extension LocalWorkspaceHost {
     }
 
     @concurrent
+    public func readSymbolicLink(at path: WorkspacePath) async throws -> Data? {
+        let absolute = absolutePath(path)
+        guard let info = try POSIXSupport.lstatOrNil(absolute, path: path) else { throw WorkspaceError.itemNotFound(path) }
+        guard POSIXSupport.isSymbolicLink(info) else { return nil }
+        var buffer = [UInt8](repeating: 0, count: max(Int(info.st_size), Int(PATH_MAX)) + 1)
+        let count = readlink(absolute, &buffer, buffer.count)
+        guard count >= 0 else { throw POSIXSupport.error(errno, path: path) }
+        return Data(buffer[..<count])
+    }
+
+    @concurrent
     public func writeFile(_ data: Data, to path: WorkspacePath, precondition: WritePrecondition) async throws -> FileStamp {
         try writeFile(data, to: path, precondition: precondition, temporaryLocation: .replacementDirectory)
     }

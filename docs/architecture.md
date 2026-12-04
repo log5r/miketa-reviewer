@@ -872,7 +872,76 @@ public struct AutosaveFailure: Sendable, Equatable { public let result: Document
 - T17（ハイライト）: 言語は `OpenDocument.path` から `SyntaxKit` の言語の登録で決める。`path` が変わったら決め直す。塗る先は文書の textStorage で、エディタの画面が表示範囲を先に塗る（8.1 の「シンタックスハイライトの適用」）。
 - T19（検索、行へ移動）: 検索は最初の応答者の `CodeTextView` に標準のセレクタで届く。フォーカスがエディタの外にあるときの検索と行へ移動（2.3）は、ウィンドウのコントローラが選択中のタブのエディタ（`EditorTabsViewController.selectedDocumentViewController`）へ渡す。プレビューでの置換は `didChangeText` を通るので固定になる。
 - T20（クイックオープン）: 下の「ファイル名の索引とクイックオープン」で作った。`session.requestOpen(_:)` で開き、エディタへのフォーカスは `FileOpenRequest.movesFocusToEditor` で求める。
-- 差分のタブ（フェーズ 2、仕様 3.1）: 中央のタブにはエディタと差分ビューアが並ぶ。開き方はツリーと同じで、「変更」ナビゲータでのシングルクリックはプレビュータブ、ダブルクリックで固定する。プレビュータブはエディタと差分で 1 つを共有し、差分のタブはエディタのタブとは別に開く（同じファイルでも別のタブ）。差分のタブも開いていたタブとして保存し、比較対象とパスから復元する（仕様 WS-05、ED-10、DF-13。2026-12-03 に決定）。この一覧に入れるか（項目に種類を足す）、タブの並びを別の型に持ち上げるかは、T43 の前にここに書く（計画 2 の 8.2 の L7）。
+- 差分のタブ（フェーズ 2、仕様 3.1）: 中央のタブにはエディタと差分ビューアが並ぶ。開き方はツリーと同じで、「変更」ナビゲータでのシングルクリックはプレビュータブ、ダブルクリックで固定する。プレビュータブはエディタと差分で 1 つを共有し、差分のタブはエディタのタブとは別に開く（同じファイルでも別のタブ）。差分のタブも開いていたタブとして保存し、比較対象とパスから復元する（仕様 WS-05、ED-10、DF-13。2026-12-03 に決定）。この一覧に入れるか（項目に種類を足す）、タブの並びを別の型に持ち上げるかは、T43 で前者に決めた（計画 2 の 8.2 の L7。下の「差分のタブ」）。
+
+差分のタブ（T43。仕様 DF-13、DF-17、WS-05、ED-10。計画 2 の 8.1 の K4、K5、K8、K10、8.2 の L7）:
+
+```swift
+public enum OpenDocumentKind: Sendable, Hashable {
+    case file                                  // エディタのタブ
+    case diff                                  // 差分のタブ。比較対象は OpenDocument.diff が持つ
+}
+public enum DiffComparison: String, Codable, Sendable, Hashable, CaseIterable {
+    case workingTreeToIndex                    // 旧 = インデックス（作業ツリーの形）、新 = ディスク
+    case indexToHead                           // 旧 = HEAD（生の blob）、新 = インデックス（生の blob）
+    case workingTreeToHead                     // 旧 = HEAD（作業ツリーの形）、新 = ディスク
+    public static func `default`(for group: ChangeGroup) -> DiffComparison   // K5
+}
+extension OpenDocuments {
+    public weak var diffLoader: (any DiffLoading)?                  // WorkspaceSession が設定する
+    public func diffDocument(at path: WorkspacePath) -> OpenDocument?
+    @discardableResult
+    public func openDiff(_ path: WorkspacePath, comparison: DiffComparison, presentation: FileOpenRequest.Presentation) -> OpenDocument
+    public func setComparison(_ comparison: DiffComparison, of document: OpenDocument)   // タブの中での切り替え
+    public func showLargeDiff(_ document: OpenDocument)             // 「差分を表示」（K10）
+    public func invalidateDiffs()                                   // 作業ツリーかインデックスが変わった（下）
+}
+extension OpenDocument {
+    public let kind: OpenDocumentKind
+    public var diff: DiffDocument? { get }                          // kind が .diff のときだけ
+}
+@MainActor @Observable public final class DiffDocument {
+    public private(set) var comparison: DiffComparison
+    public private(set) var content: DiffDocumentContent            // .notLoaded / .loading / .loaded(DiffTabContent) / .failed(any Error)
+    public private(set) var allowsLargeFile: Bool                   // 「差分を表示」を押した（K10）
+    public func beginLoading() -> UInt64                            // 世代を進める。内容がなければ .loading にする
+    @discardableResult
+    public func deliver(_ content: DiffDocumentContent, generation: UInt64) -> Bool   // 今の世代の結果だけを写す
+    public func cancelLoading()                                     // 世代を進め、遅れて届く結果を捨てる
+}
+@MainActor public protocol DiffLoading: AnyObject {
+    func loadDiff(of document: OpenDocument)                        // 読み直しを始める。古い計算は止める
+    func cancelDiff(of document: OpenDocument)                      // タブを閉じた、比較対象を変えた
+}
+public struct DiffTabContent: Sendable {                           // 計算の結果。DiffTabComputer.compute がメインアクターの外で作る
+    public var body: DiffTabBody
+    public var notes: [DiffNote]                                    // 見出しの下に並べる注記（DF-17）
+}
+public enum DiffTabBody: Sendable {
+    case text(TextDiff)                 // FileDiff と、両側の表示用の行（改行を除いて復号した文字列）
+    case identical                      // 両側が同じ（変更なし）
+    case binary(oldSize: Int?, newSize: Int?)
+    case tooLarge(oldSize: Int?, newSize: Int?)    // 閾値を超えた。「差分を表示」で計算する（K10）
+    case submodule(old: ObjectID?, new: ObjectID?, workingTreeChanged: Bool)
+}
+public enum DiffNote: Sendable, Hashable {
+    case renamed(from: RepoPath, similarity: Int?)
+    case modeChanged(old: FileMode, new: FileMode)
+    case encodingDiffers(old: TextFormat, new: TextFormat)
+    case lineEndingDiffers(old: LineEnding, new: LineEnding)
+    case lfsPointer                     // 両側か片側が LFS のポインタ（実体は比べない）
+    case approximate                    // 時間切れか計算量の上限で打ち切った（DF-17、仕様 4.4）
+}
+```
+
+- 一覧（L7）: 差分のタブは `OpenDocuments.documents` に入れ、`OpenDocument.kind` で区別する。タブの並び、選択、前後のタブへの移動、閉じる、プレビュー（多くても 1 つで、エディタと差分で共有。K4）、状態の保存は、種類にかかわらず同じ規則で働く。タブの並びを別の型に持ち上げる案は、これらの規則と UI（タブバー、ウィンドウのコマンド）を作り直すことになるのでやめた。ファイルとして扱う処理（`document(at:)`、保存、自動保存、外部変更、名前変更・移動の付け替え、未保存の確認）は `.file` の文書だけを見る。差分のタブには未保存の変更がない。
+- 識別: 差分のタブはワークスペースのパスごとに 1 つ（エディタのタブとは別）。サブフォルダを開いたとき（K6）のワークスペースの外の変更（`ChangeItem.workspacePath` が nil）は、ワークスペースのパスで表せないので、T43 では開かない。開けるようにするのは計画の T55 で、そのときタブの識別と保存の形を変える（計画 8.4 の H3）。比較対象は同じタブの中で切り替えるので識別に含めない。開いている差分のタブを別の比較対象で開く要求は、そのタブを選んで比較対象を変える。
+- 比較対象の既定（K5）: 未ステージは作業ツリー対インデックス、ステージ済みはインデックス対 HEAD、未追跡は作業ツリー対インデックス（インデックスに項目がないので旧側は空になり、仕様の「空対作業ツリー」になる）、競合は作業ツリー対 HEAD。タブの中の切り替えでは 3 つのどれでも選べる。
+- 読み込み: 差分のタブを選んだとき（`.notLoaded` のとき）、`OpenDocuments` は内容を読まずに `diffLoader` に渡す。受け手は `WorkspaceSession` で、リポジトリの状態（`.loaded`）から状態の項目（`StatusEntry`）を引き、両側の内容を `@concurrent` の関数で読む。インデックスと HEAD は `readBlob`（作業ツリーと比べるときは `.workingTree` の形、インデックス対 HEAD は `.stored`）、作業ツリーはホストの `readFile`。名前変更（`TrackedChange.originalPath`）は、HEAD 側を元のパスで読む。作業ツリーと比べるときも、旧側はまず `.stored` で読み、Git LFS のポインタか、比べるモードがシンボリックリンク（120000）なら、その内容のまま使う（`.workingTree` で読み直さない）。`--filters` は smudge のフィルタを通すので、LFS のファイルでは `git-lfs` が実体を取りに行き、ポインタを見せられないためである。旧側が LFS のポインタなら、作業ツリーの内容も、ポインタでなければ（smudge した実体）`DiffTabComputer.lfsPointer(of:)` でポインタの形（LFS の仕様の文書の `version`、`oid sha256:`、`size` の 3 行）にして比べる。クリーンのフィルタ（`git-lfs`）は実行しない（LFS の保管場所に書くため）。実体を読むので、`readFile` の上限（256MB）を超える実体は読めず、`.failed` になる（既知の限界）。作業ツリーのシンボリックリンクは、git の blob と同じくリンク先のパスの文字列で比べる（ホストの `readSymbolicLink(at:)`。リンクをたどらないので、壊れたリンクも読める）。リポジトリが読み込み済みでなければ `.failed(RepositoryError.notAvailable)` にし、UI は理由を出す。計算は世代の番号で古い結果を捨て、閉じたタブと比較対象を変えたタブの計算は止める（`OpenDocuments` の読み込みと同じ）。世代は `DiffDocument` が持ち、受け手は `beginLoading()` で得た世代を `deliver(_:generation:)` に渡す（アプリのテストの偽の受け手も同じ口を使う）。
+- 計算し直し: `RepositoryModel.state` が変わるたび（作業ツリーかインデックスの変化で状態を読み直した後）に `invalidateDiffs()` を呼ぶ。選択中の差分のタブはすぐに計算し直し、ほかの差分のタブは `.notLoaded` に戻して選ばれたときに計算する。計算し直す間は前の内容を見せたままにする（`.loading` にしない）ので、画面はちらつかない。差分ビューは、新しい内容が届いたら見ていた行の近くを保って組み立て直す（展開の状態は差分に結び付くので捨てる）。
+- 内容の振り分け（DF-17）: 両側の大きさの合計が閾値（ED-15 の暫定値。約 4MB 超）を超え、`allowsLargeFile` でなければ、読み込んだだけで差分を計算せず `.tooLarge` にする（行の数の閾値 10 万行は、行に分けた後に同じく判定する）。どちらかが `TextFileDecoder` でバイナリか復号できなければ `.binary`。どちらも読めなければ（サブモジュール、ディレクトリ）、状態の項目のモードがサブモジュールなら `.submodule`、そうでなければ両側を空とする。テキストは両側をそれぞれ復号し、行を `DiffText`（改行の単位はエンコーディングから選ぶ）と表示用の文字列に分ける。両側が同じバイト列なら `.identical`。注記は、名前変更（元のパスと類似度）、モードの変化（`headMode`／`indexMode`／`worktreeMode` のうち比べる 2 つ）、エンコーディングか BOM の違い、改行コードの違い（`LineEnding` の判定）、LFS のポインタ（`GitParser.lfsPointer`）、打ち切り（`LineDiff.approximation`）を、この順に並べる。末尾の改行の有無は差分ビューが行で示す（T42 の「改行なし」）。
+- 未保存の変更（K8）: 作業ツリー側を含む比較で、同じパスのエディタのタブに未保存の変更があれば、差分のタブにバナーで「このファイルには未保存の変更があります。差分はディスクの内容と比べています。」と出す。バナーの「比較する」（DF-19 の未保存のバッファ対ディスク）は、外部変更のバナーの「比較する」と同じ画面を使うので T51 で足す。
+- 保存（WS-05）: `OpenDocumentTabState` に `diff`（比較対象の rawValue。エディタのタブでは書かない）を足し、選択中のタブは `selectedPath` と `selectedIsDiff` で表す。同じパスでもエディタと差分のタブは別に残す。差分のタブはファイルが存在しなくても復元する（削除した変更も差分になる）。比較対象の値が読めなければ、そのタブは捨てる。
 
 ファイル名の索引とクイックオープン（T20。仕様 NAV-01、NFR-01）:
 
@@ -1022,6 +1091,8 @@ public protocol FileContentAccessing: Sendable {
     /// アトミックに書き、書いた内容のスタンプを返す。新規ファイルの作成もこれで行う（.absent）
     func writeFile(_ data: Data, to path: WorkspacePath, precondition: WritePrecondition) async throws -> FileStamp
     func stamp(at path: WorkspacePath) async throws -> FileStamp?          // 内容を読まない。存在しなければ nil
+    /// シンボリックリンクならリンク先のパスの文字列（readlink(2)）、リンクでなければ nil。たどらない（T43。差分の作業ツリー側）
+    func readSymbolicLink(at path: WorkspacePath) async throws -> Data?
 }
 public protocol FileManaging: Sendable {
     func createDirectory(at path: WorkspacePath) async throws
@@ -1146,7 +1217,7 @@ public struct RepositoryPathMapping: Sendable, Hashable {
 
 - `TrustedGitAccess` は、`.trusted` 以外では `GitClient` を得られないことを型で保つためのものである（5.1）。初期化子が `WorkspaceKit` の internal なので、`LocalHost` もアプリも作れない。作るのは `RepositoryModel` だけで、`session.trust` が `.trusted` のときに限る。偽のホストを使うテストは `@testable import` で作る。
 - `LocalWorkspaceHost` は `init(folder:trashDirectory:git:)` で `LocalGitConfiguration`（解決済みのシェル環境の `ShellEnvironment`、設定の git のパス（SET-05）、`GitRepositoryExecutor.Configuration`）を受け取る。省くと（テストのホストなど）`openGitRepository` は `GitError.gitNotFound(nil)` を投げる。開くたびに、シェル環境を await し、`GitRepositoryExecutor.locateGit` で探して版を確かめ、`GitRepository.open(folder: rootURL, …)` で検出する。結果はキャッシュしない（`RepositoryModel` が持つ）。
-- パスの変換: `repoPath(for:)` は `workspacePrefix` とワークスペースのパスの要素を `/` でつなぎ、NFC にしてバイト列にする（macOS の git は `core.precomposeunicode` が既定で真で、パスを NFC で記録するため）。`workspacePath(for:)` は、UTF-8 として解釈できて、`workspacePrefix` の配下にあるものだけを返す。末尾の `/`（無視したディレクトリ。5.2）は除く。サブフォルダを開いたとき（K6）、ワークスペースの外の変更は `RepoPath` のまま一覧に出し、差分だけを開ける（T43）。
+- パスの変換: `repoPath(for:)` は `workspacePrefix` とワークスペースのパスの要素を `/` でつなぎ、NFC にしてバイト列にする（macOS の git は `core.precomposeunicode` が既定で真で、パスを NFC で記録するため）。`workspacePath(for:)` は、UTF-8 として解釈できて、`workspacePrefix` の配下にあるものだけを返す。末尾の `/`（無視したディレクトリ。5.2）は除く。サブフォルダを開いたとき（K6）、ワークスペースの外の変更は `RepoPath` のまま一覧に出し、差分だけを開ける（計画の T55。T43 ではまだ開けない。2.5 の「差分のタブ」の識別）。
 - 比べるのは `realpath` の形どうしである（`rootURL` は呼び出し側が正規化する。`rev-parse --show-toplevel` も実体のパスを返す）。大文字小文字を区別しないボリュームで、両者の大文字小文字が食い違うことは考えない。
 - 手元の URL との変換は、`LocalWorkspaceHost` の具体型だけが持つ（`rootURL`、`fileURL(for:)`、`workspacePath(for:)`）。アプリはこれを Quick Look、Finder に表示、NSWorkspace、ペーストボード、パスのコピーに使う。プロトコルには入れない。絶対パスの文字列を作るときは、`URL.path` でなく、ルートのパスと相対パスの文字列をつなぐ（URL を通すと NFD になるため）。
 
@@ -1821,7 +1892,7 @@ public struct GitRepository: GitStatusReading {
   - `.workingTree`: まず `cat-file --batch-check -z` でオブジェクト ID を得て、`cat-file --batch -z --filters` に `<oid> <p>` を 1 つ渡す。`--filters` の見出しの大きさは変換の前の大きさなので（実機、git 2.54）、1 回に 1 つだけ渡し、見出しの行の後から最後の改行の前までを内容とする。
   - `missing`（そのパスがない、リビジョンがない、最初のコミットの前の HEAD）と、blob でないもの（ディレクトリ、サブモジュール）は nil を返す。
   - 作業ツリーと比べる側は `.workingTree`、インデックス対 HEAD は `.stored` で取る。そうしないと、`core.autocrlf` のリポジトリで全行が改行コードの差として出る。5.3 の手順 1（作業ツリー側の内容は `--path` 付きで書いて git の変換を通す）と対になる。
-  - `--filters` は smudge のフィルタも通す。Git LFS のファイルでは `git-lfs` が実体を取りに行きうる。DF-17 の LFS の扱い（ポインタを見せる）は T43 で決める。
+  - `--filters` は smudge のフィルタも通す。Git LFS のファイルでは `git-lfs` が実体を取りに行きうる。差分のタブ（T43）は、`.stored` で LFS のポインタと分かったものを `.workingTree` で読まない（2.5 の「差分のタブ」の読み込み）。
 - git の一覧（NAV-01）: 作業ツリーの根で `ls-files -s -z`（追跡中）と `ls-files -z --others --exclude-standard`（無視されていない未追跡）を実行する（T41 で 1 回の `ls-files -z --cached --others --exclude-standard --deduplicate` から変更）。追跡中の項目のうちサブモジュール（モード 160000）を除き、未追跡のうち末尾が `/` の項目（ネストしたリポジトリ）を除く。無視したファイルは入らない。競合中のパスは 1 回だけ出る。パスはリポジトリ全体のもので、ワークスペースへの絞り込みは呼び出し側（T34 のパスの変換）が行う。
 - 出力を解析できないときは `GitError.parseFailed(GitParseError)` を投げる。
 - 未追跡が多いときの費用（実機、git 2.54、Apple Silicon）: 1,000 のディレクトリに 10 万の未追跡ファイルがあるリポジトリで、ファイル単位の status は中央値 103 ms（`--untracked-files=normal` なら 13 ms）、出力は 1.9 MB、`GitParser.status` の解析は 3 ms（release）だった。`ls-files` の一覧は 91 ms だった。

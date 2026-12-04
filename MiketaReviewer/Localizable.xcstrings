@@ -12,6 +12,17 @@
         }
       }
     },
+    "%@ with BOM" : {
+      "comment" : "Encoding name with a byte order mark. The argument is an encoding name such as UTF-8",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（BOM 付き）"
+          }
+        }
+      }
+    },
     "%@ — Not on Disk" : {
       "comment" : "Tooltip of an editor tab whose file was deleted, moved, or renamed outside the app. The argument is the relative path",
       "localizations" : {
@@ -30,6 +41,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@、%2$@"
+          }
+        }
+      }
+    },
+    "%@, Diff" : {
+      "comment" : "Accessibility label of a diff tab. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@、差分"
           }
         }
       }
@@ -96,6 +118,17 @@
         }
       }
     },
+    "(Old: %@, New: %@)" : {
+      "comment" : "Sizes of the two sides of a diff. The arguments are file sizes such as 1.2 MB",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（旧 %1$@、新 %2$@）"
+          }
+        }
+      }
+    },
     ", No Newline at End" : {
       "comment" : "Appended to the VoiceOver label of a diff line that has no line break at the end of the file. Starts with a comma",
       "localizations" : {
@@ -103,6 +136,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "、改行なし"
+          }
+        }
+      }
+    },
+    "A text diff isn’t shown for binary files." : {
+      "comment" : "Message shown in a diff tab for a binary file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バイナリファイルのテキストの差分は表示しません。"
           }
         }
       }
@@ -151,6 +195,28 @@
         }
       }
     },
+    "Binary File" : {
+      "comment" : "Title shown in a diff tab for a binary file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バイナリファイル"
+          }
+        }
+      }
+    },
+    "Can’t Show Diff" : {
+      "comment" : "Title shown in a diff tab when the diff can't be computed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分を表示できません"
+          }
+        }
+      }
+    },
     "Change…" : {
       "comment" : "Button in Settings that opens the Fonts window to choose the editor font",
       "localizations" : {
@@ -158,6 +224,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更…"
+          }
+        }
+      }
+    },
+    "Comparison" : {
+      "comment" : "Accessibility label of the pop-up button that chooses what a diff tab compares",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "比較対象"
           }
         }
       }
@@ -228,6 +305,17 @@
         }
       }
     },
+    "Encoding changed from %@ to %@" : {
+      "comment" : "Note in a diff tab. The arguments are encoding names such as UTF-8 or Shift_JIS",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エンコーディングが %1$@ から %2$@ に変わりました"
+          }
+        }
+      }
+    },
     "Enter a line number from 1 to %lld." : {
       "comment" : "Explanation below the field in the Jump to Line sheet. The argument is the number of lines in the document",
       "localizations" : {
@@ -268,6 +356,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上へ展開"
+          }
+        }
+      }
+    },
+    "File mode changed from %@ to %@" : {
+      "comment" : "Note in a diff tab. The arguments are Git file modes such as 100644",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルモードが %1$@ から %2$@ に変わりました"
           }
         }
       }
@@ -349,6 +448,28 @@
         }
       }
     },
+    "Git couldn’t read the contents to compare." : {
+      "comment" : "Message shown in a diff tab when reading the contents failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "比べる内容を Git から読めませんでした。"
+          }
+        }
+      }
+    },
+    "Git LFS pointer. The contents of the large file aren’t compared." : {
+      "comment" : "Note in a diff tab for a Git LFS pointer file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git LFS のポインタです。大きなファイルの中身は比べていません。"
+          }
+        }
+      }
+    },
     "Horizontal Position" : {
       "comment" : "Accessibility label of the horizontal scroller under a diff",
       "localizations" : {
@@ -378,6 +499,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無視"
+          }
+        }
+      }
+    },
+    "Index vs. HEAD" : {
+      "comment" : "Comparison in a diff tab: the staged version compared with the last commit",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インデックス対 HEAD"
           }
         }
       }
@@ -448,6 +580,17 @@
         }
       }
     },
+    "Large File" : {
+      "comment" : "Title shown in a diff tab for a file too large to compare automatically",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大きなファイル"
+          }
+        }
+      }
+    },
     "Light" : {
       "comment" : "Appearance option in Settings",
       "localizations" : {
@@ -455,6 +598,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ライト"
+          }
+        }
+      }
+    },
+    "Line endings changed from %@ to %@" : {
+      "comment" : "Note in a diff tab. The arguments are line ending names such as LF or CRLF",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改行コードが %1$@ から %2$@ に変わりました"
           }
         }
       }
@@ -525,6 +679,17 @@
         }
       }
     },
+    "None" : {
+      "comment" : "Shown for the size or commit of a side of a diff that has no contents",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "なし"
+          }
+        }
+      }
+    },
     "Open Quickly" : {
       "comment" : "Accessibility title of the panel to open a file by typing part of its name",
       "localizations" : {
@@ -565,6 +730,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "削除、行 %1$@: %2$@"
+          }
+        }
+      }
+    },
+    "Renamed from %@" : {
+      "comment" : "Note in a diff tab. The argument is the original path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ から名前を変更"
+          }
+        }
+      }
+    },
+    "Renamed from %@ (%lld%% similar)" : {
+      "comment" : "Note in a diff tab. The arguments are the original path and the similarity percentage",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ から名前を変更（類似度 %2$lld%%）"
           }
         }
       }
@@ -657,6 +844,17 @@
         }
       }
     },
+    "Show Diff" : {
+      "comment" : "Button in a diff tab that computes the diff of a large file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分を表示"
+          }
+        }
+      }
+    },
     "Show Diff Inline" : {
       "comment" : "View menu item that switches the diff to the inline layout",
       "localizations" : {
@@ -723,6 +921,17 @@
         }
       }
     },
+    "Submodule" : {
+      "comment" : "Title shown in a diff tab for a submodule",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブモジュール"
+          }
+        }
+      }
+    },
     "System" : {
       "comment" : "Appearance option in Settings that follows the system appearance",
       "localizations" : {
@@ -756,6 +965,17 @@
         }
       }
     },
+    "The contents are the same on both sides." : {
+      "comment" : "Message shown in a diff tab when both sides are the same",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "両側の内容は同じです。"
+          }
+        }
+      }
+    },
     "The folder that contained the file no longer exists." : {
       "comment" : "Alert detail when a file that is no longer on disk couldn't be re-created because its folder is gone",
       "localizations" : {
@@ -763,6 +983,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ファイルがあったフォルダがありません。"
+          }
+        }
+      }
+    },
+    "The Git repository isn’t available. Trust the folder, or check that Git is installed." : {
+      "comment" : "Message shown in a diff tab when the repository isn't loaded",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git リポジトリを使えません。フォルダを信頼するか、Git がインストールされているかを確かめてください。"
+          }
+        }
+      }
+    },
+    "The submodule commit changed from %@ to %@." : {
+      "comment" : "Message shown in a diff tab for a submodule whose recorded commit changed. The arguments are short commit IDs",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブモジュールのコミットが %1$@ から %2$@ に変わりました。"
+          }
+        }
+      }
+    },
+    "The submodule points to a different commit than %@." : {
+      "comment" : "Message shown in a diff tab for a submodule whose working tree is at another commit. The argument is a short commit ID",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブモジュールは %@ とは別のコミットを指しています。"
+          }
+        }
+      }
+    },
+    "This diff is approximate because computing it took too long." : {
+      "comment" : "Note in a diff tab when the diff computation was cut short",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "計算に時間がかかりすぎたため、この差分は近似です。"
+          }
+        }
+      }
+    },
+    "This file has unsaved changes. The diff compares the file on disk." : {
+      "comment" : "Banner in a diff tab when the file has unsaved changes in an editor tab",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルには未保存の変更があります。差分はディスク上のファイルと比べています。"
+          }
+        }
+      }
+    },
+    "This file is large, so its diff isn’t computed automatically." : {
+      "comment" : "Message shown in a diff tab for a file too large to compare automatically",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルは大きいため、差分を自動では計算しません。"
           }
         }
       }
@@ -851,6 +1137,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ウインドウが非アクティブになったとき"
+          }
+        }
+      }
+    },
+    "Working Tree vs. HEAD" : {
+      "comment" : "Comparison in a diff tab: the file on disk compared with the last commit",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作業ツリー対 HEAD"
+          }
+        }
+      }
+    },
+    "Working Tree vs. Index" : {
+      "comment" : "Comparison in a diff tab: the file on disk compared with the staged version",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作業ツリー対インデックス"
           }
         }
       }

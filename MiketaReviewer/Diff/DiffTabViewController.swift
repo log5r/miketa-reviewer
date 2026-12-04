@@ -1,0 +1,343 @@
+import AppKit
+import DiffCore
+import WorkspaceKit
+
+/// 中央のタブの中身（エディタか差分）。`EditorTabsViewController` が文書の同一性で突き合わせる（T43）
+@MainActor
+protocol EditorTabContent: NSViewController {
+    var document: OpenDocument { get }
+    /// タブを閉じた。購読や待ちを止める
+    func stopBackgroundWork()
+}
+
+extension DocumentViewController: EditorTabContent {}
+
+/// 差分のタブ（T43。設計書 2.5 の「差分のタブ」。仕様 DF-13、DF-17、WS-05）。
+///
+/// 上に比較対象の切り替え（ポップアップボタン）、その下に未保存の変更のバナー（K8）と注記（DF-17）、
+/// 残りに差分ビュー（T42）か、差分を出さないときの案内を置く。モデル（`DiffDocument`）を購読して写す
+final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuItemValidation, NSToolbarItemValidation {
+    static let comparisonAccessibilityIdentifier = "diff-comparison"
+
+    let document: OpenDocument
+    let documents: OpenDocuments
+    let settings: AppSettings
+
+    let comparisonPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    let notesStack = NSStackView()
+    let bannerStack = NSStackView()
+    private let contentContainer = NSView()
+    /// 差分ビュー。テキストの差分を出しているときだけ
+    private(set) var diffViewController: DiffViewController?
+    /// 差分を出さないときの案内
+    private(set) var noticeView: DiffNoticeView?
+    private(set) var loadingView: DocumentLoadingView?
+    private(set) var unsavedBanner: EditorBannerView?
+    /// 差分ビューに渡した差分。同じ結果で組み立て直さない
+    private var appliedDiff: FileDiff?
+    private var observationTask: Task<Void, Never>?
+
+    init(document: OpenDocument, documents: OpenDocuments, settings: AppSettings) {
+        precondition(document.diff != nil, "差分のタブでない")
+        self.document = document
+        self.documents = documents
+        self.settings = settings
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    isolated deinit {
+        observationTask?.cancel()
+    }
+
+    private var diff: DiffDocument {
+        document.diff!
+    }
+
+    override func loadView() {
+        for comparison in DiffComparison.allCases {
+            comparisonPopUp.addItem(withTitle: DiffTabPresentation.title(of: comparison))
+        }
+        comparisonPopUp.controlSize = .small
+        comparisonPopUp.font = .preferredFont(forTextStyle: .subheadline)
+        comparisonPopUp.target = self
+        comparisonPopUp.action = #selector(comparisonChanged(_:))
+        comparisonPopUp.setAccessibilityLabel(DiffTabPresentation.comparisonLabel)
+        comparisonPopUp.setAccessibilityIdentifier(Self.comparisonAccessibilityIdentifier)
+        comparisonPopUp.toolTip = DiffTabPresentation.comparisonLabel
+
+        let header = NSStackView(views: [comparisonPopUp])
+        header.orientation = .horizontal
+        header.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+        header.alignment = .centerY
+        let separator = NSBox()
+        separator.boxType = .separator
+
+        for stack in [bannerStack, notesStack] {
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 0
+        }
+        notesStack.spacing = 2
+        notesStack.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+
+        let column = NSStackView(views: [header, separator, bannerStack, notesStack, contentContainer])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 0
+        column.setHuggingPriority(.defaultLow, for: .vertical)
+        for view in [header, separator, bannerStack, notesStack, contentContainer] {
+            view.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
+        contentContainer.setContentHuggingPriority(.defaultLow, for: .vertical)
+        contentContainer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        column.translatesAutoresizingMaskIntoConstraints = false
+
+        let view = NSView()
+        view.addSubview(column)
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: view.topAnchor),
+            column.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            column.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            column.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        self.view = view
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        applyModelChanges()
+        observe()
+    }
+
+    func stopBackgroundWork() {
+        observationTask?.cancel()
+        observationTask = nil
+    }
+
+    private func observe() {
+        let document = document
+        let documents = documents
+        observationTask = Task { [weak self] in
+            for await _ in Observations({ () -> Int in
+                _ = document.path
+                if let diff = document.diff {
+                    _ = diff.comparison
+                    _ = diff.content
+                }
+                _ = documents.document(at: document.path)?.hasUnsavedChanges
+                return 0
+            }) {
+                guard let self else { return }
+                self.applyModelChanges()
+            }
+        }
+    }
+
+    // MARK: - モデルを写す
+
+    /// 比較対象、バナー、注記、中身をモデルに合わせる（購読から。テストからも呼ぶ）
+    func applyModelChanges() {
+        guard isViewLoaded else { return }
+        let comparison = diff.comparison
+        comparisonPopUp.selectItem(at: DiffComparison.allCases.firstIndex(of: comparison) ?? 0)
+        updateUnsavedBanner(comparison: comparison)
+        // 計算し直している間（`.loaded` のまま）も、届くまでは前の注記を出す
+        if let content = diff.loadedContent {
+            updateNotes(content.notes)
+        } else if case .failed = diff.content {
+            updateNotes([])
+        }
+        switch DiffTabPresentation.display(of: diff.content, title: document.path.description) {
+        case .loading:
+            showLoading()
+        case .diff(let content):
+            showDiff(content)
+        case .notice(let notice):
+            showNotice(notice)
+        }
+    }
+
+    private func updateUnsavedBanner(comparison: DiffComparison) {
+        let shows = DiffTabPresentation.showsUnsavedBanner(
+            comparison: comparison,
+            editorHasUnsavedChanges: documents.document(at: document.path)?.hasUnsavedChanges ?? false
+        )
+        if shows, unsavedBanner == nil {
+            // 「比較する」（DF-19）は T51 で足す
+            let banner = EditorBannerView(
+                kind: .unsavedChangesInDiff, style: .information, message: DiffTabPresentation.unsavedChangesMessage, onClose: nil
+            )
+            bannerStack.addArrangedSubview(banner)
+            banner.widthAnchor.constraint(equalTo: bannerStack.widthAnchor).isActive = true
+            unsavedBanner = banner
+            NSAccessibility.post(element: banner, notification: .layoutChanged)
+        } else if !shows, let banner = unsavedBanner {
+            banner.removeFromSuperview()
+            unsavedBanner = nil
+        }
+    }
+
+    /// 注記の文。テストで読む
+    private(set) var noteTexts: [String] = []
+
+    private func updateNotes(_ notes: [DiffNote]) {
+        let texts = notes.map(DiffTabPresentation.text(of:))
+        guard texts != noteTexts else { return }
+        noteTexts = texts
+        for view in notesStack.arrangedSubviews {
+            view.removeFromSuperview()
+        }
+        for text in texts {
+            let label = NSTextField(wrappingLabelWithString: text)
+            label.font = .preferredFont(forTextStyle: .subheadline)
+            label.textColor = .secondaryLabelColor
+            label.isSelectable = true
+            notesStack.addArrangedSubview(label)
+        }
+        notesStack.edgeInsets.top = texts.isEmpty ? 0 : 4
+        notesStack.edgeInsets.bottom = texts.isEmpty ? 0 : 4
+    }
+
+    private func setContent(_ content: NSView) {
+        guard content.superview !== contentContainer else { return }
+        for subview in contentContainer.subviews {
+            subview.removeFromSuperview()
+        }
+        content.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+            content.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+        ])
+    }
+
+    private func showLoading() {
+        if let loadingView, loadingView.superview === contentContainer { return }
+        let loading = DocumentLoadingView()
+        loadingView = loading
+        setContent(loading)
+    }
+
+    private func showDiff(_ content: DiffViewContent) {
+        loadingView = nil
+        noticeView = nil
+        if let diffViewController {
+            if appliedDiff != content.diff {
+                diffViewController.update(content: content)
+            }
+            setContent(diffViewController.view)
+        } else {
+            let controller = DiffViewController(content: content, style: EditorTextStyle(settings: settings.editorSnapshot))
+            addChild(controller)
+            diffViewController = controller
+            setContent(controller.view)
+        }
+        appliedDiff = content.diff
+    }
+
+    private func showNotice(_ notice: DiffTabPresentation.Notice) {
+        loadingView = nil
+        if let noticeView, noticeView.notice == notice, noticeView.superview === contentContainer { return }
+        let view = DiffNoticeView(notice: notice) { [weak self] in
+            guard let self else { return }
+            self.documents.showLargeDiff(self.document)
+        }
+        noticeView = view
+        setContent(view)
+    }
+
+    // MARK: - 操作
+
+    @objc func comparisonChanged(_ sender: NSPopUpButton) {
+        let index = sender.indexOfSelectedItem
+        guard DiffComparison.allCases.indices.contains(index) else { return }
+        documents.setComparison(DiffComparison.allCases[index], of: document)
+    }
+
+    /// フォーカスがタブの外にあっても、表示メニューとツールバーの切り替えを差分ビューに届ける（受け手はウィンドウから渡す）
+    @objc func toggleDiffLayout(_ sender: Any?) {
+        diffViewController?.toggleDiffLayout(sender)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(toggleDiffLayout(_:)) else { return false }
+        guard let diffViewController else {
+            menuItem.title = DiffPresentation.toggleLayoutTitle(current: .sideBySide)
+            return false
+        }
+        return diffViewController.validateMenuItem(menuItem)
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        guard item.action == #selector(toggleDiffLayout(_:)), let diffViewController else { return false }
+        return diffViewController.validateToolbarItem(item)
+    }
+}
+
+/// 差分を出さないときの案内（DF-17。バイナリ、巨大ファイル、サブモジュール、変更なし、計算できない）
+final class DiffNoticeView: NSView {
+    static let accessibilityIdentifierValue = "diff-notice"
+
+    let notice: DiffTabPresentation.Notice
+    let titleField: NSTextField
+    let messageField: NSTextField
+    /// 「差分を表示」。ボタンのない案内では nil
+    let actionButton: NSButton?
+    private let action: @MainActor () -> Void
+
+    init(notice: DiffTabPresentation.Notice, action: @escaping @MainActor () -> Void) {
+        self.notice = notice
+        self.action = action
+        titleField = NSTextField(wrappingLabelWithString: notice.title)
+        messageField = NSTextField(wrappingLabelWithString: notice.message)
+        actionButton = notice.actionTitle.map { NSButton(title: $0, target: nil, action: nil) }
+        super.init(frame: .zero)
+
+        titleField.font = .preferredFont(forTextStyle: .title3)
+        titleField.alignment = .center
+        titleField.isSelectable = true
+        messageField.font = .preferredFont(forTextStyle: .body)
+        messageField.textColor = .secondaryLabelColor
+        messageField.alignment = .center
+        messageField.isSelectable = true
+        var views: [NSView] = [titleField, messageField]
+        if let actionButton {
+            actionButton.target = self
+            actionButton.action = #selector(actionButtonPressed(_:))
+            views.append(actionButton)
+        }
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
+            messageField.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(notice.title)
+        setAccessibilityIdentifier(Self.accessibilityIdentifierValue)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    @objc private func actionButtonPressed(_ sender: NSButton) {
+        action()
+    }
+}

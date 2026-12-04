@@ -1,0 +1,151 @@
+import Foundation
+import XCTest
+
+/// 差分のタブ（T43。DF-13、DF-17、WS-05。設計書 2.5 の「差分のタブ」）。
+///
+/// 「変更」ナビゲータの行（識別子「change-<グループ>-<リポジトリのパス>」）をクリックして開く。差分のタブは識別子
+/// `editor-diff-tab:<相対パス>`、比較対象のポップアップボタンは `diff-comparison`、差分の表は `diff-table`、
+/// 差分を出さないときの案内は `diff-notice`。メニューを名前で探すので、英語で起動する
+final class DiffTabUITests: XCTestCase {
+    private enum Identifier {
+        static let changesList = "changes-list"
+        static let tabBar = "editor-tab-bar"
+        static let comparison = "diff-comparison"
+        static let table = "diff-table"
+        static let notice = "diff-notice"
+    }
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    private func makeApplication(_ launch: UITestLaunch) -> XCUIApplication {
+        let app = launch.makeApplication(trustingWorkspaces: true)
+        app.launchArguments += ["-AppleLanguages", "(en)", "-MiketaIsolateGitConfig", "YES"]
+        return app
+    }
+
+    /// 起動して「変更」ナビゲータ（⌘2）に切り替え、ワークスペースのウィンドウを返す
+    @MainActor
+    private func launchChanges(_ app: XCUIApplication) -> XCUIElement {
+        app.launch()
+        let window = UITestLaunch.workspaceWindows(of: app).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(window.outlines.element(identifiedBy: Identifier.changesList).waitForExistence(timeout: 10))
+        return window
+    }
+
+    /// 2 つのファイルをコミットしてから作業ツリーで変える
+    @MainActor
+    private func makeChangedRepository(_ launch: UITestLaunch) throws {
+        try UITestGit.makeRepository(launch, files: ["a.txt", "b.txt"])
+        try Data("text\nchanged a\n".utf8).write(to: launch.workspaceFolder.appending(path: "a.txt"))
+        try Data("text\nchanged b\n".utf8).write(to: launch.workspaceFolder.appending(path: "b.txt"))
+    }
+
+    @MainActor
+    private func row(_ group: String, _ path: String, in window: XCUIElement) -> XCUIElement {
+        window.outlines.element(identifiedBy: Identifier.changesList).descendant(identifiedBy: "change-\(group)-\(path)")
+    }
+
+    @MainActor
+    private func diffTab(_ path: String, in window: XCUIElement) -> XCUIElement {
+        window.descendant(identifiedBy: Identifier.tabBar).descendant(identifiedBy: "editor-diff-tab:\(path)")
+    }
+
+    @MainActor
+    private func comparison(in window: XCUIElement) -> XCUIElement {
+        window.popUpButtons.element(identifiedBy: Identifier.comparison)
+    }
+
+    @MainActor
+    private func waitForValue(of element: XCUIElement, toBe expected: String, timeout: TimeInterval = 10) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: element)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    // MARK: - テスト
+
+    /// 行のシングルクリックはプレビューで開き、次のクリックで置き換わる。ダブルクリックは固定になる（DF-13）。
+    /// 未ステージの比較の既定は「作業ツリーとインデックス」で、差分の表が出る
+    @MainActor
+    func testClickingChangeOpensDiffTab() throws {
+        let launch = try UITestLaunch(for: self)
+        try makeChangedRepository(launch)
+        let app = makeApplication(launch)
+        let window = launchChanges(app)
+
+        let a = row("unstaged", "a.txt", in: window)
+        XCTAssertTrue(a.waitForExistence(timeout: 10))
+        a.click()
+        XCTAssertTrue(diffTab("a.txt", in: window).waitForExistence(timeout: 5))
+        XCTAssertTrue(window.tables.element(identifiedBy: Identifier.table).waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForValue(of: comparison(in: window), toBe: "Working Tree vs. Index"))
+
+        // プレビューは置き換わる
+        row("unstaged", "b.txt", in: window).click()
+        XCTAssertTrue(diffTab("b.txt", in: window).waitForExistence(timeout: 5))
+        XCTAssertTrue(diffTab("a.txt", in: window).waitForNonExistence(timeout: 5))
+
+        // ダブルクリックで固定にすると、次のクリックは別のタブで開く
+        row("unstaged", "b.txt", in: window).doubleClick()
+        a.click()
+        XCTAssertTrue(diffTab("a.txt", in: window).waitForExistence(timeout: 5))
+        XCTAssertTrue(diffTab("b.txt", in: window).exists)
+    }
+
+    /// ポップアップで比較対象を変える。未ステージだけの変更を「インデックスと HEAD」で比べると「変更なし」の案内が出る。
+    /// 再起動すると、差分のタブと比較対象が戻る（WS-05）
+    @MainActor
+    func testComparisonIsChosenAndRestored() throws {
+        let launch = try UITestLaunch(for: self)
+        try makeChangedRepository(launch)
+        let app = makeApplication(launch)
+        let window = launchChanges(app)
+
+        let a = row("unstaged", "a.txt", in: window)
+        XCTAssertTrue(a.waitForExistence(timeout: 10))
+        a.doubleClick()
+        let popUp = comparison(in: window)
+        XCTAssertTrue(popUp.waitForExistence(timeout: 5))
+        popUp.click()
+        let item = popUp.menuItems["Index vs. HEAD"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.click()
+        XCTAssertTrue(window.descendant(identifiedBy: Identifier.notice).waitForExistence(timeout: 10))
+
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+        app.launch()
+        let restored = UITestLaunch.workspaceWindows(of: app).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 10))
+        XCTAssertTrue(diffTab("a.txt", in: restored).waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForValue(of: comparison(in: restored), toBe: "Index vs. HEAD"))
+    }
+
+    /// 表示メニューで並べる表示とインラインを切り替える（T42 の切り替えを差分のタブから使う）
+    @MainActor
+    func testViewMenuTogglesLayout() throws {
+        let launch = try UITestLaunch(for: self)
+        try makeChangedRepository(launch)
+        let app = makeApplication(launch)
+        let window = launchChanges(app)
+
+        let a = row("unstaged", "a.txt", in: window)
+        XCTAssertTrue(a.waitForExistence(timeout: 10))
+        a.click()
+        XCTAssertTrue(window.tables.element(identifiedBy: Identifier.table).waitForExistence(timeout: 10))
+
+        app.menuBars.menuBarItems["View"].click()
+        let inline = app.menuBars.menuItems["Show Diff Inline"]
+        XCTAssertTrue(inline.waitForExistence(timeout: 5))
+        XCTAssertTrue(inline.isEnabled)
+        inline.click()
+
+        app.menuBars.menuBarItems["View"].click()
+        XCTAssertTrue(app.menuBars.menuItems["Show Diff Side by Side"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+    }
+}

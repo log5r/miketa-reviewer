@@ -5,8 +5,8 @@ import WorkspaceKit
 ///
 /// モデル（`documents`）が正本で、タブバーと `NSTabViewController` はどちらもモデルの並びと選択を写す（設計書 2.4）。
 /// タブバーのクリックとダブルクリックはモデルの `select`・`pin` を呼ぶだけで、ビューを直接変えない。
-/// `NSTabViewController` の項目は文書ごとの `DocumentViewController` で、文書の同一性で突き合わせて挿入と削除だけを行う
-/// （選択を変えても作り直さない）。項目のビューは選ばれたときに作られる。
+/// `NSTabViewController` の項目は文書ごとの `DocumentViewController`（差分のタブは `DiffTabViewController`。T43）で、
+/// 文書の同一性で突き合わせて挿入と削除だけを行う（選択を変えても作り直さない）。項目のビューは選ばれたときに作られる。
 final class EditorTabsViewController: NSViewController {
     let documents: OpenDocuments
     let settings: AppSettings
@@ -25,8 +25,12 @@ final class EditorTabsViewController: NSViewController {
     /// ディスク上にないバナーの「保存して作り直す」。ウィンドウのコントローラに渡す（T13）
     var onRecreateRequest: (@MainActor (OpenDocument) -> Void)?
 
-    /// 文書ごとのエディタの画面（タブの並び順）
-    private(set) var documentViewControllers: [DocumentViewController] = []
+    /// タブごとの中身（タブの並び順）
+    private(set) var tabContents: [any EditorTabContent] = []
+    /// 文書ごとのエディタの画面（タブの並び順。差分のタブを除く）
+    var documentViewControllers: [DocumentViewController] {
+        tabContents.compactMap { $0 as? DocumentViewController }
+    }
     private let iconProvider = FileTreeIconProvider()
     private var observationTask: Task<Void, Never>?
     /// 最後に知らせた「タブがあるか」
@@ -132,20 +136,20 @@ final class EditorTabsViewController: NSViewController {
 
         // 閉じた文書の項目を外す
         let ids = Set(models.map(ObjectIdentifier.init))
-        for controller in documentViewControllers where !ids.contains(ObjectIdentifier(controller.document)) {
+        for controller in tabContents where !ids.contains(ObjectIdentifier(controller.document)) {
             controller.stopBackgroundWork()
             if let item = tabViewController.tabViewItem(for: controller) {
                 tabViewController.removeTabViewItem(item)
             }
         }
-        var existing = Dictionary(uniqueKeysWithValues: documentViewControllers
+        var existing = Dictionary(uniqueKeysWithValues: tabContents
             .filter { ids.contains(ObjectIdentifier($0.document)) }
             .map { (ObjectIdentifier($0.document), $0) })
 
         // モデルの並びに合わせて、足りない項目を入れ、位置の違う項目を入れ直す
-        var controllers: [DocumentViewController] = []
+        var controllers: [any EditorTabContent] = []
         for (index, document) in models.enumerated() {
-            let controller = existing.removeValue(forKey: ObjectIdentifier(document)) ?? makeDocumentViewController(for: document)
+            let controller = existing.removeValue(forKey: ObjectIdentifier(document)) ?? makeTabContent(for: document)
             let items = tabViewController.tabViewItems
             if index < items.count, items[index].viewController === controller {
                 // そのまま
@@ -158,7 +162,7 @@ final class EditorTabsViewController: NSViewController {
             }
             controllers.append(controller)
         }
-        documentViewControllers = controllers
+        tabContents = controllers
 
         if let selected = documents.selected, let index = models.firstIndex(where: { $0 === selected }),
            tabViewController.selectedTabViewItemIndex != index {
@@ -173,7 +177,8 @@ final class EditorTabsViewController: NSViewController {
                     relativePath: document.path.description,
                     isPreview: document.isPreview,
                     isEdited: document.hasUnsavedChanges,
-                    isMissingOnDisk: document.diskStatus == .missing
+                    isMissingOnDisk: document.diskStatus == .missing,
+                    isDiff: document.kind == .diff
                 )
             },
             selectedID: documents.selected.map(ObjectIdentifier.init)
@@ -189,7 +194,10 @@ final class EditorTabsViewController: NSViewController {
         documentViewController(for: request.document)?.focusContentWhenReady()
     }
 
-    private func makeDocumentViewController(for document: OpenDocument) -> DocumentViewController {
+    private func makeTabContent(for document: OpenDocument) -> any EditorTabContent {
+        if document.kind == .diff {
+            return DiffTabViewController(document: document, documents: documents, settings: settings)
+        }
         let controller = DocumentViewController(
             document: document,
             documents: documents,
@@ -220,5 +228,11 @@ final class EditorTabsViewController: NSViewController {
     /// 文書のエディタの画面
     func documentViewController(for document: OpenDocument) -> DocumentViewController? {
         documentViewControllers.first { $0.document === document }
+    }
+
+    /// 選択中の差分のタブ（T43）
+    var selectedDiffTabViewController: DiffTabViewController? {
+        guard let selected = documents.selected else { return nil }
+        return tabContents.first { $0.document === selected } as? DiffTabViewController
     }
 }

@@ -14,6 +14,8 @@ struct EditorTabBarItem: Equatable {
     var isEdited = false
     /// ディスク上にないか（名前に取り消し線を引く。T13、仕様 ED-04）
     var isMissingOnDisk = false
+    /// 差分のタブか（T43。アイコンを差分の記号にし、読み上げに「差分」を添える）
+    var isDiff = false
 }
 
 /// 中央のタブバー（設計書 2.3）。Xcode に倣った軽いビュー。
@@ -29,6 +31,13 @@ final class EditorTabBarView: NSView {
     static let accessibilityIdentifierValue = "editor-tab-bar"
     /// タブの識別子の接頭辞。続けて相対パスを付ける（NFR-09）
     static let tabAccessibilityIdentifierPrefix = "editor-tab:"
+    /// 差分のタブの識別子の接頭辞（T43）。同じパスのエディタのタブと区別する
+    static let diffTabAccessibilityIdentifierPrefix = "editor-diff-tab:"
+
+    /// 差分のタブのアイコン
+    static var diffIcon: NSImage {
+        NSImage(systemSymbolName: "plus.forwardslash.minus", accessibilityDescription: nil) ?? NSImage()
+    }
     /// バーの高さ
     static let height: CGFloat = 30
     /// タブの最小幅
@@ -107,7 +116,7 @@ final class EditorTabBarView: NSView {
                 view = reused
                 view.item = item
             } else {
-                view = EditorTabItemView(item: item, icon: iconProvider.icon(forFileNamed: item.name))
+                view = EditorTabItemView(item: item, icon: item.isDiff ? Self.diffIcon : iconProvider.icon(forFileNamed: item.name))
                 view.onSelect = { [weak self] id in self?.onSelect?(id) }
                 view.onPin = { [weak self] id in self?.onPin?(id) }
                 view.onClose = { [weak self] id in self?.onClose?(id) }
@@ -430,9 +439,13 @@ final class EditorTabItemView: NSView {
             : String(localized: "Tab", comment: "Accessibility role description of a tab above the editor")
     }
 
-    /// 未保存なら「名前、編集済み」（ウィンドウのタイトルの「編集済み」と同じ語）。ディスク上になければ「ディスク上にありません」を添える
+    /// 未保存なら「名前、編集済み」（ウィンドウのタイトルの「編集済み」と同じ語）。ディスク上になければ「ディスク上にありません」を添える。
+    /// 差分のタブは「名前、差分」（T43）
     override func accessibilityLabel() -> String? {
-        switch (item.isEdited, item.isMissingOnDisk) {
+        if item.isDiff {
+            return DiffTabPresentation.tabAccessibilityLabel(name: item.name)
+        }
+        return switch (item.isEdited, item.isMissingOnDisk) {
         case (true, false):
             String(localized: "\(item.name), Edited", comment: "Accessibility label of an editor tab with unsaved changes. The argument is the file name")
         case (false, true):
@@ -464,7 +477,7 @@ final class EditorTabItemView: NSView {
     override func accessibilityHelp() -> String? { item.relativePath }
 
     override func accessibilityIdentifier() -> String {
-        EditorTabBarView.tabAccessibilityIdentifierPrefix + item.relativePath
+        (item.isDiff ? EditorTabBarView.diffTabAccessibilityIdentifierPrefix : EditorTabBarView.tabAccessibilityIdentifierPrefix) + item.relativePath
     }
 
     override func accessibilityParent() -> Any? {

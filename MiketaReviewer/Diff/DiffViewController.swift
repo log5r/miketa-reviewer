@@ -9,7 +9,7 @@ import DiffCore
 final class DiffViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuItemValidation, NSToolbarItemValidation {
     static let tableAccessibilityIdentifier = "diff-table"
 
-    let content: DiffViewContent
+    private(set) var content: DiffViewContent
     /// 変更の前後に見せる行の数
     let contextLineCount: Int
     /// 組み立てた行
@@ -22,7 +22,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     /// 本文のずれを示す横のスクローラ
     let horizontalScroller = NSScroller()
     /// もっとも長い行の幅（ポイント）
-    private let widestTextWidth: CGFloat
+    private var widestTextWidth: CGFloat
     private var displayOptionsObserver: (any NSObjectProtocol)?
 
     var layout: DiffLayout {
@@ -237,6 +237,25 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         })
         if !changed.isEmpty {
             tableView.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: 0))
+        }
+    }
+
+    // MARK: - 内容の置き換え（T43）
+
+    /// 計算し直した内容に置き換える。レイアウトはそのままにし、見ていた行の近くを見せたままにする。
+    /// 展開の状態は前の差分の領域に結び付くので捨てる
+    func update(content newContent: DiffViewContent) {
+        let anchor = isViewLoaded ? visibleAnchor() : nil
+        content = newContent
+        expansions = DiffExpansions()
+        widestTextWidth = Self.widestTextWidth(of: newContent, style: renderContext.style)
+        renderContext.update(lineCount: max(newContent.oldLines.count, newContent.newLines.count))
+        rows = DiffRowBuilder.rows(for: newContent.diff, layout: layout, context: contextLineCount, expansions: expansions)
+        guard isViewLoaded else { return }
+        tableView.reloadData()
+        updateHorizontalScroller()
+        if let anchor {
+            restore(anchor)
         }
     }
 
