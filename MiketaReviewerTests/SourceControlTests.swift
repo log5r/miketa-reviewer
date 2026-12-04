@@ -64,14 +64,14 @@ struct SourceControlTests {
 
     // MARK: - ツールバー
 
-    /// ahead/behind の数をボタンの文字と読み上げに入れる。0、上流がない、消えたときは入れない
+    /// ahead/behind の数をボタンの文字と読み上げの値に入れる。0、上流がない、消えたときは入れない
     @Test func aheadAndBehindCounts() {
         let state = Self.loaded(BranchStatus(head: .branch("main"), commit: Self.commit, upstream: "origin/main", aheadBehind: AheadBehind(ahead: 2, behind: 3)))
         #expect(SourceControlPresentation.aheadCount(for: state) == 2)
         #expect(SourceControlPresentation.behindCount(for: state) == 3)
-        #expect(SourceControlPresentation.pushAccessibilityLabel(ahead: 2).contains("2"))
-        #expect(SourceControlPresentation.pullAccessibilityLabel(behind: 3).contains("3"))
-        #expect(SourceControlPresentation.pushAccessibilityLabel(ahead: nil) == SourceControlPresentation.push)
+        #expect(SourceControlPresentation.pushAccessibilityValue(ahead: 2)?.contains("2") == true)
+        #expect(SourceControlPresentation.pullAccessibilityValue(behind: 3)?.contains("3") == true)
+        #expect(SourceControlPresentation.pushAccessibilityValue(ahead: nil) == nil)
 
         let inSync = Self.loaded(BranchStatus(head: .branch("main"), commit: Self.commit, upstream: "origin/main", aheadBehind: AheadBehind(ahead: 0, behind: 0)))
         #expect(SourceControlPresentation.aheadCount(for: inSync) == nil)
@@ -82,16 +82,17 @@ struct SourceControlTests {
         #expect(SourceControlPresentation.countTitle(12) == 12.formatted())
     }
 
-    /// ピッカーの文字と読み上げ。detached は短いハッシュで、読み上げで detached と分かる
-    @Test func pickerTitleAndLabel() {
+    /// ピッカーの文字と読み上げの値。detached は短いハッシュで、読み上げで detached と分かる
+    @Test func pickerTitleAndValue() {
         let branch = Self.loaded(BranchStatus(head: .branch("main"), commit: Self.commit))
         #expect(SourceControlPresentation.pickerTitle(for: branch) == "main")
-        #expect(SourceControlPresentation.pickerAccessibilityLabel(for: branch) == String(localized: "Branch: \("main")"))
+        #expect(SourceControlPresentation.pickerAccessibilityValue(for: branch) == "main")
 
         let detached = Self.loaded(BranchStatus(head: .detached, commit: Self.commit))
         #expect(SourceControlPresentation.pickerTitle(for: detached) == "aaaaaaa")
-        #expect(SourceControlPresentation.pickerAccessibilityLabel(for: detached) == String(localized: "Branch: detached HEAD at \("aaaaaaa")"))
+        #expect(SourceControlPresentation.pickerAccessibilityValue(for: detached) == String(localized: "detached HEAD at \("aaaaaaa")"))
         #expect(SourceControlPresentation.pickerTitle(for: .restricted).isEmpty)
+        #expect(SourceControlPresentation.pickerAccessibilityValue(for: .restricted) == nil)
     }
 
     /// 読み込んでいないときは項目を隠し、どれも実行できない。理由をヘルプタグに出す

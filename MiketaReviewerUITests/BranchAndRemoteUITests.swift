@@ -73,13 +73,20 @@ final class BranchAndRemoteUITests: XCTestCase {
         let (_, window) = self.launch(launch)
         let push = window.buttons.element(identifiedBy: Identifier.push)
         XCTAssertTrue(push.waitForExistence(timeout: 10))
-        XCTAssertTrue(push.wait(for: \.title, toEqual: "1", timeout: 10))
+        // ツールバーは項目のボタンの読み上げのラベルを項目のラベル（「Push」）に置き換えるので、ahead の数は値で確かめる
+        XCTAssertTrue(waitForValue(of: push, matching: "value == '1 commits to push'", timeout: 10))
 
         push.click()
 
-        XCTAssertTrue(push.wait(for: \.title, toEqual: "", timeout: 20))
+        XCTAssertTrue(waitForValue(of: push, matching: "value == nil OR NOT (value CONTAINS 'push')", timeout: 20))
         let local = try UITestGit.run(["rev-parse", "HEAD"], in: folder)
         let pushed = try UITestGit.run(["rev-parse", "main"], in: remote)
         XCTAssertEqual(pushed, local)
+    }
+
+    /// 要素の読み上げの値が条件に合うまで待つ
+    private func waitForValue(of element: XCUIElement, matching format: String, timeout: TimeInterval) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: format), object: element)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 }

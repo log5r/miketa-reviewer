@@ -4012,24 +4012,13 @@
         }
       }
     },
-    "Branch: detached HEAD at %@" : {
-      "comment" : "Accessibility label of the branch picker when HEAD is detached. The argument is a short commit hash",
+    "detached HEAD at %@" : {
+      "comment" : "Accessibility value of the branch picker when HEAD is detached. Read after the label “Branch”. The argument is a short commit hash",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ブランチ: %@ の detached HEAD"
-          }
-        }
-      }
-    },
-    "Branch: %@" : {
-      "comment" : "Accessibility label of the branch picker. The argument is the current branch name",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ブランチ: %@"
+            "value" : "%@ の detached HEAD"
           }
         }
       }
@@ -4056,24 +4045,24 @@
         }
       }
     },
-    "Pull, %lld commits to pull" : {
-      "comment" : "Accessibility label of the Pull toolbar button. The argument is the number of commits the branch is behind its upstream",
+    "%lld commits to pull" : {
+      "comment" : "Accessibility value of the Pull toolbar button, read after the label “Pull”. The argument is the number of commits the branch is behind its upstream",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プル、取り込んでいないコミット %lld 件"
+            "value" : "取り込んでいないコミット %lld 件"
           }
         }
       }
     },
-    "Push, %lld commits to push" : {
-      "comment" : "Accessibility label of the Push toolbar button. The argument is the number of commits the branch is ahead of its upstream",
+    "%lld commits to push" : {
+      "comment" : "Accessibility value of the Push toolbar button, read after the label “Push”. The argument is the number of commits the branch is ahead of its upstream",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プッシュ、送っていないコミット %lld 件"
+            "value" : "送っていないコミット %lld 件"
           }
         }
       }
