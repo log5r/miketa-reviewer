@@ -259,6 +259,7 @@ AppDelegate
   - それ以外（フォーカスがツリーにある、など。ファイルを開いた直後はフォーカスがツリーに残る。計画 8.3 の G24）は、応答者チェーンの最後の `WorkspaceWindowController` が受ける（行へ移動と同じ形）。選択中のタブがエディタを出していれば、そのテキストビューを最初の応答者にしてから同じ項目をテキストビューへ送る。有効・無効は、そのテキストビューの標準の検証の結果に従う。エディタを出していないとき（バイナリなどの案内、読み込み中、タブなし）と、ウィンドウにシートが出ているときは無効にする。
   - 「選択部分へジャンプ」（`centerSelectionInVisibleArea(_:)`）はウィンドウの段で受けない。フォーカスのあるビューの選択を見せる標準のアクション（`NSResponder`）で、TextEdit でも Xcode でも対象はフォーカスのあるビューである。ツリーにフォーカスがあるときにエディタの選択へ飛ぶと、利用者が見ている選択（ツリーの選択）と違うものを動かすことになる。検索の項目は、検索バーと検索文字列というエディタの機能を呼び出すもので、対象がエディタに決まっている点が違う。
 - `performFindPanelAction(_:)` も同じ振る舞いだった（実機、macOS 27.2）が、TextEdit が使い、`NSTextFinder` を使うほかの部品（将来の差分ビューアなど）も同じ形で受けられる `performTextFinderAction(_:)` にする。
+  - 差分ビュー（T45。8.2 の「移動、選択、コピー、検索」）は `NSTextFinder` を持ち、表が最初の応答者の系統にあれば `DiffViewController` が受ける。フォーカスがほかにあるときは、ウィンドウの段で、選択中のタブが差分のタブなら表を最初の応答者にしてから送る（エディタのときと同じ形）。
 - 確かめた振る舞い（実機、macOS 27.2）: 検索バーの状態（出ているか、置換の欄）はタブごとに保たれる（タブごとのエディタ。8.1）。検索文字列はシステムの検索ペーストボード（`NSPasteboard.Name.find`）でアプリ間とタブ間で共有され、タブを切り替えて検索バーがウィンドウに戻ると、そのときの検索ペーストボードの文字列に更新される。検索バーが隠れているタブの「次を検索」は検索ペーストボードの文字列を使う。追加の処理は要らない。検索バーを出すだけで検索ペーストボードに書き込まれる（同じ内容で、`changeCount` が進む）。
 - 検索バーの置換は `shouldChangeText(inRanges:replacementStrings:)`、`replaceCharacters(in:with:)`（後ろから）、`didChangeText()` の順に通る（実機）。そのためアンドゥでき（「すべてを置換」は 1 回で戻る）、`textDidChange` でプレビュータブが固定になる（ED-10、2.5）。置換の文字列はそのまま入り、触れていない部分の改行コードは変わらない。置換の文字列に改行を入れた場合（⌥↩ など）は、その改行もそのまま入り、文書の多数派の改行コードにはそろわない（ED-05 との関係は開発者に確認中）。
 
@@ -2598,6 +2599,63 @@ enum DiffPresentation { … }               // 行の読み上げのラベル、
 - 見えている行: 差分ビューは、表の見えている行（`rows(in: visibleRect)`）から、旧側と新側の行番号の集合（`IndexSet`）を求めて渡す（詰め行、見出し、折りたたみの行は数えない）。最小から最大の範囲にしないのは、折りたたみをはさむ 2 つのハンクが同時に見えると、隠れた行（巨大なファイルではほぼ全体）まで求めることになるためである。スクロール（クリップビューの `boundsDidChangeNotification`）、大きさの変化、展開、レイアウトの切り替え、内容の置き換えで渡し直す。内容を置き換えたら、飾りを作り直す。
 - 描き方: 本文を描く属性つき文字列に、ハイライトの前景色と、行内差分の強調の背景（追加は `systemGreen`、削除は `systemRed` の不透明度 0.35。「コントラストを上げる」では 0.5）を重ねる。行の背景（0.12、0.24）の上にさらに強い色を重ねるので、変わった箇所が目立つ（DF-02）。「カラーで区別しない」が入っているときは、強調した範囲に下線も引く（色の濃さだけに頼らない）。読み上げのラベルは変えない（行の種類と本文を読む。行内の強調は読まない）。
 
+移動、選択、コピー、検索（T45。仕様 DF-06、NFR-08、NFR-09）:
+
+```swift
+public enum DiffColumn: Sendable, Hashable, CaseIterable { case left, right }   // DiffCore。並列の左右。インラインは .left だけ
+public enum DiffSide: Sendable, Hashable { case old, new }
+public struct DiffLineReference: Sendable, Hashable { public var side: DiffSide; public var line: Int }
+extension DiffRow {
+    public func line(in column: DiffColumn, layout: DiffLayout) -> DiffLineReference?   // 詰め行、見出し、折りたたみは nil
+}
+public enum DiffNavigationDirection: Sendable, Hashable { case next, previous }
+public enum DiffChangeNavigation {
+    // 基準の行（選択か、見えている先頭の行）から次・前の変更の番号。nil はファイルの端
+    public static func target(in changeRows: [Range<Int>], direction: DiffNavigationDirection, from position: Range<Int>?) -> Int?
+}
+public struct DiffTextPosition: Sendable, Hashable, Comparable { public var row: Int; public var offset: Int }  // offset は UTF-16
+public struct DiffTextSelection: Sendable, Hashable {
+    public var column: DiffColumn
+    public var anchor: DiffTextPosition
+    public var head: DiffTextPosition
+    public func range(inRow row: Int, length: Int) -> (range: Range<Int>, includesLineBreak: Bool)?
+}
+public enum DiffRowText {
+    public static func text(of selection: DiffTextSelection, rows: [DiffRow], layout: DiffLayout, oldLines: [String], newLines: [String]) -> String
+    public static func text(ofRows rows: IndexSet, column: DiffColumn, in diffRows: [DiffRow], layout: DiffLayout, oldLines: [String], newLines: [String]) -> String
+}
+public struct DiffTextSegments: Sendable {   // NSTextFinderClient に見せる 1 つの文字列（行の片側ごとの区間をつないだもの）
+    public init(rows: [DiffRow], layout: DiffLayout, oldLines: [String], newLines: [String])
+    public var length: Int { get }
+    public func segment(containing index: Int) -> Segment?
+    public func range(of selection: DiffTextSelection) -> Range<Int>
+    public func selection(for range: Range<Int>) -> DiffTextSelection?
+    public func range(ofRows rows: Range<Int>) -> Range<Int>
+}
+extension ChangeList {   // WorkspaceKit
+    public func item(adjacentTo path: WorkspacePath?, comparison: DiffComparison?, direction: DiffNavigationDirection) -> ChangeItem?
+}
+```
+
+- 文字の選択の方式（11 章の「差分ビューアの文字選択」）: macOS 27 の `NSTextSelectionManager` は使わない。SDK（27.2）に API はあるが、選択の位置と矩形を `NSTextSelectionDataSource`（ふつうは TextKit 2 の `NSTextLayoutManager`）から引く作りで、行のセルが自分で文字を描く本表（T42）に当てるには、行ごとに TextKit 2 のレイアウトを持つか、表全体を 1 つの文書に見せるデータソースを書くことになる。どちらも描画を軽くするために自分で描いた T42 の方針と合わない。さらに、実装した機械（macOS 27.0.1）ではアプリを動かせず（配置先が 27.2）、挙動を確かめられない。そこで選択は自作し、表の行の選択（行範囲）と、本文の文字の選択（文字の範囲）の 2 つを持つ。
+- 2 つの選択の分け方: 本文の欄（並列では左右それぞれの本文、インラインでは本文）をクリック・ドラッグすると文字の選択になり、行の選択を外す。行番号と記号の欄のクリック、矢印キー、⌘A は表の標準の行の選択（T46 の行範囲。`selectedDiffRows`）になり、文字の選択を外す。詰め行は本文がないので、行番号の欄と同じく行の選択にする。文字の選択は 1 つの列の中だけで、ドラッグが反対の列に入っても最初の列の中で伸ばす（並列表示で左右をまたいでコピーさせない。T45 の注意）。ダブルクリックは単語（`NSAttributedString.doubleClick(at:)`）、トリプルクリックは行、⇧ クリックは同じ列の選択を伸ばす。キーボードでの文字単位の選択（⇧ と矢印）は作らない（矢印は行の選択に使う）。
+- 文字の位置は、行の番号（表の行）と行の中の UTF-16 の位置で持つ。展開、レイアウトの切り替え、内容の置き換えで行が変わったら、文字の選択を外す（行の番号が指すものが変わるため）。位置と x 座標の変換は Core Text（`CTLineGetStringIndexForPosition`、`CTLineGetOffsetForStringIndex`）で行い、本文と同じ字体と段落の属性を使う。選択は本文の下に `selectedTextBackgroundColor`（表が最初の応答者でないときは `unemphasizedSelectedTextBackgroundColor`）で描き、改行まで選んだ行は列の右端まで塗る。
+- コピー（編集 > コピー、`copy(_:)`。受け手は `DiffViewController`）: 文字の選択があればその文字を、なければ選んだ行の本文を写す。どちらも記号（`+`、`−`）と行番号を含めず、詰め行、見出し、折りたたみの行は飛ばす。行の選択では、各行の本文の後に改行を付ける。行の選択の列は、最後にクリックした列（なければ並列では右、インラインでは本文）にする。折りたたみで隠れた行は写さない（見えているものを写す）。改行は LF にする。
+- 次・前の変更（DF-06）: 基準は、行の選択、文字の選択、見えている先頭の行の順に決める。次は基準の後ろ（基準の行の範囲の後）で始まる最初の変更、前は基準より前で始まる最後の変更にする。移った変更の行を選び（行の選択）、変更の先頭が見える範囲の上から 4 分の 1 に来るようにスクロールする（すでに全体が見えていればスクロールしない）。VoiceOver には「変更 3/7」を知らせる（`announcementRequested`）。ファイルの最後の変更の次（最初の変更の前）は、次（前）のファイルへ移る（下記）。
+- 次・前のファイル（DF-06）: 並びは「変更」ナビゲータの並び（`ChangeList` のグループと項目の順）で、ワークスペースの外の項目は飛ばす（T55 まで開けないため）。今のファイルは、選択中の差分のタブのパスと比較対象が既定（`DiffComparison.default(for:)`）の項目、なければ同じパスの最初の項目とする。どちらもなければ、次は先頭、前は末尾の項目にする。移った先は「変更」ナビゲータからのシングルクリックと同じく、グループの既定の比較対象でプレビューとして開き、ナビゲータの行も選ぶ。差分を読み込んだ後に、次のファイルへ移ったときは最初の変更、変更をたどって前のファイルへ移ったときは最後の変更に移る（`DiffTabViewController.revealChange(_:)`。読み込み前に頼まれたら、差分ビューに内容を渡したときに当てる。案内を出したら捨てる）。最後のファイルの次はない（ビープ）。
+- コマンド（表示メニュー。受け手は `WorkspaceWindowController`。フォーカスがナビゲータにあっても届くように、ウィンドウの段だけで受ける）:
+
+| コマンド | ショートカット | セレクタ | 有効なとき |
+|---|---|---|---|
+| 次の変更 | ⌃⌥⌘↓ | `showNextChange(_:)` | 選択中のタブが差分のタブで、ファイルの中か後ろのファイルに移る先がある |
+| 前の変更 | ⌃⌥⌘↑ | `showPreviousChange(_:)` | 同（前） |
+| 次のファイル | ⌃⌥⌘→ | `showNextChangedFile(_:)` | 選択中のタブが差分のタブで、次のファイルがある |
+| 前のファイル | ⌃⌥⌘← | `showPreviousChangedFile(_:)` | 同（前） |
+
+- キーは、テキスト編集の標準のキーバインド（⌘・⌥・⌃ の 1 つと矢印）と重ならない 3 つの修飾キーの組にした（2.1）。Xcode の既定のキーは確かめられなかったので暫定とし、計画 8.4 の H4 で開発者に確認する。
+- スクローラの印（DF-06）: 表のスクロールビューの右に幅 6 ポイントの帯（`DiffChangeOverviewView`）を置き、変更ごとに、表の行の位置の割合で印を描く。追加だけは `systemGreen`、削除だけは `systemRed`、両方は `systemBlue`。重ね表示のスクローラ（既定）はふだん隠れているので、スクローラ自身の溝（`drawKnobSlot`）には描かない。帯をクリックすると、その位置の行を見える範囲の中央に出す。帯は読み上げの対象にしない（変更の位置は「次の変更」と行のラベルで分かる）。
+- 検索（`NSTextFinder`。編集 > 検索の項目）: 差分ビューが `NSTextFinder` を 1 つ持ち、クライアント（`DiffFindClient`）を `DiffTextSegments` で作る。文字列は、表の行の順に、行の片側（並列では左、右の順）の本文を区間としてつなぎ、区間ごとに検索の境界にする（`endsWithSearchBoundary`。行をまたいで一致させない）。空の行は区間にしない。並列の文脈の行は左右に同じ本文があるので、両方で一致する。検索バーはスクロールビューの上に出す（`findBarContainer`）。一致を選ぶと文字の選択にし、行を見える範囲へ、本文の位置を横のずれの範囲へスクロールする。置換は無効（`isEditable` が偽）。差分ビューにフォーカスがあれば差分ビューが受け、ないときは `WorkspaceWindowController` が選択中の差分のタブの表を最初の応答者にしてから送る（2.3 の検索の項目と同じ形）。検索の対象は表に出ている行だけで、折りたたみで隠れた行は探さない（計画 8.4 の H4）。
+
 行差分のエンジン（T26。仕様 4.4、10.4、DF-17、NFR-04）:
 
 ```swift
@@ -3015,7 +3073,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | 行内差分の単語の分割（8.2） | 仕様 10.4 の単語の規則は ASCII の英数字と `_`、空白、漢字・かな、記号だけを定め、ASCII でない英字と数字（é、キリル文字、ハングルなど）の扱いがない | 暫定で、ASCII の英数字と同じく連続を 1 つの単語にする（開発者に確認） |
 | 差分の打ち切りの値（8.2） | 全体の時間切れと Myers の計算量の上限の値。仕様 10.4 は手順だけを定める | 暫定で時間切れ 5 秒（VS Code と同じ）、計算量の上限 1024（性能テストで決めた。開発者に確認）。`LineDiffOptions` で変えられる |
 | 並列表示の長い行 | 横スクロールを左右で同期するか、独立させるか、折り返すか | 折り返さず、左右で同期する（2026-12-03 に決定。8.2）。実現の方法は T42 で試作して決める |
-| 差分ビューアの文字選択 | macOS 27 の `NSTextSelectionManager` が使えるか | 未検証 |
+| 差分ビューアの文字選択 | macOS 27 の `NSTextSelectionManager` が使えるか | T45 で確かめ、使わないことにした（8.2 の「移動、選択、コピー、検索」）。データソースに TextKit 2 のレイアウトが要り、自分で描く行のセルと合わないため。選択は自作した |
 | Observation の自動追跡 | 確かめたのは `layout()`、`draw(_:)`、`viewWillLayout()` の 3 つ | `updateConstraints()` などほかのメソッドと、公式文書の記述は未確認 |
 | TCC（NFR-17） | 子プロセスが保護フォルダに触れたときのプロンプト | 用途説明は NFR-17 のとおり Info.plist に用意した（7 つのキーと日本語訳は `PrivacyTests` が確かめる。2.1）。プロンプトが実際にどう出るかは要確認。アプリ自身のアクセス（保護された場所のフォルダを開く、復元する）は計画 7.3 の手順で開発者が確かめる。フェーズ 1 のアプリが起動する子プロセスはログインシェル（4.2）だけなので、git とエージェントによるアクセスのプロンプトは、アプリから git を実行できるようになる（フェーズ 2）まで、アプリでは確かめられない（T25 の時点） |
 | スナップショット | reftable 形式での挙動、改行が混在するファイルの復元、LFS の実体の保持、インデックスを 2 つ目の親として記録する案 | 未確認 |

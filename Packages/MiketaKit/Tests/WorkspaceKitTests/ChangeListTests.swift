@@ -1,3 +1,4 @@
+import DiffCore
 import Foundation
 import GitKit
 import Testing
@@ -151,5 +152,57 @@ struct ChangeListTests {
         }
         #expect(tracked == RepoPath("u.txt"))
         #expect(untracked == RepoPath("n.txt"))
+    }
+
+    // MARK: - 次・前のファイル（T45。DF-06）
+
+    /// ナビゲータの並び（競合、ステージ済み、未ステージ、未追跡）でたどる。同じパスは比較対象の既定でどちらの項目かを決める
+    @Test func adjacentItemsFollowNavigatorOrder() throws {
+        let list = Self.list([
+            Self.tracked("a.txt", staged: .modified, unstaged: .modified),
+            Self.tracked("b.txt", staged: nil, unstaged: .modified),
+            .untracked(RepoPath("c.txt")),
+        ])
+        let a = try #require(WorkspacePath("a.txt"))
+        let b = try #require(WorkspacePath("b.txt"))
+        #expect(list.navigableItems.map(\.id) == [
+            ChangeItem.ID(group: .staged, path: RepoPath("a.txt")),
+            ChangeItem.ID(group: .unstaged, path: RepoPath("a.txt")),
+            ChangeItem.ID(group: .unstaged, path: RepoPath("b.txt")),
+            ChangeItem.ID(group: .untracked, path: RepoPath("c.txt")),
+        ])
+
+        // ステージ済みの a（インデックスと HEAD）の次は未ステージの a、未ステージの a の次は b
+        let next = list.item(adjacentTo: a, comparison: .indexToHead, direction: .next)
+        #expect(next?.id == ChangeItem.ID(group: .unstaged, path: RepoPath("a.txt")))
+        #expect(list.item(adjacentTo: a, comparison: .workingTreeToIndex, direction: .next)?.path == RepoPath("b.txt"))
+        #expect(list.item(adjacentTo: b, comparison: .workingTreeToIndex, direction: .previous)?.id
+            == ChangeItem.ID(group: .unstaged, path: RepoPath("a.txt")))
+        // 既定でない比較対象（作業ツリーと HEAD）は、同じパスの最初の項目を今の項目にする
+        #expect(list.item(adjacentTo: a, comparison: .workingTreeToHead, direction: .next)?.id
+            == ChangeItem.ID(group: .unstaged, path: RepoPath("a.txt")))
+        // 端の先はない
+        #expect(list.item(adjacentTo: a, comparison: .indexToHead, direction: .previous) == nil)
+        #expect(list.item(adjacentTo: WorkspacePath("c.txt"), comparison: .workingTreeToIndex, direction: .next) == nil)
+    }
+
+    /// 一覧にないファイル（変更がなくなった）からは、次は先頭、前は末尾。ワークスペースの外の項目は飛ばす
+    @Test func adjacentItemsFromUnlistedFileAndOutsideItems() throws {
+        let mapping = try #require(RepositoryPathMapping(
+            workspaceRoot: URL(filePath: "/repo/app", directoryHint: .isDirectory),
+            workTree: URL(filePath: "/repo", directoryHint: .isDirectory)
+        ))
+        let list = Self.list([
+            Self.tracked("README.md", staged: nil, unstaged: .modified),
+            Self.tracked("app/a.swift", staged: nil, unstaged: .modified),
+            Self.tracked("app/b.swift", staged: nil, unstaged: .modified),
+        ], mapping: mapping)
+        #expect(list.navigableItems.map(\.path) == [RepoPath("app/a.swift"), RepoPath("app/b.swift")])
+        let gone = try #require(WorkspacePath("gone.swift"))
+        #expect(list.item(adjacentTo: gone, comparison: .workingTreeToIndex, direction: .next)?.path == RepoPath("app/a.swift"))
+        #expect(list.item(adjacentTo: gone, comparison: .workingTreeToIndex, direction: .previous)?.path == RepoPath("app/b.swift"))
+        #expect(list.item(adjacentTo: nil, comparison: nil, direction: .next)?.path == RepoPath("app/a.swift"))
+        // a の前（README.md）はワークスペースの外なので、ない
+        #expect(list.item(adjacentTo: WorkspacePath("a.swift"), comparison: .workingTreeToIndex, direction: .previous) == nil)
     }
 }

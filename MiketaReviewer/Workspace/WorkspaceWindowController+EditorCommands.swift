@@ -26,9 +26,21 @@ extension WorkspaceWindowController {
 
     // MARK: - 検索（ED-03）
 
-    /// 編集 > 検索 の検索の項目。最初の応答者にテキスト入力がないときだけここに届く。
-    /// エディタを最初の応答者にしてから、同じ項目（タグに `NSTextFinder.Action`）をテキストビューへ送る
+    /// 選択中の差分のタブが出している差分ビュー。ウィンドウにシートが出ているときは nil（T45）
+    private var commandTargetDiffView: DiffViewController? {
+        guard let window, window.attachedSheet == nil else { return nil }
+        return editorTabs.selectedDiffTabViewController?.visibleDiffViewController
+    }
+
+    /// 編集 > 検索 の検索の項目。最初の応答者にテキスト入力（と差分ビュー）がないときだけここに届く。
+    /// エディタを最初の応答者にしてから、同じ項目（タグに `NSTextFinder.Action`）をテキストビューへ送る。
+    /// 選択中のタブが差分のタブなら、差分の表を最初の応答者にしてから差分ビューへ送る（T45）
     override func performTextFinderAction(_ sender: Any?) {
+        if let window, let diffView = commandTargetDiffView {
+            window.makeFirstResponder(diffView.tableView)
+            diffView.performTextFinderAction(sender)
+            return
+        }
         guard let window, let textView = commandTargetTextView else {
             NSSound.beep()
             return
@@ -39,6 +51,9 @@ extension WorkspaceWindowController {
 
     /// 検索の項目の有効・無効。エディタがあれば、そのテキストビューの標準の検証の結果に従う
     func validateTextFinderItem(_ menuItem: NSMenuItem) -> Bool {
+        if let diffView = commandTargetDiffView {
+            return diffView.validateMenuItem(menuItem)
+        }
         guard let textView = commandTargetTextView else { return false }
         return textView.validateMenuItem(menuItem)
     }

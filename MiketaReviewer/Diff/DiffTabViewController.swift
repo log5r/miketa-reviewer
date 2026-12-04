@@ -36,6 +36,8 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     private(set) var unsavedBanner: EditorBannerView?
     /// 差分ビューに渡した差分。同じ結果で組み立て直さない
     private var appliedDiff: FileDiff?
+    /// 差分を出したら見せる変更（次・前のファイルへ移ったとき。T45）
+    private(set) var pendingLanding: DiffViewController.ChangeLanding?
     private var observationTask: Task<Void, Never>?
 
     init(document: OpenDocument, documents: OpenDocuments, settings: AppSettings) {
@@ -248,10 +250,15 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
             setContent(controller.view)
         }
         appliedDiff = content.diff
+        if let landing = pendingLanding {
+            pendingLanding = nil
+            diffViewController?.revealChange(landing)
+        }
     }
 
     private func showNotice(_ notice: DiffTabPresentation.Notice) {
         loadingView = nil
+        pendingLanding = nil
         if let noticeView, noticeView.notice == notice, noticeView.superview === contentContainer { return }
         let view = DiffNoticeView(notice: notice) { [weak self] in
             guard let self else { return }
@@ -259,6 +266,44 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         }
         noticeView = view
         setContent(view)
+    }
+
+    // MARK: - 変更の移動（T45。DF-06）
+
+    /// 差分を出していれば、その差分ビュー（案内や読み込み中なら nil）
+    var visibleDiffViewController: DiffViewController? {
+        guard let diffViewController, isViewLoaded, diffViewController.view.superview === contentContainer else { return nil }
+        return diffViewController
+    }
+
+    /// 読み込み中か（次・前の変更でファイルを移らない）
+    private var isLoading: Bool {
+        if case .loading = DiffTabPresentation.display(of: diff.content, title: document.path.description) { true } else { false }
+    }
+
+    /// ファイルの中で次・前の変更へ移れるか。読み込み中は nil
+    func canMoveToChange(_ direction: DiffNavigationDirection) -> Bool? {
+        guard !isLoading else { return nil }
+        return visibleDiffViewController?.changeTarget(direction) != nil
+    }
+
+    /// ファイルの中で次・前の変更へ移る。読み込み中は nil（何もしない）、ファイルの端か差分を出していなければ false
+    func moveToChange(_ direction: DiffNavigationDirection) -> Bool? {
+        guard !isLoading else { return nil }
+        return visibleDiffViewController?.moveToChange(direction) ?? false
+    }
+
+    /// 最初か最後の変更を見せる。差分をまだ出していなければ、出したときに見せる（案内を出したら捨てる）
+    func revealChange(_ landing: DiffViewController.ChangeLanding) {
+        switch DiffTabPresentation.display(of: diff.content, title: document.path.description) {
+        case .diff(let content) where content.diff == appliedDiff && visibleDiffViewController != nil:
+            pendingLanding = nil
+            visibleDiffViewController?.revealChange(landing)
+        case .diff, .loading:
+            pendingLanding = landing
+        case .notice:
+            pendingLanding = nil
+        }
     }
 
     // MARK: - 操作

@@ -1,4 +1,5 @@
 import AppKit
+import DiffCore
 import WorkspaceKit
 import os
 
@@ -797,6 +798,14 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             checkNavigatorItem(menuItem, .changes)
         case #selector(DiffViewController.toggleDiffLayout(_:)):
             validateDiffLayoutItem(menuItem)
+        case #selector(showNextChange(_:)):
+            canMoveToChange(.next)
+        case #selector(showPreviousChange(_:)):
+            canMoveToChange(.previous)
+        case #selector(showNextChangedFile(_:)):
+            canMoveToChangedFile(.next)
+        case #selector(showPreviousChangedFile(_:)):
+            canMoveToChangedFile(.previous)
         default:
             true
         }

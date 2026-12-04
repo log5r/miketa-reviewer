@@ -344,6 +344,44 @@ final class DiffTabTests {
         #expect(diffView.layout != before)
     }
 
+    /// 次・前のファイルへ移ったときの変更は、差分を出したときに見せる。出した後なら、すぐに見せる。案内を出したら捨てる（T45）
+    @Test func revealChangeWaitsForTheDiff() async throws {
+        defer { tearDown() }
+        let fixture = try makeFixture()
+        let (document, controller) = try openDiff(fixture)
+        controller.revealChange(.last)
+        #expect(controller.pendingLanding == .last)
+        #expect(controller.visibleDiffViewController == nil)
+        #expect(controller.moveToChange(.next) == nil)
+
+        let generation = try #require(document.diff).beginLoading()
+        let content = try await Self.textContent(old: "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n", new: "A\nb\nc\nd\ne\nf\ng\nh\ni\nJ\n")
+        #expect(try #require(document.diff).deliver(content, generation: generation))
+        controller.applyModelChanges()
+        #expect(controller.pendingLanding == nil)
+        let diffView = try #require(controller.visibleDiffViewController)
+        let changes = diffView.rows.changeRows
+        #expect(changes.count == 2)
+        #expect(diffView.tableView.selectedRowIndexes == IndexSet(integersIn: changes[1]))
+        // 最後の変更の次はファイルの端
+        #expect(controller.canMoveToChange(.next) == false)
+        #expect(controller.moveToChange(.next) == false)
+        #expect(controller.moveToChange(.previous) == true)
+        #expect(diffView.tableView.selectedRowIndexes == IndexSet(integersIn: changes[0]))
+
+        controller.revealChange(.last)
+        #expect(diffView.tableView.selectedRowIndexes == IndexSet(integersIn: changes[1]))
+
+        // 比べ直して案内になったら、頼んだ変更は捨てる
+        let reloaded = try #require(document.diff).beginLoading()
+        #expect(try #require(document.diff).deliver(.loaded(DiffTabContent(body: .identical)), generation: reloaded))
+        controller.applyModelChanges()
+        controller.revealChange(.first)
+        #expect(controller.pendingLanding == nil)
+        #expect(controller.visibleDiffViewController == nil)
+        #expect(controller.moveToChange(.next) == false)
+    }
+
     @Test func layoutToggleIsDisabledWithoutTextDiff() throws {
         defer { tearDown() }
         loader.results[.workingTreeToIndex] = .loaded(DiffTabContent(body: .identical))

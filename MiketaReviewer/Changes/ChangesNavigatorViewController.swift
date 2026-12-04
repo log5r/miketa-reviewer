@@ -211,6 +211,15 @@ final class ChangesNavigatorViewController: NSViewController {
         outlineView.selectedRowIndexes.compactMap { (outlineView.item(atRow: $0) as? ItemNode)?.item }
     }
 
+    /// 項目の行を選び、見える位置へスクロールする（次・前のファイル。T45）。一覧になければ何もしない。差分は開かない
+    func selectItem(_ id: ChangeItem.ID) {
+        guard let node = groupNodes.flatMap(\.children).first(where: { $0.item.id == id }) else { return }
+        let row = outlineView.row(forItem: node)
+        guard row >= 0 else { return }
+        outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        outlineView.scrollRowToVisible(row)
+    }
+
     /// 操作の対象の行。コンテキストメニューから選択の外の行で呼ばれたら、その行だけ（Finder と同じ）
     func targetItems(for sender: Any?) -> [ChangeItem] {
         let clicked = outlineView.clickedRow

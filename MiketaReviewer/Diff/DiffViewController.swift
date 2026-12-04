@@ -6,7 +6,8 @@ import SyntaxKit
 ///
 /// 行モデル（`DiffRowBuilder`）を、1 列の view-based の `NSTableView` で描く。並列表示の左右は行のセルの中で半分ずつに描く。
 /// 本文は折り返さず、表の下の横のスクローラと横向きのスクロールで、左右の本文を同じ量だけずらす（計画 2 の K13）。
-/// 中央のタブに載せるのは T43。シンタックスハイライトと行内差分の強調（T44）は `DiffDecorations` が見えている行の分だけ求める
+/// 中央のタブに載せるのは T43。シンタックスハイライトと行内差分の強調（T44）は `DiffDecorations` が見えている行の分だけ求める。
+/// 変更の移動、文字の選択とコピー、検索、スクローラの横の変更の印（T45）もここで持つ
 final class DiffViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuItemValidation, NSToolbarItemValidation {
     static let tableAccessibilityIdentifier = "diff-table"
 
@@ -37,6 +38,18 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     private let inlineDiffer: DiffDecorations.InlineDiffing
     /// 行の飾り（T44）。内容を置き換えると作り直す
     private(set) var decorations: DiffDecorations
+    /// 検索（T45）
+    let textFinder = NSTextFinder()
+    private(set) lazy var findClient = DiffFindClient(controller: self)
+    /// スクローラの横の変更の印（T45）
+    let changeOverview = DiffChangeOverviewView()
+    /// 最後にクリックした列。行の選択をコピーするときの列にする（T45）
+    var lastClickedColumn: DiffColumn?
+    /// 配置する前に頼まれた変更の行。最初の配置の後にスクロールする
+    var pendingRevealRows: Range<Int>?
+
+    /// 文字の選択（T45）
+    var textSelection: DiffTextSelection? { renderContext.textSelection }
 
     /// 行内差分の粒度（設定は T52）
     var inlineGranularity: InlineGranularity {
@@ -93,6 +106,8 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             NotificationCenter.default.removeObserver(boundsObserver)
         }
         decorations.cancel()
+        textFinder.client = nil
+        textFinder.findBarContainer = nil
     }
 
     override func loadView() {
@@ -116,6 +131,16 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         tableView.horizontalScrollHandler = { [weak self] delta in
             self?.scrollHorizontally(by: -delta)
         }
+        tableView.mouseDownHandler = { [weak self] event in
+            self?.handleMouseDown(event) ?? false
+        }
+        tableView.firstResponderHandler = { [weak self] isFirstResponder in
+            guard let self else { return }
+            self.renderContext.selectionIsActive = isFirstResponder
+            if self.renderContext.textSelection != nil {
+                self.redrawVisibleRows()
+            }
+        }
 
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
@@ -131,15 +156,25 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         horizontalScroller.isEnabled = true
         horizontalScroller.setAccessibilityLabel(String(localized: "Horizontal Position", comment: "Accessibility label of the horizontal scroller under a diff"))
 
+        changeOverview.translatesAutoresizingMaskIntoConstraints = false
+        changeOverview.clickHandler = { [weak self] fraction in
+            self?.scrollToFraction(fraction)
+        }
+
         let container = NSView()
         container.addSubview(scrollView)
+        container.addSubview(changeOverview)
         container.addSubview(horizontalScroller)
         let scrollerHeight = NSScroller.scrollerWidth(for: .small, scrollerStyle: .legacy)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: container.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: changeOverview.leadingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: horizontalScroller.topAnchor),
+            changeOverview.topAnchor.constraint(equalTo: container.topAnchor),
+            changeOverview.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            changeOverview.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
+            changeOverview.widthAnchor.constraint(equalToConstant: DiffChangeOverviewView.width),
             horizontalScroller.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             horizontalScroller.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             horizontalScroller.bottomAnchor.constraint(equalTo: container.bottomAnchor),
@@ -160,15 +195,27 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         boundsObserver = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.requestVisibleDecorations() }
+            MainActor.assumeIsolated {
+                self?.requestVisibleDecorations()
+                self?.textFinder.findIndicatorNeedsUpdate = true
+            }
         }
         observeDecorations()
+        textFinder.client = findClient
+        textFinder.findBarContainer = scrollView
+        textFinder.isIncrementalSearchingEnabled = true
+        textFinder.incrementalSearchingShouldDimContentView = false
+        updateChangeOverview()
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
         updateHorizontalScroller()
         requestVisibleDecorations()
+        if let rows = pendingRevealRows, scrollView.contentView.bounds.height > 0 {
+            pendingRevealRows = nil
+            scrollToReveal(rows)
+        }
     }
 
     // MARK: - 行の飾り（T44）
@@ -240,7 +287,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         redrawVisibleRows()
     }
 
-    private func redrawVisibleRows() {
+    func redrawVisibleRows() {
         guard isViewLoaded else { return }
         let visible = tableView.rows(in: tableView.visibleRect)
         guard visible.length > 0 else { return }
@@ -285,6 +332,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         renderContext.horizontalOffset = clamped
         updateHorizontalScroller()
         redrawVisibleRows()
+        textFinder.findIndicatorNeedsUpdate = true
     }
 
     private func updateHorizontalScroller() {
@@ -316,7 +364,9 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     /// 折りたたみを展開する。行の識別子の差から、消えた行を削除し、増えた行を挿入する（表を作り直さない）
     func expand(_ gap: DiffGap, _ direction: DiffExpansionDirection) {
         expansions.expand(gap, direction)
+        rowsWillChange()
         apply(DiffRowBuilder.rows(for: content.diff, layout: layout, context: contextLineCount, expansions: expansions))
+        rowsDidChange()
         requestVisibleDecorations()
     }
 
@@ -355,12 +405,14 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     /// 展開の状態は前の差分の領域に結び付くので捨てる
     func update(content newContent: DiffViewContent) {
         let anchor = isViewLoaded ? visibleAnchor() : nil
+        rowsWillChange()
         content = newContent
         expansions = DiffExpansions()
         replaceDecorations()
         widestTextWidth = Self.widestTextWidth(of: newContent, style: renderContext.style)
         renderContext.update(lineCount: max(newContent.oldLines.count, newContent.newLines.count))
         rows = DiffRowBuilder.rows(for: newContent.diff, layout: layout, context: contextLineCount, expansions: expansions)
+        rowsDidChange()
         guard isViewLoaded else { return }
         tableView.reloadData()
         updateHorizontalScroller()
@@ -375,8 +427,10 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     private func setLayout(_ newLayout: DiffLayout) {
         guard newLayout != renderContext.layout else { return }
         let anchor = isViewLoaded ? visibleAnchor() : nil
+        rowsWillChange()
         renderContext.layout = newLayout
         rows = DiffRowBuilder.rows(for: content.diff, layout: newLayout, context: contextLineCount, expansions: expansions)
+        rowsDidChange()
         guard isViewLoaded else { return }
         tableView.reloadData()
         updateHorizontalScroller()
@@ -444,11 +498,17 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(toggleDiffLayout(_:)) {
+        switch menuItem.action {
+        case #selector(toggleDiffLayout(_:)):
             menuItem.title = DiffPresentation.toggleLayoutTitle(current: layout)
             return true
+        case #selector(copySelection(_:)):
+            return hasCopyableSelection
+        case #selector(performTextFinderAction(_:)):
+            return Self.textFinderAction(of: menuItem).map(textFinder.validateAction) ?? false
+        default:
+            return false
         }
-        return false
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
@@ -488,7 +548,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             let cell = tableView.makeView(withIdentifier: DiffLineCellView.reuseIdentifier, owner: self) as? DiffLineCellView
                 ?? DiffLineCellView(frame: .zero)
             let (left, right) = sides(of: diffRow)
-            cell.configure(left: left, right: right, accessibilityLabel: label, context: renderContext)
+            cell.configure(row: row, left: left, right: right, accessibilityLabel: label, context: renderContext)
             return cell
         }
     }
@@ -502,6 +562,13 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         let lines = Self.lines(of: rows.rows[row])
         return lines.old != nil || lines.new != nil
+    }
+
+    /// 行を選んだら文字の選択を外す（2 つの選択を同時に持たない。T45）
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if !tableView.selectedRowIndexes.isEmpty, renderContext.textSelection != nil {
+            setTextSelection(nil)
+        }
     }
 
     /// 行の読み上げのラベル

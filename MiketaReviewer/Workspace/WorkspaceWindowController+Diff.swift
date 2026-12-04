@@ -30,6 +30,72 @@ extension WorkspaceWindowController: NSToolbarItemValidation {
         return tab.validateMenuItem(menuItem)
     }
 
+    // MARK: - 次・前の変更とファイル（T45。仕様 DF-06。設計書 8.2 の「移動、選択、コピー、検索」）
+
+    /// 表示 > 次の変更。ファイルの最後の変更の次は、次のファイルの最初の変更
+    @objc func showNextChange(_ sender: Any?) {
+        moveToChange(.next)
+    }
+
+    /// 表示 > 前の変更。ファイルの最初の変更の前は、前のファイルの最後の変更
+    @objc func showPreviousChange(_ sender: Any?) {
+        moveToChange(.previous)
+    }
+
+    /// 表示 > 次のファイル。最初の変更を見せる
+    @objc func showNextChangedFile(_ sender: Any?) {
+        moveToChangedFile(.next, landing: .first)
+    }
+
+    /// 表示 > 前のファイル。最初の変更を見せる
+    @objc func showPreviousChangedFile(_ sender: Any?) {
+        moveToChangedFile(.previous, landing: .first)
+    }
+
+    func moveToChange(_ direction: DiffNavigationDirection) {
+        guard let tab = editorTabs.selectedDiffTabViewController else {
+            NSSound.beep()
+            return
+        }
+        switch tab.moveToChange(direction) {
+        case true?:
+            return
+        case false?:
+            moveToChangedFile(direction, landing: direction == .next ? .first : .last)
+        case nil:
+            NSSound.beep()
+        }
+    }
+
+    /// 選択中の差分のタブの、「変更」ナビゲータの並びで次・前の項目
+    func adjacentChangedItem(_ direction: DiffNavigationDirection) -> ChangeItem? {
+        guard let document = session.documents.selected, let diff = document.diff,
+              case .list(let list, _) = ChangesNavigatorViewController.content(of: session.repository) else { return nil }
+        return list.item(adjacentTo: document.path, comparison: diff.comparison, direction: direction)
+    }
+
+    /// 次・前のファイルの差分をプレビューで開き（グループの既定の比較対象）、ナビゲータの行も選ぶ。差分を出したら `landing` の変更を見せる
+    func moveToChangedFile(_ direction: DiffNavigationDirection, landing: DiffViewController.ChangeLanding) {
+        guard editorTabs.selectedDiffTabViewController != nil, let item = adjacentChangedItem(direction),
+              let path = item.workspacePath else {
+            NSSound.beep()
+            return
+        }
+        let document = session.documents.openDiff(path, comparison: .default(for: item.group), presentation: .preview)
+        editorTabs.applyModelChanges()
+        editorTabs.diffTabViewController(for: document)?.revealChange(landing)
+        splitViewController.navigatorViewController.changesNavigator?.selectItem(item.id)
+    }
+
+    func canMoveToChange(_ direction: DiffNavigationDirection) -> Bool {
+        guard let tab = editorTabs.selectedDiffTabViewController, let inFile = tab.canMoveToChange(direction) else { return false }
+        return inFile || adjacentChangedItem(direction) != nil
+    }
+
+    func canMoveToChangedFile(_ direction: DiffNavigationDirection) -> Bool {
+        editorTabs.selectedDiffTabViewController != nil && adjacentChangedItem(direction) != nil
+    }
+
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         guard item.action == #selector(toggleDiffLayout(_:)), let tab = editorTabs.selectedDiffTabViewController else { return false }
         return tab.validateToolbarItem(item)

@@ -218,6 +218,26 @@ struct ChangesNavigatorTests {
         #expect(documents.documents.count == count)
     }
 
+    /// 次・前のファイルへ移ると、その行を選ぶ。差分は開かない（T45）
+    @Test func selectingAnItemDoesNotOpenIt() throws {
+        let (controller, folder) = try makeController()
+        defer {
+            controller.session.close()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        controller.apply(.list(Self.list([
+            Self.tracked("a.txt", staged: .modified, unstaged: .modified),
+            .untracked(RepoPath("n.txt")),
+        ]), refreshFailed: false))
+        let unstaged = Self.item(.unstaged, "a.txt", .modified).id
+        controller.selectItem(unstaged)
+        #expect(controller.selectedItems.map(\.id) == [unstaged])
+        #expect(controller.session.documents.documents.isEmpty)
+        // 一覧にない項目では選択を変えない
+        controller.selectItem(Self.item(.staged, "n.txt", .modified).id)
+        #expect(controller.selectedItems.map(\.path) == [RepoPath("a.txt")])
+    }
+
     /// 状態の表示では一覧を隠す。変更がなければ一覧の上に「変更はありません」
     @Test func placeholderReplacesList() throws {
         let (controller, folder) = try makeController()

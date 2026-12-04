@@ -217,6 +217,17 @@
         }
       }
     },
+    "Change %lld of %lld" : {
+      "comment" : "VoiceOver announcement after moving to a change in a diff. The arguments are the position of the change and the number of changes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更 %1$lld/%2$lld"
+          }
+        }
+      }
+    },
     "Change…" : {
       "comment" : "Button in Settings that opens the Fonts window to choose the editor font",
       "localizations" : {
@@ -668,6 +679,28 @@
         }
       }
     },
+    "Next Change" : {
+      "comment" : "View menu item that moves to the next change in the diff, continuing to the next changed file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の変更"
+          }
+        }
+      }
+    },
+    "Next Changed File" : {
+      "comment" : "View menu item that opens the diff of the next file in the Changes navigator",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次のファイル"
+          }
+        }
+      }
+    },
     "No Matches" : {
       "comment" : "Shown in the Open Quickly panel when no file matches what was typed",
       "localizations" : {
@@ -719,6 +752,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ペースト"
+          }
+        }
+      }
+    },
+    "Previous Change" : {
+      "comment" : "View menu item that moves to the previous change in the diff, continuing to the previous changed file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前の変更"
+          }
+        }
+      }
+    },
+    "Previous Changed File" : {
+      "comment" : "View menu item that opens the diff of the previous file in the Changes navigator",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前のファイル"
           }
         }
       }
