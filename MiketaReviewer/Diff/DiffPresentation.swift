@@ -38,6 +38,21 @@ nonisolated enum DiffPresentation {
         }
     }
 
+    /// 行内差分の強調の背景の不透明度（行の背景より強くする。DF-02）
+    static func inlineChangeAlpha(increasedContrast: Bool) -> CGFloat {
+        increasedContrast ? 0.5 : 0.35
+    }
+
+    /// 行内差分の強調の背景（T44）。文脈と詰め行は nil
+    static func inlineChangeBackground(for kind: LineKind, increasedContrast: Bool) -> NSColor? {
+        let alpha = inlineChangeAlpha(increasedContrast: increasedContrast)
+        return switch kind {
+        case .added: NSColor.systemGreen.withAlphaComponent(alpha)
+        case .removed: NSColor.systemRed.withAlphaComponent(alpha)
+        case .context, .filler: nil
+        }
+    }
+
     /// 記号の色
     static func markerColor(for kind: LineKind) -> NSColor {
         switch kind {

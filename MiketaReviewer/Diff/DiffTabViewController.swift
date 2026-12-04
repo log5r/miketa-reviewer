@@ -1,5 +1,6 @@
 import AppKit
 import DiffCore
+import SyntaxKit
 import WorkspaceKit
 
 /// 中央のタブの中身（エディタか差分）。`EditorTabsViewController` が文書の同一性で突き合わせる（T43）
@@ -234,7 +235,11 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
             }
             setContent(diffViewController.view)
         } else {
-            let controller = DiffViewController(content: content, style: EditorTextStyle(settings: settings.editorSnapshot))
+            let controller = DiffViewController(
+                content: content,
+                style: EditorTextStyle(settings: settings.editorSnapshot),
+                language: LanguageRegistry.language(forFileName: document.path.name)
+            )
             addChild(controller)
             diffViewController = controller
             setContent(controller.view)
