@@ -276,6 +276,21 @@ final class WorkspaceWindowLayoutTests {
         #expect(navigator.selectedContentViewController?.view.isDescendant(of: navigator.view) == true)
     }
 
+    /// ウィンドウを開いたときのフォーカスはツリーに置く（G24）。切り替えは左上にあるので、指定しないと AppKit が
+    /// 切り替えにフォーカスを置く（UI テストで見つけた）。画面に出さないので、出す前に呼ばれる `viewWillAppear` を直接呼ぶ
+    @Test func windowOpensWithFocusInSelectedNavigator() throws {
+        defer { closeAll() }
+        let controller = try makeWindowController()
+        let window = try #require(controller.window)
+        let navigator = controller.splitViewController.navigatorViewController
+        _ = navigator.view
+        let tree = try #require(navigator.fileNavigator?.outlineView)
+
+        #expect(navigator.preferredFirstResponder === tree)
+        navigator.viewWillAppear()
+        #expect(window.initialFirstResponder === tree)
+    }
+
     @Test func switcherAppearsWithTwoOrMoreNavigators() throws {
         let navigator = NavigatorViewController(navigators: [TestNavigators.files, TestNavigators.changes])
         _ = navigator.view

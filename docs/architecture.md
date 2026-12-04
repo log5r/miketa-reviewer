@@ -177,7 +177,7 @@ AppDelegate
   - 起動時: `applicationDidFinishLaunching` と `didFinishRestoringWindowsNotification` の両方が来たら、メインキューの次の周回で 1 回だけ判定する。次のどれかに当たれば出さない: ユニットテストのホスト、起動引数 `-MiketaOpenFolder` がある、開く要求（`application(_:open:)`）を受けた、ワークスペースのウィンドウがある（復元したか、開いている途中）。開く要求で開けなかった（アラートを出した）ときも出さない。
   - Dock のアイコンを押したとき: ユニットテストのホストでなく、`hasVisibleWindows` が false で、ワークスペースのウィンドウもないときに出して false を返す。それ以外は true を返し、AppKit に任せる（しまってあるウィンドウを戻す）。
   - ウィンドウ > MiketaReviewer へようこそ（⇧⌘1）でいつでも出せる。
-- ウェルカムウィンドウ（`WelcomeWindowController`）は単純なパネルなので、中身は SwiftUI を `NSHostingController` で載せる（2.3 の方針）。フォルダのドロップは、中身を包む AppKit のビューで受け、フォルダでないものはドロップの前に断る。フォルダを開いたとき（`WorkspaceWindowManager.onDidOpenWorkspace`）に閉じる。AppKit の復元の対象にしない（`isRestorable = false`。次の起動で出すかは上の判定で決める）。
+- ウェルカムウィンドウ（`WelcomeWindowController`）は単純なパネルなので、中身は SwiftUI を `NSHostingController` で載せる（2.3 の方針）。フォルダのドロップは、中身を包む AppKit のビューで受け、フォルダでないものはドロップの前に断る。フォルダを開いたとき（`WorkspaceWindowManager.onDidOpenWorkspace`）に閉じる。AppKit の復元の対象にしない（`isRestorable = false`。次の起動で出すかは上の判定で決める）。初めのフォーカスは最近のフォルダの一覧に置き、↓ と Return ですぐ開けるようにする。一覧にフォーカスを移すのは、ウィンドウが初めのフォーカスを決めた後（`task` で 1 回譲ってから）にする。`onAppear` で移すと、その後でウィンドウが「フォルダを開く…」にフォーカスを置き直す（macOS 27.0.1。`defaultFocus` でも同じ）。
 
 保存と閉じるときの確認（T12。仕様 ED-01、ED-05、ED-09、NFR-05）:
 
@@ -281,7 +281,7 @@ AppDelegate
 
 「変更」ナビゲータと「ソース管理」のメニュー（T40。仕様 GIT-01〜GIT-03、GIT-10、WS-06、WS-07、NFR-06、NFR-08、NFR-09。計画 2 の 8.2 の L6）:
 
-- ナビゲータの種類に「変更」（`NavigatorID.changes`、SF Symbols の `plusminus`）を「ファイル」の次に足す。切り替えのメニュー項目は「表示」>「ナビゲータ」に置き、「ファイル」を ⌘1、「変更」を ⌘2 にする（Xcode のナビゲータの切り替えと同じ数字の並び）。受け手はワークスペースのウィンドウ（`showFileNavigator(_:)`、`showChangesNavigator(_:)`）で、サイドバーを畳んでいれば開き、選んだナビゲータの一覧にフォーカスを移す。
+- ナビゲータの種類に「変更」（`NavigatorID.changes`、SF Symbols の `plusminus`）を「ファイル」の次に足す。切り替えのメニュー項目は「表示」>「ナビゲータ」に置き、「ファイル」を ⌘1、「変更」を ⌘2 にする（Xcode のナビゲータの切り替えと同じ数字の並び）。受け手はワークスペースのウィンドウ（`showFileNavigator(_:)`、`showChangesNavigator(_:)`）で、サイドバーを畳んでいれば開き、選んだナビゲータの一覧にフォーカスを移す。ウィンドウを開いたとき（復元を含む）のフォーカスも、選んでいるナビゲータの一覧（ファイルならツリー）に置く（`NavigatorViewController.viewWillAppear()` でウィンドウの `initialFirstResponder` にする。計画 1 の G24）。切り替えはキービューの順の最初（左上）にあるので、指定しないと AppKit が切り替えにフォーカスを置く。
 - 一覧のモデルは `WorkspaceKit` の `ChangeList`（`RepositoryStatus` とパスの変換から作る、値の型）。グループは競合、ステージ済み、未ステージ、未追跡の順に並べ、空のグループは出さない。競合を先頭に置くのは、解決するまでコミットできないためである。ステージ済みと未ステージの両方の変化があるファイルは両方のグループに出す。無視したファイルは出さない。サブフォルダを開いたときも、ワークスペースの外の項目をリポジトリのパスで出す（状態と同じくリポジトリ全体。K6）。
 - 一覧は `NSOutlineView`（サイドバーの見た目。グループの行は `isGroupItem`）。ファイルの行は、アイコン、ファイル名、親のフォルダ（副の文字）、状態の文字（M、A、D、R、C、T、U、?）を出す。状態は文字と形でも示し、色に頼らない（NFR-09）。行のアクセシビリティのラベルは「ファイル名、状態、グループ」にする（例:「main.swift、変更、未ステージ」）。名前変更とコピーは、元のパスも読み上げとヘルプタグに入れる。
 - 状態ごとの表示（`RepositoryModel.state`）: 未確認と読み込み中は進捗の表示、制限モードは説明と「フォルダを信頼…」（ウィンドウの `trustWorkspace(_:)` へ送る）、リポジトリでないときは `git init` の提案と「Git リポジトリを作成」（`RepositoryModel.initializeRepository()`。WS-06、GIT-10）、git が見つからないときと古いときは理由と導入の案内（`GitError.gitNotFound`、`gitNotRunnable`、`gitUnsupported`）、そのほかの使えない状態は理由を出す。読み込み済みで変更がなければ「変更はありません」を出す。読み直しの失敗（`lastRefreshError`）は、一覧を残したまま下部に 1 行で知らせる。

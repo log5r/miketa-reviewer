@@ -114,7 +114,10 @@ struct WelcomeView: View {
             .focused($isListFocused)
             .accessibilityLabel(WelcomeStrings.recentFolders)
             .accessibilityIdentifier(Identifier.recentFolderList)
-            .onAppear {
+            .task {
+                // ウィンドウが初めのフォーカスを決めた後に移す。`onAppear` で移すと、その後でウィンドウが
+                // 初めのフォーカスを「フォルダを開く…」に置き直す（macOS 27.0.1 の UI テストで見つけた。`defaultFocus` でも直らない）
+                await Task.yield()
                 isListFocused = true
             }
         }

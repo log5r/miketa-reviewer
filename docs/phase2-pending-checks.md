@@ -21,15 +21,18 @@
 
 実行は開発者の了承を得てから、まとめて行う（画面上でアプリが操作される）。
 
-| タスク | テスト | 理由 | 実行の前に確かめること |
-|---|---|---|---|
-| T40 | `ChangesNavigatorUITests`（3 本: 変更が「未ステージ」に出て、メニューでステージすると「ステージ済み」に移る／リポジトリでないフォルダで「Git リポジトリを作成」を押すとリポジトリになる／制限モードでは説明と信頼のボタンが出て、`core.fsmonitor` の印が書かれない） | まだ実行していない（2026-12-05 に配置先を 27.0 に下げたので、この機械でも実行できる）。ビルド（`build-for-testing`）は通った | テストのプロセスが `/usr/bin/git` を実行する（リポジトリの用意と `git diff --cached` の確認）。UI テストのランナーはサンドボックスの中で動くので、git の実行を断られたら、その旨をここに書き、用意の方法を考え直す |
-| T41 | `TreeGitStatusUITests`（2 本: サブタイトルにブランチ名が出る／変更したファイルと未追跡のファイルの行の読み上げの値に状態が出る）。T40 で足した `ChangesNavigatorUITests` の git の補助は `UITestGit` に移した | 同上 | T40 と同じく、テストのプロセスが `/usr/bin/git` を実行する。サブタイトルはタイトルバーの文字として探す（`staticTexts["feature-subtitle"]`）ので、見つからなければ探し方を直す |
-| T43 | `DiffTabUITests`（3 本: 「変更」ナビゲータのクリックで差分のタブがプレビューで開き、差分の表が出る。次のクリックで置き換わり、ダブルクリックで固定になる／ポップアップで「Index vs. HEAD」を選ぶと「変更なし」の案内が出て、再起動で差分のタブと比較対象が戻る／表示メニューで並べる表示とインラインを切り替える） | 同上 | T40 と同じく、テストのプロセスが `/usr/bin/git` を実行する。ポップアップの値（選んだ項目の名前）を `value` で読めなければ、読み方を直す |
-| T45 | `DiffTabUITests.testKeyboardMovesToNextChange`（⌃⌥⌘↓ で次の変更の行が選ばれ、ファイルの最後の変更の次で次のファイルの差分が開く） | 同上 | T40 と同じく、テストのプロセスが `/usr/bin/git` を実行する。選んだ行を `selected` の述語で探すので、見つからなければ探し方を直す |
-| T46 | `DiffTabUITests`（2 本: ハンク見出しの「ハンクをステージ」で、テストのプロセスの `git diff --cached` にそのハンクだけが出る／「ハンクを破棄…」で確認のシートが出て、破棄するとディスクのそのハンクだけが戻る） | 同上 | T40 と同じく、テストのプロセスが `/usr/bin/git` を実行する。ハンクのボタンは表の子の `buttons` から識別子（`diff-hunk-stage`、`diff-hunk-discard`）で探すので、見つからなければ探し方を直す |
-| T47 | `ChangesNavigatorUITests.testCommandReturnCommitsStagedChanges`（ステージした後に「ソース管理」>「コミット…」で件名の欄へ移り、件名、Return、本文を入れて ⌘↩ を押すと、テストのプロセスの `git log -1` にそのメッセージが出る） | 同上 | T40 と同じく、テストのプロセスが `/usr/bin/git` を実行する。git の設定を隔離して起動するので、リポジトリの設定に `user.name` と `user.email` を置いている。件名の欄は `textFields` から識別子（`commit-subject`）で探す |
-| T48 | `BranchAndRemoteUITests`（2 本: 「ソース管理」>「新しいブランチ…」で名前を入れて Return を押すと、サブタイトルとテストのプロセスの `git symbolic-ref` がそのブランチになる／一時ディレクトリの bare リポジトリを `origin` にして、ツールバーのプッシュを押すと ahead の数が消え、リモートの `main` が HEAD と同じになる） | 同上 | T40 と同じく、テストのプロセスが `/usr/bin/git` を実行する。ツールバーのボタンは識別子（`toolbar-push`）で探し、ahead の数を `title` で読むので、読めなければ読み方を直す |
+いま、実行していない UI テストはない。
+
+実行済み:
+
+- T40〜T48 の UI テスト（2026-12-05、macOS 27.0.1）: `MiketaReviewerUITests` の 62 本（フェーズ 1 のものを含む）を実行し、すべて通った。初回に失敗したものは、次のように直した。
+  - テストのプロセスの git（T40、T41 ほか）: UI テストのランナーはサンドボックスの中で動くので、`/usr/bin/git`（xcrun の中継）の実行を断られた。`UITestGit` が開発者ディレクトリの git を直接実行するように直した（テストの誤り）。
+  - `ChangesNavigatorUITests`（T47）: コミットの欄の区切り線が高さの制約を持たず、余った高さを取って縦の線になり、変更の一覧の高さが 0 になっていた（アプリの不具合。GIT-04）。区切り線の高さを 1 に固定し、`CommitViewTests` に確かめるテストを足した。
+  - `BranchAndRemoteUITests.testPushToBareRemoteClearsAheadCount`（T48）: ツールバーは、項目のボタンの読み上げのラベルを項目の名前で置き換える。そのため、ahead/behind の数とブランチ名が読み上げられていなかった（アプリの不具合。NFR-09）。数とブランチ名を読み上げの値に移した（設計書の T48 の「読み上げ」）。
+  - `DiffTabUITests.testComparisonIsChosenAndRestored`（T43）: 比較対象のポップアップの項目がすべて無効で、選べなかった（アプリの不具合。DF-13）。ポップアップの target の `validateMenuItem(_:)` がポップアップの項目にも false を返していたため。項目を有効にし、`DiffTabTests` に確かめるテストを足した。
+  - `DiffTabUITests.testHunkDiscardAsksAndRestoresTheFile`（T46）: 「changed 3」が「changed 35」にも含まれるので、破棄の後の確かめが成り立たなかった（テストの誤り）。行の終わりまで比べるように直した。
+  - `EditorTabsUITests.testTabsSelectionAndCursorAreRestoredAfterRelaunch`（T10）: 開いたウィンドウのフォーカスが、ツリーでなくナビゲータの切り替え（T40 で足した）に置かれていた（アプリの不具合。計画 1 の G24）。選んでいるナビゲータの一覧をウィンドウの `initialFirstResponder` にした（設計書の T40）。
+  - `WelcomeWindowUITests.testOpeningRecentFolderWithKeyboard`（T04）: ウェルカムウィンドウのフォーカスが最近のフォルダの一覧でなく「フォルダを開く…」にあり、↓ と Return で開けなかった（アプリの不具合。WS-04）。フェーズ 1 で通った機械と OS の版が違う。一覧にフォーカスを移すのを、ウィンドウが初めのフォーカスを決めた後にした（設計書の T04）。
 
 ## 手で確かめる項目
 
