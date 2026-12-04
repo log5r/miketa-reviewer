@@ -279,6 +279,37 @@ struct GitIndexWritingTests {
         }
     }
 
+    /// 照合だけ（T46 の選択単位の破棄）は、書き込みと同じ規則で通すか断るかを決め、インデックスを変えない
+    @Test func checkIndexEntryMatchesLikeWriting() async throws {
+        try await TemporaryRepository.with { repository in
+            try repository.write("f.txt", "a\n")
+            try await commitAll(repository)
+            try repository.write("f.txt", "b\n")
+            try repository.write("new.txt", "n\n")
+            try repository.write("intent.txt", "i\n")
+            try await repository.git(["add", "-N", "intent.txt"])
+            let git = try #require(try await repository.open())
+            let expected = try await indexID(repository, "f.txt")
+
+            // 計算したときのまま
+            try await git.checkIndexEntry(RepoPath("f.txt"), expected: expected)
+            try await git.checkIndexEntry(RepoPath("new.txt"), expected: nil)
+            try await git.checkIndexEntry(RepoPath("intent.txt"), expected: nil)
+            #expect(try await indexID(repository, "f.txt") == expected)
+
+            // 計算の後に、ほかのプロセスがステージした
+            try await repository.git(["add", "f.txt", "new.txt"])
+            let changed = await #expect(throws: GitIndexError.self) {
+                try await git.checkIndexEntry(RepoPath("f.txt"), expected: expected)
+            }
+            #expect(changed == .indexChanged(RepoPath("f.txt")))
+            let added = await #expect(throws: GitIndexError.self) {
+                try await git.checkIndexEntry(RepoPath("new.txt"), expected: nil)
+            }
+            #expect(added == .indexChanged(RepoPath("new.txt")))
+        }
+    }
+
     /// 2 回に分けたステージが、1 回と同じインデックスになる（実際の git で）
     @Test func stagingInTwoStepsEqualsOneStep() async throws {
         try await TemporaryRepository.with { repository in

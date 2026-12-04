@@ -1,6 +1,7 @@
 import AppKit
 import DiffCore
 import SyntaxKit
+import WorkspaceKit
 
 /// 差分ビュー（T42。設計書 8.2。仕様 DF-01、DF-04、DF-05、DF-07、NFR-02、NFR-09）。
 ///
@@ -47,9 +48,34 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     var lastClickedColumn: DiffColumn?
     /// 配置する前に頼まれた変更の行。最初の配置の後にスクロールする
     var pendingRevealRows: Range<Int>?
+    /// ハンク見出しのボタンとコンテキストメニューに出す操作（T46）。差分のタブが前提から決める。空なら出さない
+    private(set) var lineOperations: [DiffLineOperation] = []
+    /// 操作のボタンを押せるか（ほかの操作が動いている間は押せない）
+    private(set) var lineOperationsEnabled = true
+    /// 操作の受け手（差分のタブ）
+    weak var lineOperationDelegate: (any DiffLineOperationDelegate)?
 
     /// 文字の選択（T45）
     var textSelection: DiffTextSelection? { renderContext.textSelection }
+
+    /// 出す操作と、押せるかを変える（T46）。見えているハンク見出しを描き直す。操作がなければコンテキストメニューを出さない
+    func setLineOperations(_ operations: [DiffLineOperation], enabled: Bool) {
+        guard operations != lineOperations || enabled != lineOperationsEnabled else { return }
+        lineOperations = operations
+        lineOperationsEnabled = enabled
+        if operations.isEmpty {
+            tableView.menu = nil
+        } else if tableView.menu == nil {
+            let menu = NSMenu()
+            menu.delegate = self
+            tableView.menu = menu
+        }
+        guard let visible = visibleRowRange else { return }
+        let headers = IndexSet(visible.filter { if case .hunkHeader = rows.rows[$0] { true } else { false } })
+        if !headers.isEmpty {
+            tableView.reloadData(forRowIndexes: headers, columnIndexes: IndexSet(integer: 0))
+        }
+    }
 
     /// 行内差分の粒度（設定は T52）
     var inlineGranularity: InlineGranularity {
@@ -506,6 +532,8 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             return hasCopyableSelection
         case #selector(performTextFinderAction(_:)):
             return Self.textFinderAction(of: menuItem).map(textFinder.validateAction) ?? false
+        case #selector(performLineOperationFromMenu(_:)):
+            return validateLineOperationItem(menuItem)
         default:
             return false
         }
@@ -535,7 +563,15 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             return cell
         case .hunkHeader(let hunk):
             let cell = headerCell()
-            cell.configure(text: hunk.header, font: renderContext.style.font, color: .secondaryLabelColor, accessibilityLabel: label)
+            cell.configure(
+                text: hunk.header, font: renderContext.style.font, color: .secondaryLabelColor, accessibilityLabel: label,
+                operations: lineOperations, operationsEnabled: lineOperationsEnabled
+            )
+            if !lineOperations.isEmpty {
+                cell.operationHandler = { [weak self] operation in
+                    self?.performLineOperation(operation, onHunk: hunk)
+                }
+            }
             return cell
         case .collapsed(let gap):
             let cell = tableView.makeView(withIdentifier: DiffCollapsedCellView.reuseIdentifier, owner: self) as? DiffCollapsedCellView

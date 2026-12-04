@@ -24,6 +24,10 @@ final class EditorTabsViewController: NSViewController {
     var onSaveRequest: (@MainActor (OpenDocument) -> Void)?
     /// ディスク上にないバナーの「保存して作り直す」。ウィンドウのコントローラに渡す（T13）
     var onRecreateRequest: (@MainActor (OpenDocument) -> Void)?
+    /// 差分のタブの選んだ変更の操作の受け手（T46。ウィンドウのコントローラがリポジトリのモデルを渡す）。nil なら操作を出さない
+    var diffLineOperator: (any DiffLineOperating)?
+    /// 差分のタブの破棄の確認と知らせ（テストで差し替える）
+    var diffPrompter: any ChangesPrompting = ChangesAlert()
 
     /// タブごとの中身（タブの並び順）
     private(set) var tabContents: [any EditorTabContent] = []
@@ -196,7 +200,9 @@ final class EditorTabsViewController: NSViewController {
 
     private func makeTabContent(for document: OpenDocument) -> any EditorTabContent {
         if document.kind == .diff {
-            return DiffTabViewController(document: document, documents: documents, settings: settings)
+            return DiffTabViewController(
+                document: document, documents: documents, settings: settings, lineOperator: diffLineOperator, prompter: diffPrompter
+            )
         }
         let controller = DocumentViewController(
             document: document,

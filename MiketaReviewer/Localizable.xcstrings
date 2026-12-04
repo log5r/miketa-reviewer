@@ -316,6 +316,28 @@
         }
       }
     },
+    "Discard Hunk…" : {
+      "comment" : "Button on a hunk header in a diff that discards the hunk after confirmation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハンクを破棄…"
+          }
+        }
+      }
+    },
+    "Discard the selected changes in “%@”?" : {
+      "comment" : "Title of the alert shown before discarding the selected changes in a diff. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の選択した変更を破棄しますか？"
+          }
+        }
+      }
+    },
     "Encoding changed from %@ to %@" : {
       "comment" : "Note in a diff tab. The arguments are encoding names such as UTF-8 or Shift_JIS",
       "localizations" : {
@@ -745,6 +767,17 @@
         }
       }
     },
+    "Part of “%@” can’t be staged, unstaged, or discarded." : {
+      "comment" : "Alert title when selected changes in a diff can't be staged, unstaged, or discarded separately from the rest of the file. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の一部だけをステージ、アンステージ、または破棄することはできません。"
+          }
+        }
+      }
+    },
     "Paste" : {
       "comment" : "Edit menu and file tree context menu item",
       "localizations" : {
@@ -954,6 +987,17 @@
         }
       }
     },
+    "Stage Hunk" : {
+      "comment" : "Button on a hunk header in a diff that stages the hunk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハンクをステージ"
+          }
+        }
+      }
+    },
     "Start Speaking" : {
       "comment" : "Edit > Speech menu item that reads the selected text, or all the text, aloud",
       "localizations" : {
@@ -983,6 +1027,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "サブモジュール"
+          }
+        }
+      }
+    },
+    "Submodules can only be staged or unstaged as a whole." : {
+      "comment" : "Alert detail when selected lines can't be staged because the item is a submodule",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブモジュールは、全体としてステージまたはアンステージすることしかできません。"
+          }
+        }
+      }
+    },
+    "Symbolic links can only be staged, unstaged, or discarded as a whole." : {
+      "comment" : "Alert detail when selected lines can't be staged because the item is a symbolic link",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シンボリックリンクは、全体としてステージ、アンステージ、または破棄することしかできません。"
           }
         }
       }
@@ -1031,6 +1097,72 @@
         }
       }
     },
+    "The diff has changed." : {
+      "comment" : "Title of the alert shown when staging or discarding selected changes was stopped because the file or the index changed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分が変わりました"
+          }
+        }
+      }
+    },
+    "The file has merge conflicts. Resolve them, then stage the whole file." : {
+      "comment" : "Alert detail when selected lines can't be staged because the file has merge conflicts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルには競合があります。競合を解決してから、ファイル全体をステージしてください。"
+          }
+        }
+      }
+    },
+    "The file is processed by the “%@” filter (such as Git LFS), so its lines can’t be changed separately. Stage, unstage, or discard the whole file in the Changes navigator." : {
+      "comment" : "Alert detail when selected lines can't be staged because the file has a Git filter attribute. The argument is the filter driver name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルは「%@」フィルタ（Git LFS など）で処理されるため、行ごとには変更できません。「変更」ナビゲータで、ファイル全体をステージ、アンステージ、または破棄してください。"
+          }
+        }
+      }
+    },
+    "The file name can’t be passed to Git line by line. Stage, unstage, or discard the whole file in the Changes navigator." : {
+      "comment" : "Alert detail when selected lines can't be staged because the path is not valid UTF-8",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイル名は、行ごとの操作で Git に渡せません。「変更」ナビゲータで、ファイル全体をステージ、アンステージ、または破棄してください。"
+          }
+        }
+      }
+    },
+    "The file’s encoding differs between the two versions (for example, UTF-8 and UTF-16), so its lines can’t be changed separately. Stage, unstage, or discard the whole file in the Changes navigator." : {
+      "comment" : "Alert detail when selected lines can't be staged because the file's encoding changed between the two sides of the diff (for example, between UTF-8 and UTF-16)",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2 つの版でファイルのエンコーディングが違う（UTF-8 と UTF-16 など）ため、行ごとには変更できません。「変更」ナビゲータで、ファイル全体をステージ、アンステージ、または破棄してください。"
+          }
+        }
+      }
+    },
+    "The file or its staged content changed after the diff was shown, so nothing was changed. The diff has been updated. Select the changes again." : {
+      "comment" : "Explanation in the alert shown when staging or discarding selected changes was stopped because the file or the index changed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分を表示した後にファイルかステージした内容が変わったため、何も変更しませんでした。差分を更新したので、もう一度変更を選んでください。"
+          }
+        }
+      }
+    },
     "The folder that contained the file no longer exists." : {
       "comment" : "Alert detail when a file that is no longer on disk couldn't be re-created because its folder is gone",
       "localizations" : {
@@ -1049,6 +1181,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Git リポジトリを使えません。フォルダを信頼するか、Git がインストールされているかを確かめてください。"
+          }
+        }
+      }
+    },
+    "The selected unstaged changes go back to the staged content, or to the last commit if nothing is staged. MiketaReviewer records a snapshot of the files before discarding." : {
+      "comment" : "Explanation in the alert shown before discarding the selected changes in a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択した未ステージの変更を、ステージした内容（なければ最後のコミットの内容）に戻します。破棄の前に、MiketaReviewer はファイルの状態をスナップショットとして記録します。"
           }
         }
       }
@@ -1148,6 +1291,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更なし、旧 %1$@、新 %2$@: %3$@"
+          }
+        }
+      }
+    },
+    "Unstage Hunk" : {
+      "comment" : "Button on a hunk header in a diff that unstages the hunk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハンクをアンステージ"
           }
         }
       }
@@ -2468,6 +2622,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 個の項目をゴミ箱に入れますか?"
+          }
+        }
+      }
+    },
+    "“%@” has unsaved changes in the editor. After discarding, they’ll differ from the file on disk." : {
+      "comment" : "Note in the alert shown before discarding the selected changes in a diff when the file has unsaved changes. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」にはエディタで保存していない変更があります。破棄すると、ディスク上のファイルと内容が食い違います。"
           }
         }
       }

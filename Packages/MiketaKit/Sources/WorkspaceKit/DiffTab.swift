@@ -120,10 +120,13 @@ public struct DiffTabContent: Sendable {
     public var body: DiffTabBody
     /// 見出しの下に並べる注記
     public var notes: [DiffNote]
+    /// 選んだ変更の操作の前提（T46）。テキストの差分で、状態の項目（追跡中か未追跡）があるときだけ
+    public var editBasis: DiffEditBasis?
 
-    public init(body: DiffTabBody, notes: [DiffNote] = []) {
+    public init(body: DiffTabBody, notes: [DiffNote] = [], editBasis: DiffEditBasis? = nil) {
         self.body = body
         self.notes = notes
+        self.editBasis = editBasis
     }
 }
 
@@ -208,8 +211,14 @@ public enum DiffTabComputer {
         if (input.old ?? Data()) == (input.new ?? Data()) {
             return DiffTabContent(body: .identical, notes: notes)
         }
-        guard let old = try await side(input.old), let new = try await side(input.new) else {
+        guard var old = try await side(input.old), var new = try await side(input.new) else {
             return DiffTabContent(body: .binary(oldSize: oldSize, newSize: newSize), notes: notes)
+        }
+        // 内容がない側は、もう片側の改行の単位にそろえる（ステージと破棄の `IndexEdit` が両側の単位をそろえて求めるため）
+        if old.text.bytes.isEmpty {
+            old.text = DiffText(bytes: [], unit: new.text.unit)
+        } else if new.text.bytes.isEmpty {
+            new.text = DiffText(bytes: [], unit: old.text.unit)
         }
         if !input.allowsLargeFile, max(old.text.lineCount, new.text.lineCount) > maximumLineCount {
             return DiffTabContent(body: .tooLarge(oldSize: oldSize, newSize: newSize), notes: notes)
@@ -228,7 +237,8 @@ public enum DiffTabComputer {
             notes.append(.approximate)
         }
         let diff = TextDiff(diff: FileDiff(old: old.text, new: new.text, lines: lines), oldLines: old.lines, newLines: new.lines)
-        return DiffTabContent(body: .text(diff), notes: notes)
+        let basis = DiffEditBasis.make(entry: input.entry, comparison: input.comparison, oldExists: input.old != nil, newExists: input.new != nil)
+        return DiffTabContent(body: .text(diff), notes: notes, editBasis: basis)
     }
 
     /// 名前変更とモードの変化の注記

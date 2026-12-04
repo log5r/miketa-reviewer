@@ -1,4 +1,5 @@
 import AppKit
+import GitKit
 import WorkspaceKit
 import os
 
@@ -53,12 +54,52 @@ struct ErrorPresenter {
         switch error {
         case let error as WorkspaceFolder.ResolutionError:
             return folderContent(for: error)
+        case GitIndexError.lineEditingUnsupported(let path, let limitation):
+            return lineEditingContent(path: path, limitation: limitation)
         default:
             return Content(
                 message: String(localized: "The operation couldn’t be completed.", comment: "Alert title for an unexpected error"),
                 informativeText: error.localizedDescription
             )
         }
+    }
+
+    /// 選択単位のステージ・アンステージ・破棄を許さないファイル（T46。設計書 5.3 の T35 で決めたこと）
+    private static func lineEditingContent(path: RepoPath, limitation: LineEditingLimitation) -> Content {
+        let name = path.string.split(separator: "/").last.map(String.init) ?? path.string
+        let reason: String = switch limitation {
+        case .filter(let driver):
+            String(
+                localized: "The file is processed by the “\(driver)” filter (such as Git LFS), so its lines can’t be changed separately. Stage, unstage, or discard the whole file in the Changes navigator.",
+                comment: "Alert detail when selected lines can't be staged because the file has a Git filter attribute. The argument is the filter driver name"
+            )
+        case .submodule:
+            String(localized: "Submodules can only be staged or unstaged as a whole.", comment: "Alert detail when selected lines can't be staged because the item is a submodule")
+        case .symbolicLink:
+            String(localized: "Symbolic links can only be staged, unstaged, or discarded as a whole.", comment: "Alert detail when selected lines can't be staged because the item is a symbolic link")
+        case .conflict:
+            String(
+                localized: "The file has merge conflicts. Resolve them, then stage the whole file.",
+                comment: "Alert detail when selected lines can't be staged because the file has merge conflicts"
+            )
+        case .pathNotUTF8:
+            String(
+                localized: "The file name can’t be passed to Git line by line. Stage, unstage, or discard the whole file in the Changes navigator.",
+                comment: "Alert detail when selected lines can't be staged because the path is not valid UTF-8"
+            )
+        case .encodingChanged:
+            String(
+                localized: "The file’s encoding differs between the two versions (for example, UTF-8 and UTF-16), so its lines can’t be changed separately. Stage, unstage, or discard the whole file in the Changes navigator.",
+                comment: "Alert detail when selected lines can't be staged because the file's encoding changed between the two sides of the diff (for example, between UTF-8 and UTF-16)"
+            )
+        }
+        return Content(
+            message: String(
+                localized: "Part of “\(name)” can’t be staged, unstaged, or discarded.",
+                comment: "Alert title when selected changes in a diff can't be staged, unstaged, or discarded separately from the rest of the file. The argument is the file name"
+            ),
+            informativeText: reason
+        )
     }
 
     private static func folderContent(for error: WorkspaceFolder.ResolutionError) -> Content {

@@ -186,6 +186,68 @@ struct DiffTabComputerTests {
         #expect(changed)
     }
 
+    /// 内容がない側は、もう片側の改行の単位にそろえる（T46。新規の UTF-16 のファイルの一部をステージしても止まらない）
+    @Test func emptySideTakesTheOtherSidesLineBreakUnit() async throws {
+        let utf16: [UInt8] = [0xFF, 0xFE] + Array("x\ny\n".utf16).flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        let added = try await compute(oldBytes: nil, newBytes: Data(utf16), entry: .untracked(RepoPath("new.txt")))
+        guard case .text(let addedDiff) = added.body else {
+            Issue.record("テキストの差分にならない: \(added.body)")
+            return
+        }
+        #expect(addedDiff.diff.old.unit == .utf16LittleEndian)
+        #expect(addedDiff.diff.new.unit == .utf16LittleEndian)
+        let firstLine = IndexEdit.stage(addedDiff.diff, selection: IndexEdit.Selection(new: [0]))
+        #expect(firstLine.bytes == Array(utf16.prefix(6)))
+
+        // 中身を消した（空のファイルが残る）側も同じ
+        let emptied = try await compute(oldBytes: Data(utf16), newBytes: Data(), entry: tracked("a.txt"))
+        guard case .text(let emptiedDiff) = emptied.body else {
+            Issue.record("テキストの差分にならない: \(emptied.body)")
+            return
+        }
+        #expect(emptiedDiff.diff.new.unit == .utf16LittleEndian)
+    }
+
+    /// 選んだ変更の操作の前提（T46）。テキストの差分で、追跡中か未追跡の項目があるときだけ作る
+    @Test func editBasisRecordsWhatTheDiffWasComputedFrom() async throws {
+        let modified = try await compute(old: "a\n", new: "b\n", entry: tracked("a.txt"), comparison: .workingTreeToIndex)
+        #expect(modified.editBasis == DiffEditBasis(
+            path: RepoPath("a.txt"), comparison: .workingTreeToIndex, indexID: indexID, oldExists: true, newExists: true, isUntracked: false
+        ))
+        #expect(modified.editBasis?.operations == [.stage, .discard])
+
+        let untracked = try await compute(old: nil, new: "new\n", entry: .untracked(RepoPath("new.txt")))
+        #expect(untracked.editBasis == DiffEditBasis(
+            path: RepoPath("new.txt"), comparison: .workingTreeToIndex, indexID: nil, oldExists: false, newExists: true, isUntracked: true
+        ))
+
+        // ステージ済みの削除（インデックスに項目がない。oid は 0）
+        let deletedEntry = StatusEntry.tracked(TrackedChange(
+            path: RepoPath("gone.txt"), staged: .deleted, unstaged: nil,
+            headMode: .regular, indexMode: .none, worktreeMode: .none, headID: headID, indexID: ObjectID(hex: String(repeating: "0", count: 40))!
+        ))
+        let deleted = try await compute(old: "a\n", new: nil, entry: deletedEntry, comparison: .indexToHead)
+        #expect(deleted.editBasis?.indexID == nil)
+        #expect(deleted.editBasis?.newExists == false)
+        #expect(deleted.editBasis?.operations == [.unstage])
+
+        // 項目がない（状態を読んだ後に変わった）、競合、テキストでない差分には作らない
+        #expect(try await compute(old: "a\n", new: "b\n", entry: nil).editBasis == nil)
+        let conflict = StatusEntry.conflict(Conflict(
+            path: RepoPath("c.txt"), kind: .bothModified,
+            stageModes: [.regular, .regular, .regular], worktreeMode: .regular, stageIDs: [headID, headID, indexID]
+        ))
+        #expect(try await compute(old: "a\n", new: "b\n", entry: conflict, comparison: .workingTreeToHead).editBasis == nil)
+        #expect(try await compute(oldBytes: Data([0, 1]), newBytes: Data([0, 2]), entry: tracked("bin")).editBasis == nil)
+    }
+
+    /// 比較対象ごとに使える操作（T46）
+    @Test func operationsDependOnTheComparison() {
+        #expect(DiffLineOperation.available(in: .workingTreeToIndex) == [.stage, .discard])
+        #expect(DiffLineOperation.available(in: .indexToHead) == [.unstage])
+        #expect(DiffLineOperation.available(in: .workingTreeToHead).isEmpty)
+    }
+
     /// 「変更」ナビゲータから開くときの既定（K5）
     @Test func defaultComparisonForGroups() {
         #expect(DiffComparison.default(for: .unstaged) == .workingTreeToIndex)

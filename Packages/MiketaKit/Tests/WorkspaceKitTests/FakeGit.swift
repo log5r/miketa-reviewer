@@ -129,6 +129,10 @@ final class FakeGitClient: GitClient {
         var heldWrites: [CheckedContinuation<Void, Never>] = []
         var writeWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
         var lineEditingSupport: LineEditingSupport = .supported
+        /// `checkIndexEntry(_:expected:)` の呼び出し（T46）
+        var indexChecks: [FakeIndexCheck] = []
+        /// 照合で食い違ったことにするパス（T46）
+        var changedIndexPaths: Set<RepoPath> = []
         var recordFailure: FakeGitError?
         /// pull が流す停止（T39）
         var pullStop: InProgressOperation?
@@ -278,6 +282,14 @@ final class FakeGitClient: GitClient {
         state.withLock { $0.lineEditingSupport = support }
     }
 
+    /// `checkIndexEntry(_:expected:)` の呼び出し
+    var indexChecks: [FakeIndexCheck] { state.withLock { $0.indexChecks } }
+
+    /// `checkIndexEntry(_:expected:)` が、このパスで `GitIndexError.indexChanged` を投げるようにする
+    func setIndexChanged(_ path: RepoPath) {
+        state.withLock { _ = $0.changedIndexPaths.insert(path) }
+    }
+
     /// 以後の書き込みを、`releaseWrites()` まで止める
     func holdWrites() {
         state.withLock { $0.isWriteHeld = true }
@@ -326,6 +338,14 @@ final class FakeGitClient: GitClient {
 
     func discard(_ paths: [RepoPath]) async throws {
         try await write(.discard(paths))
+    }
+
+    func checkIndexEntry(_ path: RepoPath, expected: ObjectID?) async throws {
+        let changed = state.withLock { state in
+            state.indexChecks.append(FakeIndexCheck(path: path, expected: expected))
+            return state.changedIndexPaths.contains(path)
+        }
+        if changed { throw GitIndexError.indexChanged(path) }
     }
 
     // MARK: - コミット（T37）
@@ -509,4 +529,10 @@ enum FakeGit {
         let gitDirectory = workTree.appending(path: ".git", directoryHint: .isDirectory)
         return RepositoryLocation(workTree: workTree, gitDirectory: gitDirectory, commonGitDirectory: gitDirectory)
     }
+}
+
+/// `checkIndexEntry(_:expected:)` の呼び出し（T46）
+struct FakeIndexCheck: Hashable {
+    var path: RepoPath
+    var expected: ObjectID?
 }

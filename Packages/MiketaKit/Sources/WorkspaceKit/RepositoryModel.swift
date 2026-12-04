@@ -50,8 +50,9 @@ public enum RepositoryError: Error, Sendable, Hashable {
 public enum DiscardItem: Sendable {
     /// 追跡中のファイル。作業ツリーをインデックスの内容へ戻す
     case trackedFile(RepoPath)
-    /// 未追跡のファイル。ゴミ箱へ移す
-    case untrackedFile(RepoPath)
+    /// 未追跡のファイル。ゴミ箱へ移す。`expected` が nil でなければ、移す直前にディスクと照合し、
+    /// 違えば `RepositoryError.workingTreeChanged` を投げる（差分のタブが表示した内容。T46）
+    case untrackedFile(RepoPath, expected: [UInt8]? = nil)
     /// 選択した行。`diff` は作業ツリー対インデックスで、新側はディスクのバイト列
     case lines(path: RepoPath, diff: FileDiff, selection: IndexEdit.Selection, order: IndexEdit.LineOrder = .paired)
 }
@@ -200,6 +201,12 @@ public final class RepositoryModel {
         try await write { try await $0.writeIndexEntry(entry, path: path, expected: expected) }
     }
 
+    /// インデックスの項目が計算したときのままかを照合する（T46）。読むだけなので、後で状態を読み直さない
+    public func checkIndexEntry(_ path: RepoPath, expected: ObjectID?) async throws {
+        let client = try writableClient()
+        try await client.checkIndexEntry(path, expected: expected)
+    }
+
     /// 選択単位の操作を許すか。読むだけなので、後で状態を読み直さない
     public func lineEditingSupport(for path: RepoPath) async throws -> LineEditingSupport {
         let client = try writableClient()
@@ -221,17 +228,17 @@ public final class RepositoryModel {
 
         // 1. ホストで扱うパスを、何かする前に変える
         var tracked: [RepoPath] = []
-        var untracked: [WorkspacePath] = []
+        var untracked: [(path: RepoPath, workspacePath: WorkspacePath, expected: [UInt8]?)] = []
         var lineEdits: [(path: RepoPath, workspacePath: WorkspacePath, current: [UInt8], result: [UInt8])] = []
         for item in items {
             switch item {
             case .trackedFile(let path):
                 tracked.append(path)
-            case .untrackedFile(let path):
+            case .untrackedFile(let path, let expected):
                 guard let workspacePath = mapping.workspacePath(for: path), workspacePath != .root else {
                     throw RepositoryError.outsideWorkspace(path)
                 }
-                untracked.append(workspacePath)
+                untracked.append((path, workspacePath, expected))
             case .lines(let path, let diff, let selection, let order):
                 guard let workspacePath = mapping.workspacePath(for: path), workspacePath != .root else {
                     throw RepositoryError.outsideWorkspace(path)
@@ -245,9 +252,12 @@ public final class RepositoryModel {
         let snapshot = try await client.record(.preDiscard, scope: .local)
         // 3. 追跡中のファイル
         try await client.discard(tracked)
-        // 4. 未追跡のファイル
-        for path in untracked {
-            try await files.trashItem(at: path)
+        // 4. 未追跡のファイル。照合する内容があれば、ディスクが同じときだけ移す
+        for item in untracked {
+            if let expected = item.expected {
+                try await verifyUnchanged(item.workspacePath, path: item.path, expected: expected)
+            }
+            try await files.trashItem(at: item.workspacePath)
         }
         // 5. 選択した行。ディスクが差分の新側と同じときだけ書く
         for edit in lineEdits {
@@ -270,6 +280,17 @@ public final class RepositoryModel {
             }
         }
         return snapshot
+    }
+
+    /// ディスクのファイルが、表示した内容と同じかを確かめる。違えば（なくなった、大きすぎるを含む）`workingTreeChanged`
+    private func verifyUnchanged(_ workspacePath: WorkspacePath, path: RepoPath, expected: [UInt8]) async throws {
+        let contents: FileContents
+        do {
+            contents = try await files.readFile(at: workspacePath, maxSize: Int64(expected.count))
+        } catch WorkspaceError.fileTooLarge, WorkspaceError.modifiedOnDisk, WorkspaceError.itemNotFound {
+            throw RepositoryError.workingTreeChanged(path)
+        }
+        guard contents.data.elementsEqual(expected) else { throw RepositoryError.workingTreeChanged(path) }
     }
 
     // MARK: - コミットと進行中の操作（T37。仕様 GIT-04、GIT-09、GIT-10）

@@ -1,6 +1,7 @@
 import AppKit
 import DiffCore
 import SyntaxKit
+import WorkspaceKit
 
 /// 差分ビューの表（T42。設計書 8.2）。横向きのスクロールを本文のずれに変える（本文は折り返さず、行番号はずらさない）。
 /// 本文の欄のクリックは文字の選択に回す（T45）
@@ -374,10 +375,15 @@ final class DiffLineCellView: NSTableCellView {
     }
 }
 
-/// ファイル見出しとハンク見出しのセル
+/// ファイル見出しとハンク見出しのセル。ハンク見出しには、選んだ変更の操作のボタン（T46）を右端に置く
 final class DiffHeaderCellView: NSTableCellView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("DiffHeaderCell")
     let label = NSTextField(labelWithString: "")
+    /// ハンクの操作のボタン（出していないものは隠す）
+    private(set) var operationButtons: [DiffLineOperation: NSButton] = [:]
+    private let buttonStack = NSStackView()
+    /// ボタンを押した
+    var operationHandler: ((DiffLineOperation) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -385,12 +391,34 @@ final class DiffHeaderCellView: NSTableCellView {
         label.translatesAutoresizingMaskIntoConstraints = false
         label.lineBreakMode = .byTruncatingMiddle
         label.setAccessibilityElement(false)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(label)
         textField = label
+
+        buttonStack.orientation = .horizontal
+        buttonStack.spacing = 4
+        buttonStack.translatesAutoresizingMaskIntoConstraints = false
+        for operation in DiffLineOperation.allCases {
+            let title = DiffLineOperationPresentation.hunkButtonTitle(operation)
+            let button = NSButton(title: title, target: self, action: #selector(buttonPressed(_:)))
+            button.bezelStyle = .accessoryBarAction
+            button.controlSize = .small
+            button.font = .preferredFont(forTextStyle: .subheadline)
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
+            button.setAccessibilityIdentifier(Self.buttonIdentifier(operation))
+            button.tag = DiffLineOperation.allCases.firstIndex(of: operation) ?? 0
+            button.isHidden = true
+            operationButtons[operation] = button
+            buttonStack.addArrangedSubview(button)
+        }
+        addSubview(buttonStack)
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: buttonStack.leadingAnchor, constant: -8),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            buttonStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            buttonStack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.cell)
@@ -401,11 +429,37 @@ final class DiffHeaderCellView: NSTableCellView {
         fatalError("init(coder:) is not supported")
     }
 
-    func configure(text: String, font: NSFont, color: NSColor, accessibilityLabel: String) {
+    /// - Parameters:
+    ///   - operations: 出す操作（ハンク見出しだけ。ファイル見出しでは空）
+    ///   - operationsEnabled: ボタンを押せるか（ほかの操作が動いている間は押せない）
+    func configure(
+        text: String, font: NSFont, color: NSColor, accessibilityLabel: String,
+        operations: [DiffLineOperation] = [], operationsEnabled: Bool = true
+    ) {
         label.stringValue = text
         label.font = font
         label.textColor = color
         setAccessibilityLabel(accessibilityLabel)
+        for (operation, button) in operationButtons {
+            button.isHidden = !operations.contains(operation)
+            button.isEnabled = operationsEnabled
+        }
+        if operations.isEmpty {
+            operationHandler = nil
+        }
+    }
+
+    /// UI テストで探すためのボタンの識別子（`diff-hunk-stage` など）
+    static func buttonIdentifier(_ operation: DiffLineOperation) -> String {
+        switch operation {
+        case .stage: "diff-hunk-stage"
+        case .unstage: "diff-hunk-unstage"
+        case .discard: "diff-hunk-discard"
+        }
+    }
+
+    @objc private func buttonPressed(_ sender: NSButton) {
+        operationHandler?(DiffLineOperation.allCases[sender.tag])
     }
 
     override func draw(_ dirtyRect: NSRect) {

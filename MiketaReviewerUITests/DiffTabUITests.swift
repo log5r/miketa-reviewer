@@ -13,6 +13,9 @@ final class DiffTabUITests: XCTestCase {
         static let comparison = "diff-comparison"
         static let table = "diff-table"
         static let notice = "diff-notice"
+        static let stageHunk = "diff-hunk-stage"
+        static let discardHunk = "diff-hunk-discard"
+        static let confirmDiscard = "discard-changes-discard"
     }
 
     override func setUpWithError() throws {
@@ -187,5 +190,82 @@ final class DiffTabUITests: XCTestCase {
         app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
         XCTAssertTrue(diffTab("b.txt", in: window).waitForExistence(timeout: 10))
         XCTAssertTrue(selectedRowContains("changed b"))
+    }
+
+    /// a.txt を 40 行にしてコミットし、離れた 2 か所（3 行目と 35 行目）を変える。b.txt も変える
+    @MainActor
+    private func makeTwoHunkRepository(_ launch: UITestLaunch) throws -> URL {
+        try UITestGit.makeRepository(launch, files: ["a.txt", "b.txt"])
+        var lines = (1...40).map { "line \($0)" }
+        let a = launch.workspaceFolder.appending(path: "a.txt")
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: a)
+        try UITestGit.run(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-am", "Lines"], in: launch.workspaceFolder)
+        lines[2] = "changed 3"
+        lines[34] = "changed 35"
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: a)
+        return a
+    }
+
+    /// `condition` が真になるまで待つ
+    @MainActor
+    private func wait(timeout: TimeInterval = 10, until condition: @escaping () -> Bool) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    /// ハンク見出しの「ハンクをステージ」で、そのハンクだけがインデックスに入る（T46。DF-15）
+    @MainActor
+    func testHunkButtonStagesOnlyThatHunk() throws {
+        let launch = try UITestLaunch(for: self)
+        _ = try makeTwoHunkRepository(launch)
+        let app = makeApplication(launch)
+        let window = launchChanges(app)
+
+        let row = row("unstaged", "a.txt", in: window)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        let table = window.tables.element(identifiedBy: Identifier.table)
+        XCTAssertTrue(table.waitForExistence(timeout: 10))
+        let stage = table.buttons.matching(identifier: Identifier.stageHunk).firstMatch
+        XCTAssertTrue(stage.waitForExistence(timeout: 10))
+        stage.click()
+
+        let folder = launch.workspaceFolder
+        XCTAssertTrue(wait {
+            let staged = (try? UITestGit.run(["diff", "--cached"], in: folder)) ?? ""
+            return staged.contains("+changed 3") && !staged.contains("changed 35")
+        })
+        let unstaged = try UITestGit.run(["diff"], in: folder)
+        XCTAssertTrue(unstaged.contains("+changed 35"))
+        XCTAssertFalse(unstaged.contains("changed 3\n"))
+    }
+
+    /// 「ハンクを破棄…」は確認のシートを出し、破棄するとディスクのそのハンクだけが戻る（T46。GIT-03、NFR-06）
+    @MainActor
+    func testHunkDiscardAsksAndRestoresTheFile() throws {
+        let launch = try UITestLaunch(for: self)
+        let a = try makeTwoHunkRepository(launch)
+        let app = makeApplication(launch)
+        let window = launchChanges(app)
+
+        let row = row("unstaged", "a.txt", in: window)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        let table = window.tables.element(identifiedBy: Identifier.table)
+        XCTAssertTrue(table.waitForExistence(timeout: 10))
+        let discard = table.buttons.matching(identifier: Identifier.discardHunk).firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 10))
+        discard.click()
+
+        let confirm = window.sheets.buttons.element(identifiedBy: Identifier.confirmDiscard)
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        // 確認の前は変わっていない
+        XCTAssertTrue(try String(contentsOf: a, encoding: .utf8).contains("changed 3"))
+        confirm.click()
+
+        XCTAssertTrue(wait {
+            let text = (try? String(contentsOf: a, encoding: .utf8)) ?? ""
+            return text.contains("line 3\n") && !text.contains("changed 3") && text.contains("changed 35")
+        })
     }
 }

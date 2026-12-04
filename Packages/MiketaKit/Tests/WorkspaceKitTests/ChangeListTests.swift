@@ -146,7 +146,7 @@ struct ChangeListTests {
         let discard = ChangeAction.discardItems(of: items)
 
         #expect(discard.count == 2)
-        guard case .trackedFile(let tracked) = discard[0], case .untrackedFile(let untracked) = discard[1] else {
+        guard case .trackedFile(let tracked) = discard[0], case .untrackedFile(let untracked, nil) = discard[1] else {
             Issue.record("unexpected items: \(discard)")
             return
         }

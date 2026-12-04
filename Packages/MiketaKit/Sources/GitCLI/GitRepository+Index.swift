@@ -114,6 +114,23 @@ extension GitRepository: GitIndexWriting {
         }
     }
 
+    public func checkIndexEntry(_ path: RepoPath, expected: ObjectID?) async throws {
+        guard path.isValidUTF8 else { throw GitIndexError.lineEditingUnsupported(path, .pathNotUTF8) }
+        let listed = try await executor.run(GitCommand(["ls-files", "-s", "-z", "--", path.string], access: .read))
+        let entries: [IndexEntry]
+        do {
+            entries = try GitParser.indexEntries(listed.standardOutput).filter { $0.path == path }
+        } catch {
+            throw GitError.parseFailed(error)
+        }
+        if let limitation = Self.entryLimitation(entries) {
+            throw GitIndexError.lineEditingUnsupported(path, limitation)
+        }
+        guard Self.matches(entries.first?.id, expected: expected) else {
+            throw GitIndexError.indexChanged(path)
+        }
+    }
+
     // MARK: - 判定
 
     /// filter 属性と、パスの形による制限

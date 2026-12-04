@@ -1,5 +1,6 @@
 import AppKit
 import DiffCore
+import GitKit
 import SyntaxKit
 import WorkspaceKit
 
@@ -23,6 +24,9 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     let document: OpenDocument
     let documents: OpenDocuments
     let settings: AppSettings
+    /// 選んだ変更の操作の受け手（T46）。nil なら操作を出さない
+    let lineOperator: (any DiffLineOperating)?
+    private let prompter: any ChangesPrompting
 
     let comparisonPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let notesStack = NSStackView()
@@ -36,15 +40,24 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     private(set) var unsavedBanner: EditorBannerView?
     /// 差分ビューに渡した差分。同じ結果で組み立て直さない
     private var appliedDiff: FileDiff?
+    /// 差分ビューに渡した差分を計算したときの前提（T46）。テキストの差分でなければ nil
+    private(set) var appliedEditBasis: DiffEditBasis?
     /// 差分を出したら見せる変更（次・前のファイルへ移ったとき。T45）
     private(set) var pendingLanding: DiffViewController.ChangeLanding?
     private var observationTask: Task<Void, Never>?
+    /// 実行中の選んだ変更の操作（T46。同時に 2 つ始めない）
+    private(set) var operationTask: Task<Void, Never>?
 
-    init(document: OpenDocument, documents: OpenDocuments, settings: AppSettings) {
+    init(
+        document: OpenDocument, documents: OpenDocuments, settings: AppSettings,
+        lineOperator: (any DiffLineOperating)? = nil, prompter: any ChangesPrompting = ChangesAlert()
+    ) {
         precondition(document.diff != nil, "差分のタブでない")
         self.document = document
         self.documents = documents
         self.settings = settings
+        self.lineOperator = lineOperator
+        self.prompter = prompter
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -245,11 +258,14 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
                 style: EditorTextStyle(settings: settings.editorSnapshot),
                 language: language
             )
+            controller.lineOperationDelegate = self
             addChild(controller)
             diffViewController = controller
             setContent(controller.view)
         }
         appliedDiff = content.diff
+        appliedEditBasis = diff.loadedContent?.editBasis
+        updateLineOperations()
         if let landing = pendingLanding {
             pendingLanding = nil
             diffViewController?.revealChange(landing)
@@ -259,6 +275,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     private func showNotice(_ notice: DiffTabPresentation.Notice) {
         loadingView = nil
         pendingLanding = nil
+        appliedEditBasis = nil
         if let noticeView, noticeView.notice == notice, noticeView.superview === contentContainer { return }
         let view = DiffNoticeView(notice: notice) { [weak self] in
             guard let self else { return }
@@ -320,6 +337,9 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let operation = Self.lineOperation(forAction: menuItem.action) {
+            return canPerform(operation) && visibleDiffViewController?.selectedLineSelection != nil
+        }
         guard menuItem.action == #selector(toggleDiffLayout(_:)) else { return false }
         guard let diffViewController else {
             menuItem.title = DiffPresentation.toggleLayoutTitle(current: .sideBySide)
@@ -331,6 +351,107 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         guard item.action == #selector(toggleDiffLayout(_:)), let diffViewController else { return false }
         return diffViewController.validateToolbarItem(item)
+    }
+}
+
+// MARK: - 選んだ変更の操作（T46。設計書 8.2 の「ステージ、アンステージ、破棄」。仕様 DF-15、GIT-03、NFR-06）
+
+extension DiffTabViewController: DiffLineOperationDelegate {
+    /// ソース管理 > ステージ（差分の表にフォーカスがあるとき。選んだ行に対して働く）
+    @objc func stageSelectedChanges(_ sender: Any?) {
+        performOnSelectedRows(.stage)
+    }
+
+    /// ソース管理 > アンステージ
+    @objc func unstageSelectedChanges(_ sender: Any?) {
+        performOnSelectedRows(.unstage)
+    }
+
+    /// ソース管理 > 変更内容を破棄…（確認つき）
+    @objc func discardSelectedChanges(_ sender: Any?) {
+        performOnSelectedRows(.discard)
+    }
+
+    /// メニューのセレクタに当たる操作
+    static func lineOperation(forAction action: Selector?) -> DiffLineOperation? {
+        switch action {
+        case #selector(stageSelectedChanges(_:)): .stage
+        case #selector(unstageSelectedChanges(_:)): .unstage
+        case #selector(discardSelectedChanges(_:)): .discard
+        default: nil
+        }
+    }
+
+    private func performOnSelectedRows(_ operation: DiffLineOperation) {
+        guard let selection = visibleDiffViewController?.selectedLineSelection, canPerform(operation) else {
+            NSSound.beep()
+            return
+        }
+        perform(operation, selection: selection)
+    }
+
+    /// 今その操作を始められるか。受け手と前提があり、比較対象で使え、差分を出していて、ほかの操作が動いていない
+    func canPerform(_ operation: DiffLineOperation) -> Bool {
+        guard lineOperator != nil, operationTask == nil, visibleDiffViewController != nil,
+              let basis = appliedEditBasis
+        else { return false }
+        return basis.operations.contains(operation)
+    }
+
+    func diffView(_ controller: DiffViewController, canPerform operation: DiffLineOperation) -> Bool {
+        canPerform(operation)
+    }
+
+    func diffView(_ controller: DiffViewController, perform operation: DiffLineOperation, selection: IndexEdit.Selection) {
+        perform(operation, selection: selection)
+    }
+
+    /// 差分ビューのボタンとメニューに、出す操作と押せるかを写す
+    func updateLineOperations() {
+        let operations = lineOperator == nil ? [] : appliedEditBasis?.operations ?? []
+        diffViewController?.setLineOperations(operations, enabled: operationTask == nil)
+    }
+
+    /// 操作を始める。破棄は確認を経る。計算した後に変わっていたら、計算し直して知らせる
+    func perform(_ operation: DiffLineOperation, selection: IndexEdit.Selection) {
+        guard canPerform(operation), let lineOperator, let basis = appliedEditBasis, let diff = appliedDiff else { return }
+        let window = view.window
+        let prompter = prompter
+        let confirmation = operation == .discard
+            ? DiffLineOperationPresentation.discardConfirmation(
+                fileName: document.name,
+                hasUnsavedChanges: documents.document(at: document.path)?.hasUnsavedChanges ?? false
+            )
+            : nil
+        operationTask = Task { [weak self] in
+            defer {
+                self?.operationTask = nil
+                self?.updateLineOperations()
+            }
+            if let confirmation {
+                guard let window, await prompter.confirmDiscard(confirmation, on: window) else { return }
+            }
+            do {
+                let snapshot = try await lineOperator.apply(operation, to: diff, basis: basis, selection: selection, order: .paired)
+                if let window, let notice = ChangesPresentation.snapshotExclusionNotice(for: snapshot) {
+                    await prompter.inform(notice, on: window)
+                }
+            } catch {
+                await self?.report(error)
+            }
+        }
+        updateLineOperations()
+    }
+
+    private func report(_ error: any Error) async {
+        guard DiffLineOperationPresentation.isStaleDiffError(error) else {
+            ErrorPresenter().present(error, for: view.window)
+            return
+        }
+        documents.reloadDiff(document)
+        if let window = view.window {
+            await prompter.inform(DiffLineOperationPresentation.staleDiffNotice, on: window)
+        }
     }
 }
 

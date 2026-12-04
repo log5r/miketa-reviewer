@@ -543,6 +543,193 @@ struct RepositoryModelTests {
         await close(session)
     }
 
+    // MARK: - 選んだ変更の操作（T46。設計 2.5 の選択単位の入口。仕様 DF-15、GIT-03）
+
+    private static let indexID = ObjectID(hex: String(repeating: "2", count: 40))!
+
+    private func basis(
+        _ comparison: DiffComparison, path: String = "f.txt", indexID: ObjectID? = indexID,
+        oldExists: Bool = true, newExists: Bool = true, isUntracked: Bool = false
+    ) -> DiffEditBasis {
+        DiffEditBasis(path: RepoPath(path), comparison: comparison, indexID: indexID, oldExists: oldExists, newExists: newExists, isUntracked: isUntracked)
+    }
+
+    /// ステージは、選んだ変更を当てた内容を、計算したときのインデックスの oid と照合して書く。アンステージも同じ
+    @Test func stagingSelectedLinesWritesTheIndexEntry() async throws {
+        let session = try await loadedSession()
+        let diff = try await diff(index: "a\nb\nc\n", workTree: "A\nb\nC\n")
+        let first = IndexEdit.Selection(changes: diff.lines.changes.prefix(1))
+
+        let staged = try await session.repository.apply(.stage, to: diff, basis: basis(.workingTreeToIndex), selection: first)
+        let unstaged = try await session.repository.apply(.unstage, to: diff, basis: basis(.indexToHead), selection: first)
+
+        #expect(staged == nil)
+        #expect(unstaged == nil)
+        #expect(client.writes == [
+            .indexEntry(IndexEdit.Result(bytes: Array("A\nb\nc\n".utf8), origin: .workingTree), path: RepoPath("f.txt"), expected: Self.indexID),
+            .indexEntry(IndexEdit.Result(bytes: Array("a\nb\nC\n".utf8), origin: .repository), path: RepoPath("f.txt"), expected: Self.indexID),
+        ])
+        await close(session)
+    }
+
+    /// 行の選択（並列表示の 1 行）は、その行の変更だけを当てる。文脈の行だけの選択は何もしない
+    @Test func rowSelectionAppliesOnlyChangedLines() async throws {
+        let session = try await loadedSession()
+        let diff = try await diff(index: "a\nb\nc\n", workTree: "a\nB\nc\nd\n")
+        let rows = DiffRowBuilder.rows(for: diff, layout: .sideBySide, context: 3).rows
+
+        let calls = client.otherCallCount
+        let contextOnly = IndexEdit.Selection(rows: rows.filter { if case .context = $0 { true } else { false } }, in: diff.lines)
+        #expect(try await session.repository.apply(.stage, to: diff, basis: basis(.workingTreeToIndex), selection: contextOnly) == nil)
+        #expect(client.writes.isEmpty)
+        #expect(client.otherCallCount == calls)
+
+        let added = IndexEdit.Selection(rows: [.added(new: 3)], in: diff.lines)
+        try await session.repository.apply(.stage, to: diff, basis: basis(.workingTreeToIndex), selection: added)
+        #expect(client.writes == [
+            .indexEntry(IndexEdit.Result(bytes: Array("a\nb\nc\nd\n".utf8), origin: .workingTree), path: RepoPath("f.txt"), expected: Self.indexID),
+        ])
+        await close(session)
+    }
+
+    /// 変更のすべてを選び、片側の内容がない（削除、追加）ときは、空のファイルを書かずにファイル単位で操作する
+    @Test func wholeAdditionsAndDeletionsUseFileOperations() async throws {
+        let session = try await loadedSession()
+        // ファイル単位の操作は選択単位の判定を通さない（通れば断られる）
+        client.setLineEditingSupport(.unsupported(.symbolicLink))
+        let deleted = try await diff(index: "a\n", workTree: "")
+        let all = IndexEdit.Selection(changes: deleted.lines.changes)
+        try await session.repository.apply(.stage, to: deleted, basis: basis(.workingTreeToIndex, newExists: false), selection: all)
+
+        let added = try await diff(index: "", workTree: "a\n")
+        try await session.repository.apply(
+            .unstage, to: added, basis: basis(.indexToHead, oldExists: false), selection: IndexEdit.Selection(changes: added.lines.changes)
+        )
+        // ステージ済みの削除（インデックスに項目がない）
+        try await session.repository.apply(
+            .unstage, to: deleted, basis: basis(.indexToHead, indexID: nil, newExists: false), selection: all
+        )
+        await waitUntil { !session.repository.isRefreshing }
+
+        #expect(client.writes == [.stage([RepoPath("f.txt")]), .unstage([RepoPath("f.txt")]), .unstage([RepoPath("f.txt")])])
+        await close(session)
+    }
+
+    /// 破棄は記録してから書く。未追跡のファイルの変更をすべて破棄すると、空のファイルを残さずゴミ箱へ移す
+    @Test func discardingSelectedLinesRecordsFirst() async throws {
+        let session = try await loadedSession()
+        host.addFile("f.txt")
+        contents.setFile("f.txt", "A\nb\nC\n")
+        let modified = try await diff(index: "a\nb\nc\n", workTree: "A\nb\nC\n")
+
+        let snapshot = try await session.repository.apply(
+            .discard, to: modified, basis: basis(.workingTreeToIndex), selection: IndexEdit.Selection(changes: modified.lines.changes.suffix(1))
+        )
+        #expect(snapshot == FakeGit.snapshot)
+        #expect(contents.data(at: "f.txt") == Data("A\nb\nc\n".utf8))
+
+        host.addFile("new.txt")
+        contents.setFile("new.txt", "new\n")
+        let untracked = try await diff(index: "", workTree: "new\n")
+        try await session.repository.apply(
+            .discard, to: untracked, basis: basis(.workingTreeToIndex, path: "new.txt", indexID: nil, oldExists: false, isUntracked: true),
+            selection: IndexEdit.Selection(changes: untracked.lines.changes)
+        )
+        #expect(client.writes == [.record(.preDiscard), .discard([]), .record(.preDiscard), .discard([])])
+        #expect(host.operations == [.trash(WorkspacePath("new.txt")!)])
+        // 破棄の前に、インデックスの項目が計算したときのままかを確かめた
+        #expect(client.indexChecks == [
+            FakeIndexCheck(path: RepoPath("f.txt"), expected: Self.indexID),
+            FakeIndexCheck(path: RepoPath("new.txt"), expected: nil),
+        ])
+        await close(session)
+    }
+
+    /// 計算した後にインデックスが変わったら、選択した行を破棄しない（計算したときのインデックスの内容へ戻してしまうため）
+    @Test func discardingIsRejectedWhenTheIndexChanged() async throws {
+        let session = try await loadedSession()
+        host.addFile("f.txt")
+        contents.setFile("f.txt", "A\nb\nC\n")
+        let modified = try await diff(index: "a\nb\nc\n", workTree: "A\nb\nC\n")
+        client.setIndexChanged(RepoPath("f.txt"))
+
+        await #expect(throws: GitIndexError.indexChanged(RepoPath("f.txt"))) {
+            try await session.repository.apply(
+                .discard, to: modified, basis: basis(.workingTreeToIndex), selection: IndexEdit.Selection(changes: modified.lines.changes)
+            )
+        }
+        #expect(client.writes.isEmpty)
+        #expect(contents.data(at: "f.txt") == Data("A\nb\nC\n".utf8))
+        await close(session)
+    }
+
+    /// 表示した後に未追跡のファイルが変わったら、まとめてゴミ箱へ移さない
+    @Test func discardingAnUntrackedFileChecksItsContents() async throws {
+        let session = try await loadedSession()
+        host.addFile("new.txt")
+        contents.setFile("new.txt", "new\nmore\n")
+        let shown = try await diff(index: "", workTree: "new\n")
+        let untrackedBasis = basis(.workingTreeToIndex, path: "new.txt", indexID: nil, oldExists: false, isUntracked: true)
+
+        await #expect(throws: RepositoryError.workingTreeChanged(RepoPath("new.txt"))) {
+            try await session.repository.apply(.discard, to: shown, basis: untrackedBasis, selection: IndexEdit.Selection(changes: shown.lines.changes))
+        }
+        #expect(host.operations.isEmpty)
+        #expect(contents.data(at: "new.txt") == Data("new\nmore\n".utf8))
+
+        // ほかでステージされて追跡中になった
+        contents.setFile("new.txt", "new\n")
+        client.setIndexChanged(RepoPath("new.txt"))
+        await #expect(throws: GitIndexError.indexChanged(RepoPath("new.txt"))) {
+            try await session.repository.apply(.discard, to: shown, basis: untrackedBasis, selection: IndexEdit.Selection(changes: shown.lines.changes))
+        }
+        #expect(host.operations.isEmpty)
+        await close(session)
+    }
+
+    /// 両側の改行の単位が違う（UTF-8 と UTF-16 の間でエンコーディングが変わった）差分は、止まらずに断る
+    @Test func encodingChangesAreRejected() async throws {
+        let session = try await loadedSession()
+        let old = DiffText(bytes: Array("a\n".utf8))
+        let new = DiffText(bytes: [0x62, 0x00, 0x0A, 0x00], unit: .utf16LittleEndian)
+        let diff = FileDiff(old: old, new: new, lines: try await LineDiffer.diff(from: old, to: new))
+        let all = IndexEdit.Selection(changes: diff.lines.changes)
+
+        for operation in [DiffLineOperation.stage, .discard] {
+            await #expect(throws: GitIndexError.lineEditingUnsupported(RepoPath("f.txt"), .encodingChanged)) {
+                try await session.repository.apply(operation, to: diff, basis: basis(.workingTreeToIndex), selection: all)
+            }
+        }
+        await #expect(throws: GitIndexError.lineEditingUnsupported(RepoPath("f.txt"), .encodingChanged)) {
+            try await session.repository.apply(.unstage, to: diff, basis: basis(.indexToHead), selection: all)
+        }
+        #expect(client.writes.isEmpty)
+        await close(session)
+    }
+
+    /// 比較対象で使えない操作と、選択単位を許さないファイルは、何も書かずに断る
+    @Test func unavailableOperationsAreRejected() async throws {
+        let session = try await loadedSession()
+        let diff = try await diff(index: "a\n", workTree: "b\n")
+        let all = IndexEdit.Selection(changes: diff.lines.changes)
+
+        await #expect(throws: RepositoryError.notAvailable) {
+            try await session.repository.apply(.unstage, to: diff, basis: basis(.workingTreeToIndex), selection: all)
+        }
+        await #expect(throws: RepositoryError.notAvailable) {
+            try await session.repository.apply(.stage, to: diff, basis: basis(.workingTreeToHead), selection: all)
+        }
+        client.setLineEditingSupport(.unsupported(.filter("lfs")))
+        await #expect(throws: GitIndexError.lineEditingUnsupported(RepoPath("f.txt"), .filter("lfs"))) {
+            try await session.repository.apply(.stage, to: diff, basis: basis(.workingTreeToIndex), selection: all)
+        }
+        await #expect(throws: GitIndexError.lineEditingUnsupported(RepoPath("f.txt"), .filter("lfs"))) {
+            try await session.repository.apply(.discard, to: diff, basis: basis(.workingTreeToIndex), selection: all)
+        }
+        #expect(client.writes.isEmpty)
+        await close(session)
+    }
+
     // MARK: - コミット、進行中の操作、init（T37。仕様 GIT-04、GIT-09、GIT-10）
 
     /// コミットと続行はクライアントに渡し、終わったら読み直す。メッセージの取得は読むだけ
