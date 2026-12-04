@@ -3,6 +3,7 @@ import DiffCore
 import Foundation
 import GitKit
 @testable import MiketaReviewer
+import SyntaxKit
 import Testing
 import WorkspaceKit
 
@@ -198,6 +199,27 @@ final class DiffTabTests {
         #expect(controller.loadingView == nil)
         #expect(controller.noteTexts == [DiffTabPresentation.text(of: .lineEndingDiffers(old: .crlf, new: .lf))])
         #expect(controller.comparisonPopUp.indexOfSelectedItem == DiffComparison.allCases.firstIndex(of: .workingTreeToIndex))
+    }
+
+    /// 名前を変えて拡張子が変わったら、ハイライトの言語を決め直す
+    @Test func renameUpdatesTheHighlightingLanguage() async throws {
+        defer { tearDown() }
+        let fixture = try makeFixture()
+        let (document, controller) = try openDiff(fixture)
+        let generation = try #require(document.diff).beginLoading()
+        #expect(try #require(document.diff).deliver(try await Self.textContent(), generation: generation))
+        controller.applyModelChanges()
+        let diffView = try #require(controller.diffViewController)
+        #expect(diffView.language == nil)
+
+        // 名前を変えると読み直しになり、届いた中身を写すときに言語を決め直す
+        _ = fixture.documents.relocate(for: PathMove(source: Self.path("a.txt"), destination: Self.path("a.swift")))
+        let reloaded = try #require(document.diff).beginLoading()
+        #expect(try #require(document.diff).deliver(try await Self.textContent(), generation: reloaded))
+        controller.applyModelChanges()
+
+        #expect(controller.diffViewController === diffView)
+        #expect(diffView.language == .swift)
     }
 
     /// 古い世代の結果は捨てる

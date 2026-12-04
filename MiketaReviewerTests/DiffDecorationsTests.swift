@@ -76,12 +76,41 @@ struct DiffDecorationsTests {
     @Test func visibleLinesSkipFillers() {
         let rows: [DiffRow] = [.fileHeader, .pair(old: 3, new: nil), .pair(old: nil, new: 7), .context(old: 4, new: 8), .added(new: 9)]
         let lines = DiffDecorations.visibleLines(of: rows)
-        #expect(lines.old == 3..<5)
-        #expect(lines.new == 7..<10)
+        #expect(lines.old == IndexSet(integersIn: 3..<5))
+        #expect(lines.new == IndexSet(integersIn: 7..<10))
 
         let none = DiffDecorations.visibleLines(of: [DiffRow.fileHeader])
-        #expect(none.old == nil)
-        #expect(none.new == nil)
+        #expect(none.old.isEmpty)
+        #expect(none.new.isEmpty)
+    }
+
+    /// 折りたたみをはさむ 2 つのハンクが見えていても、隠れた行は含めない
+    @Test func visibleLinesKeepCollapsedGapsOut() async throws {
+        let old = (0..<1000).map { "line \($0)" }
+        var new = old
+        new[5] = "changed 5"
+        new[995] = "changed 995"
+        let content = try await DiffViewContent.make(title: "a.txt", old: Self.text(old), new: Self.text(new))
+        let rows = DiffRowBuilder.rows(for: content.diff, layout: .sideBySide, context: 3).rows
+
+        let lines = DiffDecorations.visibleLines(of: rows)
+        #expect(lines.new == IndexSet(integersIn: 2..<9).union(IndexSet(integersIn: 992..<999)))
+        #expect(lines.old == lines.new)
+    }
+
+    /// 離れた行の塊はそれぞれにクエリをかけ、間の行は求めない
+    @Test func disjointVisibleLinesAreQueriedSeparately() async throws {
+        let content = try await Self.swiftContent()
+        let highlighter = RecordingHighlighter()
+        let decorations = DiffDecorations(content: content, language: .swift, highlighter: highlighter)
+        let visible = IndexSet(integersIn: 2..<5).union(IndexSet(integersIn: 190..<193))
+        decorations.requestVisible(old: IndexSet(), new: visible)
+        await decorations.waitUntilIdle()
+
+        #expect(decorations.highlightedLines(.new) == visible)
+        #expect(await highlighter.queries.count == 2)
+        #expect(decorations.highlights(.new, line: 100).isEmpty)
+        #expect(decorations.highlights(.new, line: 191).contains { $0.kind == .keyword })
     }
 
     /// 巨大な側はパースしない
@@ -274,6 +303,28 @@ struct DiffDecorationsTests {
         #expect(controller.decorations.inlineOptions.granularity == .character)
     }
 
+    /// 言語を変えると（名前の変更で拡張子が変わったとき）、飾りを作り直してハイライトし直す
+    @Test func changingLanguageRebuildsDecorations() async throws {
+        let content = try await Self.swiftContent()
+        let controller = DiffViewController(content: content, context: 3, style: Self.style, language: nil)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        controller.view.frame = window.contentView?.bounds ?? .zero
+        window.contentView?.addSubview(controller.view)
+        window.layoutIfNeeded()
+        window.contentView?.layoutSubtreeIfNeeded()
+        await controller.decorations.waitUntilIdle()
+        let before = controller.decorations
+        #expect(controller.decorations.highlights(.new, line: 100).isEmpty)
+
+        controller.language = .swift
+        await controller.decorations.waitUntilIdle()
+
+        #expect(controller.decorations !== before)
+        #expect(controller.decorations.highlights(.new, line: 100).contains { $0.kind == .keyword })
+    }
+
     // MARK: - 補助
 
     private static func resolve(_ color: NSColor, isDark: Bool) throws -> (rgb: UInt32, alpha: CGFloat) {
@@ -322,5 +373,12 @@ private func waitUntil(_ condition: () async -> Bool) async {
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
     while !(await condition()), ContinuousClock.now < deadline {
         try? await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+extension DiffDecorations {
+    /// 見えている行を範囲で渡す（テスト用）
+    func requestVisible(old: Range<Int>?, new: Range<Int>?) {
+        requestVisible(old: old.map { IndexSet(integersIn: $0) } ?? IndexSet(), new: new.map { IndexSet(integersIn: $0) } ?? IndexSet())
     }
 }

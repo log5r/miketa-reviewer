@@ -26,8 +26,13 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     private var widestTextWidth: CGFloat
     private var displayOptionsObserver: (any NSObjectProtocol)?
     private var boundsObserver: (any NSObjectProtocol)?
-    /// 言語（ファイル名から決める。nil ならハイライトしない）
-    let language: LanguageID?
+    /// 言語（ファイル名から決める。nil ならハイライトしない）。名前の変更で変わったら、飾りを作り直す
+    var language: LanguageID? {
+        didSet {
+            guard language != oldValue else { return }
+            rebuildDecorations()
+        }
+    }
     private let highlighter: any SyntaxHighlighting
     private let inlineDiffer: DiffDecorations.InlineDiffing
     /// 行の飾り（T44）。内容を置き換えると作り直す
@@ -172,6 +177,29 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         decorations.onChange = { [weak self] old, new in
             self?.decorationsDidChange(old: old, new: new)
         }
+    }
+
+    /// 今の内容と言語で飾りを作り直す（行内差分の求め方は引き継ぐ）
+    private func replaceDecorations() {
+        let options = decorations.inlineOptions
+        decorations.cancel()
+        decorations = DiffDecorations(
+            content: content, language: language, inlineOptions: options, highlighter: highlighter, inlineDiffer: inlineDiffer
+        )
+        if isViewLoaded {
+            observeDecorations()
+        }
+    }
+
+    /// 言語が変わった。飾りを作り直し、見えている行を描き直してから求め直す
+    private func rebuildDecorations() {
+        replaceDecorations()
+        guard isViewLoaded else { return }
+        let visible = tableView.rows(in: tableView.visibleRect)
+        if visible.length > 0 {
+            tableView.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<min(visible.location + visible.length, rows.rows.count)), columnIndexes: IndexSet(integer: 0))
+        }
+        requestVisibleDecorations()
     }
 
     /// 見えている行の範囲を飾りに渡す（スクロール、大きさの変化、展開、レイアウトの切り替え、内容の置き換えの後）
@@ -329,16 +357,11 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         let anchor = isViewLoaded ? visibleAnchor() : nil
         content = newContent
         expansions = DiffExpansions()
-        let options = decorations.inlineOptions
-        decorations.cancel()
-        decorations = DiffDecorations(
-            content: newContent, language: language, inlineOptions: options, highlighter: highlighter, inlineDiffer: inlineDiffer
-        )
+        replaceDecorations()
         widestTextWidth = Self.widestTextWidth(of: newContent, style: renderContext.style)
         renderContext.update(lineCount: max(newContent.oldLines.count, newContent.newLines.count))
         rows = DiffRowBuilder.rows(for: newContent.diff, layout: layout, context: contextLineCount, expansions: expansions)
         guard isViewLoaded else { return }
-        observeDecorations()
         tableView.reloadData()
         updateHorizontalScroller()
         if let anchor {

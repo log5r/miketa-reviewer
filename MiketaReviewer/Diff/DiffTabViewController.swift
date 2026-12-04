@@ -229,7 +229,10 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     private func showDiff(_ content: DiffViewContent) {
         loadingView = nil
         noticeView = nil
+        // 名前の変更（`OpenDocuments.relocate(for:)`）で拡張子が変わったら、言語を決め直す
+        let language = LanguageRegistry.language(forFileName: document.path.name)
         if let diffViewController {
+            diffViewController.language = language
             if appliedDiff != content.diff {
                 diffViewController.update(content: content)
             }
@@ -238,7 +241,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
             let controller = DiffViewController(
                 content: content,
                 style: EditorTextStyle(settings: settings.editorSnapshot),
-                language: LanguageRegistry.language(forFileName: document.path.name)
+                language: language
             )
             addChild(controller)
             diffViewController = controller

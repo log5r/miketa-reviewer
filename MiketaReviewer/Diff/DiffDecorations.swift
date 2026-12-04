@@ -49,8 +49,8 @@ final class DiffDecorations {
     let blocks: [LineChange]
     private var inlineResults: [Int: InlineDiff] = [:]
     private var inlineTasks: [Int: Task<Void, Never>] = [:]
-    private var visibleOld: Range<Int>?
-    private var visibleNew: Range<Int>?
+    private var visibleOld = IndexSet()
+    private var visibleNew = IndexSet()
     private var isCancelled = false
 
     init(
@@ -106,8 +106,9 @@ final class DiffDecorations {
 
     // MARK: - 見えている行
 
-    /// 見えている行の範囲を受け、足りない飾りを求め、要らなくなった行内差分の計算を止める
-    func requestVisible(old: Range<Int>?, new: Range<Int>?) {
+    /// 見えている行（行番号の集合）を受け、足りない飾りを求め、要らなくなった行内差分の計算を止める。
+    /// 折りたたみをはさむ 2 つのハンクが同時に見えていても、隠れた行は含まない
+    func requestVisible(old: IndexSet, new: IndexSet) {
         guard !isCancelled else { return }
         visibleOld = old
         visibleNew = new
@@ -116,20 +117,16 @@ final class DiffDecorations {
         requestInlineDiffs()
     }
 
-    /// 表の行から、旧側と新側の行番号の範囲を求める。詰め行、見出し、折りたたみの行は数えない
-    static func visibleLines(of rows: some Collection<DiffRow>) -> (old: Range<Int>?, new: Range<Int>?) {
-        var old: ClosedRange<Int>?
-        var new: ClosedRange<Int>?
-        func include(_ line: Int?, in range: inout ClosedRange<Int>?) {
-            guard let line else { return }
-            range = range.map { min($0.lowerBound, line)...max($0.upperBound, line) } ?? line...line
-        }
+    /// 表の行から、旧側と新側の行番号の集合を求める。詰め行、見出し、折りたたみの行は数えず、折りたたみで隠れた行も含めない
+    static func visibleLines(of rows: some Collection<DiffRow>) -> (old: IndexSet, new: IndexSet) {
+        var old = IndexSet()
+        var new = IndexSet()
         for row in rows {
             let lines = DiffViewController.lines(of: row)
-            include(lines.old, in: &old)
-            include(lines.new, in: &new)
+            if let line = lines.old { old.insert(line) }
+            if let line = lines.new { new.insert(line) }
         }
-        return (old.map { $0.lowerBound..<($0.upperBound + 1) }, new.map { $0.lowerBound..<($0.upperBound + 1) })
+        return (old, new)
     }
 
     // MARK: - シンタックスハイライト（DF-03）
@@ -145,7 +142,7 @@ final class DiffDecorations {
         var parseTask: Task<Void, Never>?
         var queryTask: Task<Void, Never>?
         /// 実行中のクエリが求めている行
-        var queryLines: Range<Int>?
+        var queryLines: IndexSet?
         /// 実行中のクエリの番号。古いクエリの結果を捨てる
         var queryToken: UInt64 = 0
         /// クエリをかけ終えた行
@@ -205,20 +202,22 @@ final class DiffDecorations {
         }
     }
 
-    /// 見えている行のうち、まだクエリをかけていない行にクエリをかける。実行中のクエリがその行を含んでいれば待ち、
-    /// 含んでいなければ止めてかけ直す（続けてスクロールしても、同じ行を求め直し続けない）
+    /// 見えている行のうち、まだクエリをかけていない行にクエリをかける。続いた行の塊ごとに 1 回かける。
+    /// 実行中のクエリがその行をすべて含んでいれば待ち、含んでいなければ止めてかけ直す（続けてスクロールしても、
+    /// 同じ行を求め直し続けない）
     private func requestHighlights(_ side: Side) {
         let state = state(side)
-        guard let tree = state.tree, let visible = side == .old ? visibleOld : visibleNew else { return }
-        let lines = visible.clamped(to: 0..<state.lines.count)
-        var missing = IndexSet(integersIn: lines)
+        guard let tree = state.tree else { return }
+        var missing = (side == .old ? visibleOld : visibleNew).filteredIndexSet { $0 < state.lines.count }
         missing.subtract(state.highlighted)
-        guard let first = missing.first, let last = missing.last else { return }
-        let queried = first..<(last + 1)
-        if state.queryTask != nil, let inFlight = state.queryLines, inFlight.contains(first), inFlight.contains(last) {
+        guard !missing.isEmpty else { return }
+        let queried = missing
+        if state.queryTask != nil, let inFlight = state.queryLines, inFlight.contains(integersIn: missing) {
             return
         }
-        let range = state.lineStarts[first]..<(state.lineStarts[last] + state.lineLengths[last])
+        let chunks = missing.rangeView.map { lines in
+            (lines: lines, range: state.lineStarts[lines.lowerBound]..<(state.lineStarts[lines.upperBound - 1] + state.lineLengths[lines.upperBound - 1]))
+        }
         state.queryTask?.cancel()
         state.queryLines = queried
         state.queryToken &+= 1
@@ -227,9 +226,13 @@ final class DiffDecorations {
         let starts = state.lineStarts
         let lengths = state.lineLengths
         state.queryTask = Task { [weak self] in
-            let runs: [HighlightRun]
+            var byLine: [Int: [HighlightRun]] = [:]
             do {
-                runs = try await highlighter.highlights(tree, in: range)
+                for chunk in chunks {
+                    let runs = try await highlighter.highlights(tree, in: chunk.range)
+                    byLine.merge(Self.splitRuns(runs, lineStarts: starts, lineLengths: lengths, lines: chunk.lines)) { $0 + $1 }
+                    try Task.checkCancellation()
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -245,16 +248,14 @@ final class DiffDecorations {
             guard state.queryToken == token else { return }
             state.queryTask = nil
             state.queryLines = nil
-            let byLine = Self.splitRuns(runs, lineStarts: starts, lineLengths: lengths, lines: queried)
             for line in queried {
                 state.runs[line] = byLine[line]
             }
-            state.highlighted.insert(integersIn: queried)
-            let changed = IndexSet(integersIn: queried)
+            state.highlighted.formUnion(queried)
             if side == .old {
-                self.onChange?(changed, IndexSet())
+                self.onChange?(queried, IndexSet())
             } else {
-                self.onChange?(IndexSet(), changed)
+                self.onChange?(IndexSet(), queried)
             }
             // 待っている間にスクロールしていれば、足りない行を続けて求める
             self.requestHighlights(side)
@@ -337,26 +338,27 @@ final class DiffDecorations {
         }
     }
 
-    /// 見えている行の範囲に重なるブロックの番号
-    nonisolated static func blockIndices(in blocks: [LineChange], visibleOld: Range<Int>?, visibleNew: Range<Int>?) -> Set<Int> {
+    /// 見えている行を含むブロックの番号
+    nonisolated static func blockIndices(in blocks: [LineChange], visibleOld: IndexSet, visibleNew: IndexSet) -> Set<Int> {
         var result = Set<Int>()
-        for (keyPath, visible) in [(\LineChange.old, visibleOld), (\LineChange.new, visibleNew)] {
-            guard let visible, !visible.isEmpty else { continue }
-            // 終わりが見えている範囲の先頭より後の最初のブロックから、始まりが範囲の終わりより前のものまで
-            var low = 0
-            var high = blocks.count
-            while low < high {
-                let middle = (low + high) / 2
-                if blocks[middle][keyPath: keyPath].upperBound <= visible.lowerBound {
-                    low = middle + 1
-                } else {
-                    high = middle
+        for (keyPath, lines) in [(\LineChange.old, visibleOld), (\LineChange.new, visibleNew)] {
+            for visible in lines.rangeView {
+                // 終わりが見えている範囲の先頭より後の最初のブロックから、始まりが範囲の終わりより前のものまで
+                var low = 0
+                var high = blocks.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if blocks[middle][keyPath: keyPath].upperBound <= visible.lowerBound {
+                        low = middle + 1
+                    } else {
+                        high = middle
+                    }
                 }
-            }
-            var index = low
-            while index < blocks.count, blocks[index][keyPath: keyPath].lowerBound < visible.upperBound {
-                result.insert(index)
-                index += 1
+                var index = low
+                while index < blocks.count, blocks[index][keyPath: keyPath].lowerBound < visible.upperBound {
+                    result.insert(index)
+                    index += 1
+                }
             }
         }
         return result
