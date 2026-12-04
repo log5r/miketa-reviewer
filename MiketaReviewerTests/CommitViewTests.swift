@@ -132,6 +132,33 @@ struct CommitViewTests {
         #expect(!commit.control(commit.subjectField, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:))))
     }
 
+    /// 入力欄は中身の高さだけを取り、残りは一覧に回る。区切りは横の線のまま。
+    /// アプリのウィンドウでは、区切りの高さを決めていないと一覧の高さが 0 になった（`ChangesNavigatorUITests` で判明。
+    /// このテストの単独のウィンドウでは再現しないので、崩れの再発は UI テストで確かめる）
+    @Test func commitAreaTakesOnlyItsContentHeight() throws {
+        let (controller, folder) = try makeNavigator()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: 160, height: 600))
+        let mapping = try #require(RepositoryPathMapping(workspaceRoot: folder, workTree: folder))
+        // 空の一覧を出してから、変更のある一覧に入れ替える（UI テストで一覧が潰れたときと同じ順）
+        controller.apply(.list(ChangeList(status: RepositoryStatus(branch: BranchStatus(head: .branch("main"), commit: nil), entries: []), mapping: mapping), refreshFailed: false))
+        controller.view.layoutSubtreeIfNeeded()
+        let entry = StatusEntry.untracked(RepoPath("a.txt"))
+        controller.apply(.list(ChangeList(status: RepositoryStatus(branch: BranchStatus(head: .branch("main"), commit: nil), entries: [entry]), mapping: mapping), refreshFailed: false))
+        controller.view.layoutSubtreeIfNeeded()
+
+        let commitView = controller.commitController.view
+        #expect(commitView.frame.height < 250, "commit area: \(commitView.frame)")
+        let scrollView = try #require(controller.outlineView.enclosingScrollView)
+        #expect(scrollView.frame.height > 300, "list: \(scrollView.frame)")
+        let separator = try #require(commitView.subviews.first { ($0 as? NSBox)?.boxType == .separator })
+        #expect(separator.frame.width > separator.frame.height)
+    }
+
     // MARK: - 文言
 
     /// コミットできない理由ごとに違うヘルプタグ。進捗の行はプッシュの段階と割合を出す

@@ -258,6 +258,9 @@ final class CommitViewController: NSViewController {
             separator.topAnchor.constraint(equalTo: panel.topAnchor),
             separator.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+            // 区切りは高さを決めておく。決めないと、上の一覧（高さの下限がない）との間の余りを区切りが受け取って縦に伸び、
+            // 縦の線として描かれ、一覧の高さが 0 になった（ナビゲータの幅が狭いとき。`ChangesNavigatorUITests` で判明）
+            separator.heightAnchor.constraint(equalToConstant: 1),
             stack.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 8),
             stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 10),
             stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -10),
