@@ -32,9 +32,21 @@ nonisolated enum DiffPresentation {
     static func background(for kind: LineKind, increasedContrast: Bool) -> NSColor? {
         let alpha = backgroundAlpha(increasedContrast: increasedContrast)
         return switch kind {
-        case .added: NSColor.systemGreen.withAlphaComponent(alpha)
-        case .removed: NSColor.systemRed.withAlphaComponent(alpha)
+        case .added: translucent(.systemGreen, alpha: alpha)
+        case .removed: translucent(.systemRed, alpha: alpha)
         case .context, .filler: nil
+        }
+    }
+
+    /// セマンティックカラーを半透明にする。外観ごとに解決し直す。
+    /// `withAlphaComponent(_:)` は、呼んだときの外観で色を固定する（ダークに切り替えてもライトの色のまま。実機、macOS 27.0.1）
+    static func translucent(_ color: NSColor, alpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            var resolved = color
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.withAlphaComponent(alpha)
+            }
+            return resolved
         }
     }
 
@@ -47,8 +59,8 @@ nonisolated enum DiffPresentation {
     static func inlineChangeBackground(for kind: LineKind, increasedContrast: Bool) -> NSColor? {
         let alpha = inlineChangeAlpha(increasedContrast: increasedContrast)
         return switch kind {
-        case .added: NSColor.systemGreen.withAlphaComponent(alpha)
-        case .removed: NSColor.systemRed.withAlphaComponent(alpha)
+        case .added: translucent(.systemGreen, alpha: alpha)
+        case .removed: translucent(.systemRed, alpha: alpha)
         case .context, .filler: nil
         }
     }
@@ -63,7 +75,7 @@ nonisolated enum DiffPresentation {
     }
 
     /// 見出しと折りたたみの行の背景
-    static var headerBackground: NSColor { .quaternaryLabelColor.withAlphaComponent(0.5) }
+    static var headerBackground: NSColor { translucent(.quaternaryLabelColor, alpha: 0.5) }
 
     /// 詰め行の斜線の色
     static var fillerStroke: NSColor { .separatorColor }

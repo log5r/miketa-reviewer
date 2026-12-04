@@ -92,7 +92,7 @@ final class FileTreeStateRestorationTests {
 
     /// 展開と折りたたみは、閉じるのを待たずに購読が状態に写す（設計書 7.2）。購読の配送を `waitForSubscribedState` で待ち、
     /// 実時間では待たない
-    @Test(.timeLimit(.minutes(1))) func expandingAndCollapsingIsSavedAndRestored() async throws {
+    @Test(.timeLimit(.minutes(5))) func expandingAndCollapsingIsSavedAndRestored() async throws {
         let folder = try makeFolder(["A/B/c.txt", "D/e.txt"])
         let first = try await openWindow(folder)
         let tree = first.session.fileTree

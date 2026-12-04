@@ -49,13 +49,13 @@ nonisolated enum SourceControlPresentation {
         state.branchDisplayName ?? ""
     }
 
-    /// ピッカーの読み上げのラベル（「ブランチ: main」）
-    static func pickerAccessibilityLabel(for state: RepositoryState) -> String {
-        guard let name = state.branchDisplayName else { return branchPicker }
+    /// ピッカーの読み上げの値（ブランチ名）。ラベルはツールバーの項目の名前（「ブランチ」）になる。読み込んでいなければ nil
+    static func pickerAccessibilityValue(for state: RepositoryState) -> String? {
+        guard let name = state.branchDisplayName else { return nil }
         if case .loaded(let snapshot) = state, snapshot.status.branch.head == .detached {
-            return String(localized: "Branch: detached HEAD at \(name)", comment: "Accessibility label of the branch picker when HEAD is detached. The argument is a short commit hash")
+            return String(localized: "detached HEAD at \(name)", comment: "Accessibility value of the branch picker when HEAD is detached. Read after the label “Branch”. The argument is a short commit hash")
         }
-        return String(localized: "Branch: \(name)", comment: "Accessibility label of the branch picker. The argument is the current branch name")
+        return name
     }
 
     /// detached HEAD の項目（無効の項目としてメニューの先頭に出す）
@@ -85,16 +85,14 @@ nonisolated enum SourceControlPresentation {
         count.map { $0.formatted() } ?? ""
     }
 
-    /// プルのボタンの読み上げのラベル
-    static func pullAccessibilityLabel(behind: Int?) -> String {
-        guard let behind else { return pull }
-        return String(localized: "Pull, \(behind) commits to pull", comment: "Accessibility label of the Pull toolbar button. The argument is the number of commits the branch is behind its upstream")
+    /// プルのボタンの読み上げの値（behind の数）。ラベルはツールバーの項目の名前（「プル」）になる。数がなければ nil
+    static func pullAccessibilityValue(behind: Int?) -> String? {
+        behind.map { String(localized: "\($0) commits to pull", comment: "Accessibility value of the Pull toolbar button, read after the label “Pull”. The argument is the number of commits the branch is behind its upstream") }
     }
 
-    /// プッシュのボタンの読み上げのラベル
-    static func pushAccessibilityLabel(ahead: Int?) -> String {
-        guard let ahead else { return push }
-        return String(localized: "Push, \(ahead) commits to push", comment: "Accessibility label of the Push toolbar button. The argument is the number of commits the branch is ahead of its upstream")
+    /// プッシュのボタンの読み上げの値（ahead の数）。ラベルはツールバーの項目の名前（「プッシュ」）になる。数がなければ nil
+    static func pushAccessibilityValue(ahead: Int?) -> String? {
+        ahead.map { String(localized: "\($0) commits to push", comment: "Accessibility value of the Push toolbar button, read after the label “Push”. The argument is the number of commits the branch is ahead of its upstream") }
     }
 
     // MARK: - ヘルプタグ

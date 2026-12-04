@@ -370,7 +370,7 @@ private struct RecordingHighlighter: SyntaxHighlighting {
 /// 条件が満たされるまで譲りながら待つ（上限 5 秒）
 @MainActor
 private func waitUntil(_ condition: () async -> Bool) async {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
     while !(await condition()), ContinuousClock.now < deadline {
         try? await Task.sleep(for: .milliseconds(5))
     }

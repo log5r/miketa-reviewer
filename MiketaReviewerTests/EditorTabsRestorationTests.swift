@@ -121,7 +121,7 @@ final class EditorTabsRestorationTests {
 
     /// 開く・選ぶ・固定にする・閉じるは、閉じるのを待たずに購読が状態に写す（設計書 7.2）。
     /// 購読の配送を `waitForSubscribedState` で待ち、実時間では待たない。閉じるときの `recordCurrentState()` は通さない
-    @Test(.timeLimit(.minutes(1))) func tabChangesAreRecordedByTheSubscription() async throws {
+    @Test(.timeLimit(.minutes(5))) func tabChangesAreRecordedByTheSubscription() async throws {
         let folder = try makeFolder(["a.txt": "a", "b.txt": "b"])
         let controller = try await openWindow(folder)
         let documents = controller.session.documents

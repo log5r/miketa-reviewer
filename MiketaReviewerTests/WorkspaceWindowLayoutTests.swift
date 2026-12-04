@@ -160,10 +160,8 @@ final class WorkspaceWindowLayoutTests {
         #expect(toolbar === controller.toolbar.toolbar)
         #expect(toolbar.delegate === controller.toolbar)
         #expect(window.toolbarStyle == .unified)
-        // 状態の表示（制限モード）は並びに入っているが、信頼済みのウィンドウでは隠れている
-        #expect(toolbar.items.map(\.itemIdentifier) == [
-            .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, WorkspaceToolbar.restrictedModeItemIdentifier,
-        ])
+        // 差分の表示と状態の表示（Git の項目、制限モード）は並びに入っている。見せるかどうかは状態で決まる
+        #expect(toolbar.items.map(\.itemIdentifier) == controller.toolbar.itemIdentifiers)
 
         // サイドバーの切り替えは、表示メニューの項目と同じセレクタをレスポンダチェーンへ送る
         let toggle = try #require(toolbar.items.first { $0.itemIdentifier == .toggleSidebar })
@@ -276,6 +274,21 @@ final class WorkspaceWindowLayoutTests {
         #expect(navigator.switcher?.segmentCount == 2)
         #expect(navigator.selectedContentViewController is FileNavigatorViewController)
         #expect(navigator.selectedContentViewController?.view.isDescendant(of: navigator.view) == true)
+    }
+
+    /// ウィンドウを開いたときのフォーカスはツリーに置く（G24）。切り替えは左上にあるので、指定しないと AppKit が
+    /// 切り替えにフォーカスを置く（UI テストで見つけた）。画面に出さないので、出す前に呼ばれる `viewWillAppear` を直接呼ぶ
+    @Test func windowOpensWithFocusInSelectedNavigator() throws {
+        defer { closeAll() }
+        let controller = try makeWindowController()
+        let window = try #require(controller.window)
+        let navigator = controller.splitViewController.navigatorViewController
+        _ = navigator.view
+        let tree = try #require(navigator.fileNavigator?.outlineView)
+
+        #expect(navigator.preferredFirstResponder === tree)
+        navigator.viewWillAppear()
+        #expect(window.initialFirstResponder === tree)
     }
 
     @Test func switcherAppearsWithTwoOrMoreNavigators() throws {

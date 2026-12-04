@@ -87,7 +87,7 @@ AI エージェントがコードを書き、人間がそれをレビューす�
 | ターゲット構成 | 単一のアプリターゲット。ビルド対象は macOS のみ |
 | `SUPPORTED_PLATFORMS` | `macosx` |
 | `SDKROOT` | `macosx` |
-| デプロイメントターゲット | macOS 27.2 |
+| デプロイメントターゲット | macOS 27.0 |
 | `ENABLE_APP_SANDBOX` | `NO` |
 | `ENABLE_HARDENED_RUNTIME` | `YES`（評価値は Release で `YES`。Debug では SwiftUI プレビューが有効な間 `NO` と評価される） |
 | `SWIFT_DEFAULT_ACTOR_ISOLATION` | `MainActor` |
@@ -100,6 +100,7 @@ AI エージェントがコードを書き、人間がそれをレビューす�
 - ビルド対象を macOS のみにした（`SUPPORTED_PLATFORMS = macosx`、`SDKROOT = macosx`）。`TARGETED_DEVICE_FAMILY` と iOS 用の Info.plist キー（`INFOPLIST_KEY_UI…`）は削除した。
 - App Sandbox を外し（`ENABLE_APP_SANDBOX = NO`）、公証に必要な Hardened Runtime を有効にした（`ENABLE_HARDENED_RUNTIME = YES`）。Hardened Runtime に追加の例外（entitlement）は要らない（10.8）。サンドボックス内でユーザーが選んだファイルへのアクセス権の設定（`ENABLE_USER_SELECTED_FILES`）は不要になったので削除した。
 - README を macOS 用のエディタとしての説明に更新した。
+- デプロイメントターゲットを macOS 27.2 から 27.0 に下げた（2026-12-05）。macOS 27.1 と 27.2 で増えた API は使っていない。CI のランナーと開発機の macOS（27.0.1）が 27.2 より古く、アプリとアプリのテストを起動できなかったためである。SDK とビルドに使う Xcode は 27.2 のままにする。
 
 残っている作業:
 

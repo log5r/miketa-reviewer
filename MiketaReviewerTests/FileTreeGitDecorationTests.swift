@@ -62,6 +62,7 @@ struct FileTreeGitDecorationTests {
 
         cell.updateGitDecoration(.none)
         #expect(element.accessibilityLabel() == nil)
+        #expect(element.accessibilityValue() as? String == "a.txt")
         #expect(cell.gitDecoration == .none)
     }
 

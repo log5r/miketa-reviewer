@@ -6,7 +6,8 @@ nonisolated struct SourceControlToolbarState: Equatable {
     /// ボタンの項目
     struct Button: Equatable {
         var title: String
-        var accessibilityLabel: String
+        /// 読み上げの値（ブランチ名、数）。ラベルはツールバーが項目の名前で置き換えるので、値で伝える（設計書 2.3）
+        var accessibilityValue: String?
         var help: String
         var isEnabled: Bool
     }
@@ -27,10 +28,10 @@ nonisolated struct SourceControlToolbarState: Equatable {
         func blocker(_ command: SourceControlCommand) -> SourceControlBlocker? {
             remote.blocker(for: command) ?? (isBusy ? .busy : nil)
         }
-        func button(_ command: SourceControlCommand, title: String, label: String) -> Button {
+        func button(_ command: SourceControlCommand, title: String, value: String?) -> Button {
             let blocker = blocker(command)
             return Button(
-                title: title, accessibilityLabel: label,
+                title: title, accessibilityValue: value,
                 help: SourceControlPresentation.help(for: command, blocker: blocker), isEnabled: blocker == nil
             )
         }
@@ -40,11 +41,11 @@ nonisolated struct SourceControlToolbarState: Equatable {
             isVisible: isVisible,
             branch: button(
                 .switchBranch, title: SourceControlPresentation.pickerTitle(for: repository),
-                label: SourceControlPresentation.pickerAccessibilityLabel(for: repository)
+                value: SourceControlPresentation.pickerAccessibilityValue(for: repository)
             ),
-            fetch: button(.fetch, title: "", label: SourceControlPresentation.fetch),
-            pull: button(.pull, title: SourceControlPresentation.countTitle(behind), label: SourceControlPresentation.pullAccessibilityLabel(behind: behind)),
-            push: button(.push, title: SourceControlPresentation.countTitle(ahead), label: SourceControlPresentation.pushAccessibilityLabel(ahead: ahead)),
+            fetch: button(.fetch, title: "", value: nil),
+            pull: button(.pull, title: SourceControlPresentation.countTitle(behind), value: SourceControlPresentation.pullAccessibilityValue(behind: behind)),
+            push: button(.push, title: SourceControlPresentation.countTitle(ahead), value: SourceControlPresentation.pushAccessibilityValue(ahead: ahead)),
             activity: isVisible ? SourceControlPresentation.status(for: remote.activity) : nil
         )
     }
@@ -157,7 +158,7 @@ extension WorkspaceToolbar {
     private static func apply(_ button: SourceControlToolbarState.Button, to control: NSControl, item: NSToolbarItem) {
         control.isEnabled = button.isEnabled
         control.toolTip = button.help
-        control.setAccessibilityLabel(button.accessibilityLabel)
+        control.setAccessibilityValue(button.accessibilityValue)
         control.setAccessibilityHelp(button.help)
         item.toolTip = button.help
     }
@@ -183,6 +184,7 @@ extension WorkspaceToolbar {
         popUp.imagePosition = .imageLeading
         (popUp.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
         popUp.menu?.delegate = branchMenuDelegate
+        popUp.setAccessibilityLabel(SourceControlPresentation.branchPicker)
         popUp.setAccessibilityIdentifier(SourceControlIdentifier.branchPicker)
         Self.setPickerTitle(sourceControlState?.branch.title ?? "", of: popUp)
 

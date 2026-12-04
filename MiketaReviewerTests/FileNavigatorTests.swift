@@ -219,7 +219,8 @@ final class FileNavigatorTests {
     @Test func arrowKeySelectionRequestsPreviewAfterKeyIsReleased() async throws {
         defer { tearDown() }
         let fixture = try await makeFixture(["a.txt", "b.txt", "c.txt"])
-        fixture.controller.settling = KeyboardSelectionSettling(releaseDelay: .milliseconds(20), keyUpTimeout: .seconds(5))
+        // 離したことの代わりの時間切れ（keyUpTimeout）では出ないように、長くしておく
+        fixture.controller.settling = KeyboardSelectionSettling(releaseDelay: .milliseconds(20), keyUpTimeout: .seconds(60))
         fixture.window.makeFirstResponder(fixture.outlineView)
         fixture.select(["a.txt"])
 
@@ -230,6 +231,7 @@ final class FileNavigatorTests {
         #expect(fixture.openHandler.requests.isEmpty)
 
         fixture.controller.handleMonitoredKeyEvent(KeyEvents.downArrow(.keyUp, window: fixture.window))
+        // 並行するテストでメインアクターが混むと、20 ミリ秒後の要求が届くまで秒単位でかかることがある（CI で 2 秒を超えた）
         try await waitUntil { !fixture.openHandler.requests.isEmpty }
         #expect(fixture.openHandler.requests == [Self.preview("b.txt")])
     }

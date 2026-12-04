@@ -347,9 +347,10 @@ struct CodeEditorLayoutTests {
     }
 }
 
-/// 条件が満たされるまで待つ（設定の変化は `Observations` で非同期に届く）
+/// 条件が満たされるまで待つ（設定の変化は `Observations` で非同期に届く）。
+/// 既定の 10 秒は、CI で並行するテストがメインアクターを混ませても間に合う長さ（満たされれば、すぐに返る）
 @MainActor
-func waitUntil(timeout: Duration = .seconds(2), _ condition: () -> Bool) async throws {
+func waitUntil(timeout: Duration = .seconds(10), _ condition: () -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: timeout)
     while !condition() {
         guard ContinuousClock.now < deadline else {

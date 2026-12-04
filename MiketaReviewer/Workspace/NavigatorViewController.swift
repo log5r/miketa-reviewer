@@ -110,13 +110,27 @@ final class NavigatorViewController: NSViewController {
     func showNavigator(_ id: NavigatorID) {
         loadViewIfNeeded()
         selectedNavigatorID = id
-        guard selectedNavigatorID == id, let content = selectedContentViewController else { return }
-        let responder: NSView = switch content {
+        guard selectedNavigatorID == id, let responder = preferredFirstResponder else { return }
+        view.window?.makeFirstResponder(responder)
+    }
+
+    /// 選んでいるナビゲータでフォーカスを置くビュー（ファイルならツリー）。中身を作る前は nil
+    var preferredFirstResponder: NSView? {
+        guard let content = selectedContentViewController else { return nil }
+        return switch content {
         case let changes as ChangesNavigatorViewController: changes.preferredFirstResponder
         case let files as FileNavigatorViewController: files.outlineView
         default: content.view
         }
-        view.window?.makeFirstResponder(responder)
+    }
+
+    /// ウィンドウを開いたときのフォーカスは、選んでいるナビゲータの中身に置く（復元でも同じ。計画 1 の G24）。
+    /// 指定しないと、AppKit がキービューの順の最初（左上の切り替え）にフォーカスを置く（UI テストで見つけた）
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        if let window = view.window, let responder = preferredFirstResponder {
+            window.initialFirstResponder = responder
+        }
     }
 
     /// ファイルのナビゲータを選んで表示し、返す（ウィンドウの段で受けた新規作成。T14、設計書 2.5）

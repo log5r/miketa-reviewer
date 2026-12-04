@@ -260,12 +260,13 @@ final class DiffTabUITests: XCTestCase {
         let confirm = window.sheets.buttons.element(identifiedBy: Identifier.confirmDiscard)
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         // 確認の前は変わっていない
-        XCTAssertTrue(try String(contentsOf: a, encoding: .utf8).contains("changed 3"))
+        XCTAssertTrue(try String(contentsOf: a, encoding: .utf8).contains("changed 3\n"))
         confirm.click()
 
+        // 「changed 3」は「changed 35」にも含まれるので、行の終わりまで比べる
         XCTAssertTrue(wait {
             let text = (try? String(contentsOf: a, encoding: .utf8)) ?? ""
-            return text.contains("line 3\n") && !text.contains("changed 3") && text.contains("changed 35")
+            return text.contains("line 3\n") && !text.contains("changed 3\n") && text.contains("changed 35\n")
         })
     }
 }

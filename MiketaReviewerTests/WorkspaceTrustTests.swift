@@ -448,7 +448,8 @@ final class WorkspaceTrustTests {
     @Test func fileMenuHasRevokeCommandAfterTrustCommand() throws {
         let fileMenu = try #require(MainMenuBuilder(appName: "MiketaReviewer").build().menu.items[1].submenu)
         let trustIndex = try #require(fileMenu.items.firstIndex { $0.action == #selector(WorkspaceWindowController.trustWorkspace(_:)) })
-        let item = try revokeMenuItem()
+        // 同じメニューの中で探す（`revokeMenuItem()` は別に組み立てたメニューの項目を返す）
+        let item = try #require(fileMenu.items.first { $0.action == #selector(WorkspaceWindowController.revokeWorkspaceTrust(_:)) })
         #expect(fileMenu.items[trustIndex + 1] === item)
         #expect(item.title == String(localized: "Revoke Folder Trust…"))
         #expect(item.keyEquivalent.isEmpty)
