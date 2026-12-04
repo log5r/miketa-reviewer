@@ -378,6 +378,9 @@ struct MainMenuBuilder {
     /// リポジトリの作成の受け手はワークスペースのウィンドウ。ステージなどにキー等価は付けない
     private func makeSourceControlMenu() -> NSMenu {
         let menu = NSMenu(title: SourceControlStrings.menuTitle)
+        // コミットのキーは入力欄の ⌘↩ なので、この項目にはキー等価を付けない（計画 2 の G21）
+        menu.addItem(title: SourceControlStrings.commit, action: #selector(WorkspaceWindowController.showCommitMessage(_:)))
+        menu.addItem(.separator())
         menu.addItem(title: SourceControlStrings.stage, action: #selector(ChangesNavigatorViewController.stageSelectedChanges(_:)))
         menu.addItem(title: SourceControlStrings.unstage, action: #selector(ChangesNavigatorViewController.unstageSelectedChanges(_:)))
         menu.addItem(title: SourceControlStrings.discard, action: #selector(ChangesNavigatorViewController.discardSelectedChanges(_:)))

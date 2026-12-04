@@ -8,6 +8,10 @@ enum SourceControlStrings {
         String(localized: "Source Control", comment: "Menu title of the menu with Git commands")
     }
 
+    static var commit: String {
+        String(localized: "Commit…", comment: "Source Control menu item that shows the Changes navigator and moves the focus to the commit message")
+    }
+
     static var stage: String {
         String(localized: "Stage", comment: "Source Control menu and Changes navigator context menu item that stages the selected files")
     }

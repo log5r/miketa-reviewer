@@ -289,8 +289,52 @@ AppDelegate
 - 破棄の確認（NFR-06。計画 2 の K7、K8）: ウィンドウのシートの `NSAlert` で、「キャンセル」を既定（Return）、「変更を破棄」を破壊的な操作のボタン（既定にしない）にする。説明には、未ステージの変更をステージした内容（なければ最後のコミット）に戻すこと、未追跡のファイルはゴミ箱に移すこと、破棄の前の状態をスナップショットとして記録することを書く。対象に未保存の変更がある開いている文書があれば、その名前を説明に足す。確認を切る設定（SET-05）は T52 で足し、それまでは常に確認する。
 - 操作の失敗は、ウィンドウのシートで知らせる（`ErrorPresenter`）。スナップショットで除外したファイル（大きすぎる、ネストしたリポジトリ）があれば、破棄の後にその旨を知らせる。
 - コンテキストメニューは「ステージ」「アンステージ」「変更を破棄…」、区切り、「Finder に表示」。「Finder に表示」はファイルのナビゲータと同じセレクタ（`showInFinder(_:)`）なので、ファイルメニューの項目（⌥⌘R）も一覧で働く。削除したファイルとワークスペースの外のファイルは対象にしない。
-- 「ソース管理」のメニュー（L6。Xcode の「Integrate」に当たる）は「表示」と「ウインドウ」の間に置く。項目は「ステージ」「アンステージ」「変更を破棄…」、区切り、「Git リポジトリを作成」。受け手は、ステージなどが「変更」ナビゲータ（一覧にフォーカスがあるとき）か差分のタブ（差分の表にフォーカスがあるとき。選んだ行に対して働く。T46）、リポジトリの作成がワークスペースのウィンドウである。ステージなどにキー等価は付けない（Xcode にも既定のキーがなく、⌘⌫ などはテキスト編集の標準のキーと重なるため）。後続のタスク（T47〜T49）は、コミット、ブランチ、リモート、進行中の操作の項目をこのメニューに足す。
+- 「ソース管理」のメニュー（L6。Xcode の「Integrate」に当たる）は「表示」と「ウインドウ」の間に置く。項目は「ステージ」「アンステージ」「変更を破棄…」、区切り、「Git リポジトリを作成」（T47 で先頭に「コミット…」と区切りを足した。下の「コミットの入力欄」）。受け手は、ステージなどが「変更」ナビゲータ（一覧にフォーカスがあるとき）か差分のタブ（差分の表にフォーカスがあるとき。選んだ行に対して働く。T46）、リポジトリの作成がワークスペースのウィンドウである。ステージなどにキー等価は付けない（Xcode にも既定のキーがなく、⌘⌫ などはテキスト編集の標準のキーと重なるため）。後続のタスク（T47〜T49）は、コミット、ブランチ、リモート、進行中の操作の項目をこのメニューに足す。
 - 一覧から差分を開く操作は T43、コミットの入力欄は T47 で足す。
+
+コミットの入力欄（T47。仕様 GIT-04、GIT-06、GIT-08、NFR-08、NFR-09。計画 2 の 8.1 の G21、K11、K12、8.4 の H5）:
+
+- 「変更」ナビゲータの下部（一覧と読み直しの失敗の 1 行の下）に、区切り線を挟んで置く。読み込み済みのときだけ出し（変更がなくても出す。amend に使う）、状態ごとの表示（制限モードなど）では隠す。並びは上から、件名の `NSTextField`（1 行。プレースホルダは「件名」）、本文の `NSTextView`（`NSScrollView` に入れ、3 行ほどの高さ。プレースホルダは「説明」）、「Amend」と「Sign-off」のチェックボックス、進捗の表示とコミットのボタンの行である。コミットのボタンは `NSComboButton`（`.split`）で、主の操作が「コミット」、メニューに「コミットしてプッシュ」を置く（GitHub Desktop と VS Code に倣い、2 つのボタンを並べるには幅が足りないため）。
+- 件名の欄の Return は本文の欄へ移る。本文の欄の Return は改行で、Tab と ⇧Tab は前後の部品へ移る（フィールドエディタと同じ）。どちらの欄でも ⌘↩ でコミットする（GIT-04）。⌘↩ は入力欄をまとめたビューの `performKeyEquivalent(with:)` で受け、最初の応答者がそのビューの中の文字の入力（件名のフィールドエディタか本文）のときだけ働く。入力中の文字（IME の変換中の `hasMarkedText()`）があれば何もしない（確定前の文字でコミットしない）。本文は書式なしで、引用符とダッシュの自動置換を切り、スペルチェックは入れる（Xcode のコミットの欄と同じ）。
+- コミットの可否（`CommitComposer.blocker`）: 信頼済みで読み込み済みで、コミットとプッシュの最中でなく、ナビゲータのほかの操作（ステージなど）が動いていないこと。そのうえで、件名が空（空白だけを含む）なら不可、競合が残っていれば不可（git が断るため）、ステージしたものがなければ不可。ただし amend（メッセージだけを直せる）とマージの続行（変化のないマージコミットを作れる。K12）では、ステージしたものがなくてもよい。不可の理由はボタンのヘルプタグに出す。
+- メッセージ（`CommitMessage.compose`）: 件名の前後の空白と改行を除き、本文の前の空行と末尾の空白を除いて、空行で区切ってつなぎ、末尾に改行を 1 つ付ける。本文が空なら件名と改行だけにする。分けるとき（`CommitMessage.split`。amend とマージのメッセージを欄に入れる）は、最初の行を件名、その後の空行を除いた残りを本文にする。最初の段落が複数行のメッセージは、つなぎ直すと 1 行目の後に空行が入る（git の慣習に合わないメッセージなので受け入れる）。
+- amend: チェックボックスを入れたときに欄が両方とも空なら、HEAD のメッセージ（`headCommitMessage()`）を入れる。何か書いてあれば書いたものを残す。外したときに、欄が入れたメッセージのままなら空に戻す。HEAD がない（最初のコミットの前）ときは入れられない。
+- sign-off: チェックボックスの値をそのまま `CommitRequest.signOff` に渡す。コミットの後も残す（ウィンドウの間の好み）。
+- マージの続行（K12）: 状態の進行中の操作が `.merge` になり、欄が両方とも空なら、`mergeMessage()` を欄に入れる。1 回のマージで 1 回だけ入れる（消した後にまた入れない）。マージが終われば次のマージでまた入れる。
+- コミットの後: 成功したら欄を空にし、amend を外す。失敗したら欄を残す。失敗はシートで知らせ、git の出力を「詳細を表示」で確かめられる（9 章。フックの失敗の出力は標準エラーに入る）。
+- コミットしてプッシュ（GIT-04、GIT-06。K11）: コミットの前にプッシュ先を決める（`PushDestination.resolve(branch:remotes:)`）。上流があれば、上流の名前（`origin/main`）をリモートの一覧と照らして、最も長く一致するリモートの名前とその後のブランチ名に分ける（リモートの名前に `/` を含みうるため）。上流がない（または上流のリモートが一覧にない）ときは K11 のとおり、リモートが 1 つならそれ、`origin` があれば `origin` に、上流を設定して（`setsUpstream`）同じ名前のブランチへプッシュする。どちらでもなければリモートを選ぶシートを出す（`NSAlert` にポップアップを付けたもの。キャンセルしたら何もしない）。リモートがない、または detached HEAD なら、コミットせずに理由を知らせる。プッシュ先が決まってからコミットし、成功したときだけプッシュする。プッシュの途中はボタンの左に進捗（回る印と git の進捗の行）と「キャンセル」を出し、キャンセルしたらプッシュだけを止める（コミットは残る）。プッシュの失敗は、コミットはできたことを題に入れて知らせる。強制プッシュ（non-fast-forward のときの force-with-lease）、認証の失敗の対処の詳しい案内、ツールバーの進捗は T48 で足す（計画 2 の 8.4 の H5）。
+- 「ソース管理」のメニューの「コミット…」（キー等価なし。G21）は、「変更」ナビゲータを出して件名の欄にフォーカスを移す。受け手はワークスペースのウィンドウで、信頼済みで読み込み済みのときだけ有効にする。メニューの並びは「コミット…」、区切り、「ステージ」「アンステージ」「変更を破棄…」、区切り、「Git リポジトリを作成」。
+- 書きかけのメッセージ、amend、sign-off は、ウィンドウを閉じるまでメモリに持つだけで、状態として保存しない（仕様 WS-05 の範囲にない。計画 2 の T47 の注意点）。
+- 読み上げ（NFR-09）: 件名と本文の欄、チェックボックス、ボタンに、見えている名前と同じラベルを付ける。進捗の行はプッシュ中の段階を読み上げの値にする。
+
+```swift
+public enum CommitMessage {                                   // WorkspaceKit
+    public static func compose(subject: String, body: String) -> String
+    public static func split(_ message: String) -> (subject: String, body: String)
+}
+public enum CommitBlocker: Sendable, Hashable { case unavailable, emptySubject, nothingStaged, unresolvedConflicts }
+public enum PushDestination: Sendable, Hashable {
+    case request(PushRequest)        // 上流、または K11 の既定のリモート
+    case chooseRemote([String])      // 上流がなく、既定のリモートを決められない
+    case noRemote, detachedHead
+    public static func resolve(branch: BranchStatus, remotes: [String]) -> PushDestination
+}
+@MainActor @Observable public final class CommitComposer {     // 「変更」ナビゲータが持つ（ウィンドウと同じ寿命）
+    public enum Activity: Sendable, Equatable { case idle, committing, pushing(RemoteProgress?) }
+    public var subject: String; public var body: String; public var signOff: Bool
+    public private(set) var amend: Bool
+    public private(set) var activity: Activity
+    public var blocker: CommitBlocker? { get }                 // nil ならコミットできる
+    public var canAmend: Bool { get }                          // 読み込み済みで HEAD にコミットがある
+    public func setAmend(_ amend: Bool) async throws
+    public func repositoryDidChange() async                    // マージのメッセージを入れる（K12）
+    public func commit(push: Bool, chooseRemote: @MainActor ([String]) async -> String?) async throws -> CommitOutcome
+}
+public enum CommitOutcome: Sendable, Hashable { case committed(ObjectID), pushed(ObjectID), pushCancelled(ObjectID), cancelled }
+public enum CommitError: Error, Sendable { case cannotPush(PushDestination), pushFailed(commit: ObjectID, underlying: any Error) }
+```
+
+- `commit(push:chooseRemote:)` は、`blocker` が nil でなければ `RepositoryError.notAvailable` を投げる。プッシュするなら、リモートを読んでプッシュ先を決め（選ぶシートでキャンセルしたら `.cancelled` を返して何もしない。リモートがない、detached HEAD は `CommitError.cannotPush` を投げる）、コミットし、プッシュのストリームを読み終えるまで `activity` を `.pushing` にする。呼んだ Task をキャンセルするとプッシュの消費をやめ（git が止まる。5.1）、`.pushCancelled` を返す。プッシュの失敗は `CommitError.pushFailed` で包む（コミットは成功している）。
 
 設定ウィンドウの組み立て（T21。仕様 SET-01〜SET-03、ED-08、NFR-08。アプリターゲットの `MiketaReviewer/Settings/`）:
 
@@ -3036,6 +3080,7 @@ struct SyntaxTheme {
 
 - エラーはモジュールごとの enum（`ProcessError`、`GitError`、`AgentError`、`WorkspaceError` など）にする。公開 API は型を付けない `throws` にし、投げるのはそのモジュールのエラーか `CancellationError` に限る。キャンセルはエラーとして表示しない。
 - `GitError.commandFailed` は、`CommandRecord`（引数、終了コード、出力）を持つ。UI のアラートには「詳細を表示」を付け、git の出力をそのまま確認できるようにする（GIT-08）。
+  - 形（T47）: `ErrorPresenter.Content` に詳細の文字（`details`）を持たせ、`GitError` の `commandFailed`、`processFailed`、`remoteFailed` の記録から作る。中身は、実行したコマンド（実行ファイルと引数）、終了コード（シグナルで終わった、終わる前に止めたときはその旨）、標準エラー、標準出力の順で、切り詰めた出力にはその旨を添える。アラートの説明には標準エラーの最後の数行（空行を除いて 5 行まで）を出し、全体はアラートの付属のビュー（`NSAlert.accessoryView`）の「詳細を表示」（`.pushDisclosure` のボタン）で開く等幅の文字の欄（選択とコピーができ、編集はできない）に出す。開閉したら `NSAlert.layout()` で配置し直す。
 - パッケージは、ユーザーに見せる文字列を持たない。エラーを文言にするのはアプリの `ErrorPresenter` である。
 - ログは `os.Logger` で書く。サブシステムは `Bundle.main.bundleIdentifier`、カテゴリはモジュール名と領域にする（例: `GitCLI.exec`、`AgentClaudeCode.codec`、`WorkspaceKit.fs`）。パス、プロンプト、ファイルの内容は既定の private のまま記録し、`.public` にしない。
 - 利用状況やクラッシュの情報は送信しない（NFR-13）。アプリはサンドボックスの外で動くので、entitlements では通信を制限できない。代わりに、アプリのユニットテスト（`PrivacyTests`）が、製品のコード（アプリと、アプリにリンクするパッケージ）にネットワークへ出る API（`URLSession`、Network.framework、ソケットなど）と解析・クラッシュ報告の SDK がないこと、2 つの `Package.resolved` の依存が仕様 7.8 で決めたものだけであることを、ソースの文字列で確かめる。git とエージェントの CLI の通信は、利用者の操作で実行する子プロセスのものなので対象にしない。ネットワークへ出る経路（Sparkle の更新の確認など）を足すときは、NFR-13 に照らして確かめ、このテストを直す。文字列は String Catalog（`Localizable.xcstrings`）に置く。開発言語は現在の設定（en）のままとし、日本語を追加する（NFR-10）。

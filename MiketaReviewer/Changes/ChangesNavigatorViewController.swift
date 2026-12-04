@@ -7,7 +7,8 @@ import os
 ///
 /// リポジトリの状態（`RepositoryModel.state`）を購読し、読み込み済みなら変更の一覧（`NSOutlineView`）を、
 /// それ以外なら状態ごとの表示（制限モード、リポジトリでない、git が使えない、読み込み中）を出す。
-/// ステージ、アンステージ、変更の破棄はファイル単位で、レスポンダチェーンで受ける（「ソース管理」のメニューとコンテキストメニュー）
+/// ステージ、アンステージ、変更の破棄はファイル単位で、レスポンダチェーンで受ける（「ソース管理」のメニューとコンテキストメニュー）。
+/// 読み込み済みのときは、下部にコミットの入力欄（`CommitViewController`。T47）を出す
 final class ChangesNavigatorViewController: NSViewController {
     /// UI テストで探すための識別子（NFR-09）
     static let outlineAccessibilityIdentifier = "changes-list"
@@ -27,12 +28,19 @@ final class ChangesNavigatorViewController: NSViewController {
     private let scrollView = NSScrollView()
     private let placeholderView = ChangesPlaceholderView()
     private let footerLabel = NSTextField(labelWithString: "")
+    /// コミットの入力欄（T47）。書きかけのメッセージは、このビューコントローラ（ウィンドウ）の寿命の間だけ持つ
+    let commitController: CommitViewController
+    /// 入力欄を出しているときと隠しているときの、読み直しの失敗の 1 行の下端の制約
+    private var footerAboveCommit: NSLayoutConstraint!
+    private var footerAtBottom: NSLayoutConstraint!
     /// 表示している中身
     private(set) var content: Content = .placeholder(ChangesPresentation.placeholder(for: .unchecked)!)
     private var groupNodes: [GroupNode] = []
     private var observation: Task<Void, Never>?
     /// 実行中の操作（同時に 2 つ始めない）
-    private(set) var operationTask: Task<Void, Never>?
+    private(set) var operationTask: Task<Void, Never>? {
+        didSet { commitController.updateControls() }
+    }
 
     /// ナビゲータに出す中身
     nonisolated enum Content: Equatable, Sendable {
@@ -59,7 +67,10 @@ final class ChangesNavigatorViewController: NSViewController {
         self.commands = commands
         self.prompter = prompter
         locator = WorkspaceFileLocator(session: session)
+        commitController = CommitViewController(composer: CommitComposer(repository: session.repository))
         super.init(nibName: nil, bundle: nil)
+        commitController.canStartOperation = { [weak self] in self?.operationTask == nil && session.isTrusted }
+        addChild(commitController)
     }
 
     @available(*, unavailable)
@@ -113,11 +124,15 @@ final class ChangesNavigatorViewController: NSViewController {
         placeholderView.button.target = self
         placeholderView.button.action = #selector(placeholderButtonPressed(_:))
 
+        let commitView = commitController.view
+        commitView.isHidden = true
         let view = NSView()
-        for subview in [scrollView, footerLabel, placeholderView] as [NSView] {
+        for subview in [scrollView, footerLabel, commitView, placeholderView] as [NSView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        footerAboveCommit = footerLabel.bottomAnchor.constraint(equalTo: commitView.topAnchor, constant: -6)
+        footerAtBottom = footerLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -125,7 +140,10 @@ final class ChangesNavigatorViewController: NSViewController {
             footerLabel.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: 4),
             footerLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             footerLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            footerLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6),
+            footerAtBottom,
+            commitView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            commitView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            commitView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             placeholderView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             placeholderView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             placeholderView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
@@ -151,6 +169,8 @@ final class ChangesNavigatorViewController: NSViewController {
             for await content in Observations({ Self.content(of: repository) }) {
                 guard let self else { return }
                 self.apply(content)
+                // マージが進行中になったら、マージのメッセージを入力欄に入れる（K12）
+                await self.commitController.composer.repositoryDidChange()
             }
         }
     }
@@ -165,6 +185,7 @@ final class ChangesNavigatorViewController: NSViewController {
             outlineView.reloadData()
             scrollView.isHidden = true
             footerLabel.isHidden = true
+            setCommitAreaVisible(false)
             placeholderView.isHidden = false
             placeholderView.configure(placeholder)
         case .list(let list, let refreshFailed):
@@ -175,6 +196,7 @@ final class ChangesNavigatorViewController: NSViewController {
             let rows = IndexSet(groupNodes.flatMap(\.children).filter { selected.contains($0.item.id) }.map { outlineView.row(forItem: $0) }.filter { $0 >= 0 })
             outlineView.selectRowIndexes(rows, byExtendingSelection: false)
             scrollView.isHidden = false
+            setCommitAreaVisible(true)
             footerLabel.isHidden = !refreshFailed
             footerLabel.stringValue = refreshFailed ? ChangesPresentation.refreshFailed : ""
             if list.isEmpty {
@@ -184,6 +206,16 @@ final class ChangesNavigatorViewController: NSViewController {
                 placeholderView.isHidden = true
             }
         }
+    }
+
+    /// コミットの入力欄を出す・隠す。隠すときは、読み直しの失敗の 1 行を下端に付ける（T47）
+    private func setCommitAreaVisible(_ visible: Bool) {
+        let commitView = commitController.view
+        guard commitView.isHidden == visible else { return }
+        commitView.isHidden = !visible
+        footerAtBottom.isActive = !visible
+        footerAboveCommit.isActive = visible
+        commitController.updateControls()
     }
 
     @objc private func placeholderButtonPressed(_ sender: NSButton) {
@@ -230,9 +262,9 @@ final class ChangesNavigatorViewController: NSViewController {
         return selectedItems
     }
 
-    /// 操作を始められるか（信頼済みで読み込み済み、ほかの操作が動いていない）
+    /// 操作を始められるか（信頼済みで読み込み済み、ほかの操作とコミットが動いていない）
     var canOperate: Bool {
-        guard session.isTrusted, operationTask == nil, case .list = content else { return false }
+        guard session.isTrusted, operationTask == nil, commitController.commitTask == nil, case .list = content else { return false }
         return true
     }
 
