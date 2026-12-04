@@ -177,4 +177,8 @@ struct HeldFileContents: FileContentAccessing {
     func stamp(at path: WorkspacePath) async throws -> FileStamp? {
         try await base.stamp(at: path)
     }
+
+    func readSymbolicLink(at path: WorkspacePath) async throws -> Data? {
+        try await base.readSymbolicLink(at: path)
+    }
 }

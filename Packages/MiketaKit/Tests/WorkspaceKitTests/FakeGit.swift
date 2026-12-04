@@ -139,6 +139,8 @@ final class FakeGitClient: GitClient {
         var listCount = 0
         /// `readBlob` が返す内容（T43）。出どころとパスで引く（形は問わない）
         var blobs: [String: Data] = [:]
+        /// 作業ツリーの形（`BlobForm.workingTree`）で読んだときだけ返す内容。ないなら `blobs` を返す
+        var filteredBlobs: [String: Data] = [:]
         /// `readBlob` を呼んだ引数（T43）
         var blobReads: [FakeBlobRead] = []
     }
@@ -226,8 +228,15 @@ final class FakeGitClient: GitClient {
         state.withLock {
             $0.otherCalls += 1
             $0.blobReads.append(FakeBlobRead(source: source, path: path.string, form: form))
-            return $0.blobs[Self.blobKey(source, path.string)]
+            let key = Self.blobKey(source, path.string)
+            if form == .workingTree, let filtered = $0.filteredBlobs[key] { return filtered }
+            return $0.blobs[key]
         }
+    }
+
+    /// 作業ツリーの形で読んだときだけ返す内容（smudge のフィルタを通した内容の代わり）
+    func setFilteredBlob(_ source: BlobSource, _ path: String, _ contents: String) {
+        state.withLock { $0.filteredBlobs[Self.blobKey(source, path)] = Data(contents.utf8) }
     }
 
     /// 以後の `readBlob` が返す内容（T43）。nil で消す

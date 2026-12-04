@@ -130,6 +130,15 @@ struct DiffTabComputerTests {
         #expect(try text(content).newLines.count == 3)
     }
 
+    /// 作業ツリーの実体から作るポインタは、LFS の仕様の形で、内容の SHA-256 と大きさを持つ
+    @Test func lfsPointerOfPayload() throws {
+        let pointer = DiffTabComputer.lfsPointer(of: Data("hello\n".utf8))
+        let parsed = try #require(GitParser.lfsPointer(pointer))
+        #expect(parsed.oid == "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03")
+        #expect(parsed.size == 6)
+        #expect(String(decoding: pointer, as: UTF8.self).hasPrefix("version https://git-lfs.github.com/spec/v1\noid sha256:"))
+    }
+
     @Test func timedOutDiffIsApproximate() async throws {
         let old = (0..<200).map { "line \($0)\n" }.joined()
         let new = (0..<200).map { "line \($0 * 7 % 200)\n" }.joined()
@@ -473,6 +482,70 @@ struct DiffTabSessionTests {
         }
         #expect(error as? RepositoryError == .notAvailable)
         #expect(client.blobReads.isEmpty)
+    }
+
+    /// 旧側が LFS のポインタなら、smudge のフィルタを通さず、作業ツリーの実体もポインタにして比べる（DF-17）
+    @Test func lfsPointersAreComparedWithoutSmudging() async throws {
+        let oldPointer = DiffTabComputer.lfsPointer(of: Data("old payload\n".utf8))
+        client.setStatus(status([tracked("big.bin")]))
+        client.setBlob(.index, "big.bin", String(decoding: oldPointer, as: UTF8.self))
+        client.setFilteredBlob(.index, "big.bin", "old payload\n")
+        files.setFile("big.bin", "new payload\n")
+        let session = try await startTrustedSession()
+
+        let document = session.documents.openDiff(path("big.bin"), comparison: .workingTreeToIndex, presentation: .preview)
+        await session.waitForPendingDiffs()
+
+        let content = try #require(document.diff?.loadedContent)
+        #expect(content.notes == [.lfsPointer])
+        guard case .text(let diff) = content.body else {
+            Issue.record("差分にならない: \(content.body)")
+            return
+        }
+        #expect(diff.oldLines[1] == "oid sha256:" + (GitParser.lfsPointer(oldPointer)?.oid ?? ""))
+        #expect(diff.newLines[1] == "oid sha256:" + (GitParser.lfsPointer(DiffTabComputer.lfsPointer(of: Data("new payload\n".utf8)))?.oid ?? ""))
+        #expect(diff.newLines[2] == "size 12")
+        #expect(!client.blobReads.contains { $0.form == .workingTree })
+        await close(session)
+    }
+
+    /// 内容が変わっていない LFS のファイルは、ポインタが同じなので変更なしになる
+    @Test func unchangedLFSPayloadIsIdentical() async throws {
+        let payload = Data("same payload\n".utf8)
+        client.setStatus(status([tracked("big.bin")]))
+        client.setBlob(.head, "big.bin", String(decoding: DiffTabComputer.lfsPointer(of: payload), as: UTF8.self))
+        files.setFile("big.bin", "same payload\n")
+        let session = try await startTrustedSession()
+
+        let document = session.documents.openDiff(path("big.bin"), comparison: .workingTreeToHead, presentation: .preview)
+        await session.waitForPendingDiffs()
+
+        guard case .identical = document.diff?.loadedContent?.body else {
+            Issue.record("変更なしにならない: \(String(describing: document.diff?.content))")
+            return
+        }
+        await close(session)
+    }
+
+    /// シンボリックリンクは、両側ともリンク先のパスの文字列で比べる。旧側はフィルタを通さない。壊れたリンクも読める
+    @Test func symbolicLinksCompareTargets() async throws {
+        client.setStatus(status([tracked("link", modes: (.symbolicLink, .symbolicLink, .symbolicLink))]))
+        client.setBlob(.index, "link", "old/target")
+        client.setFilteredBlob(.index, "link", "filtered")
+        files.setSymbolicLink("link", to: "new/missing-target")
+        let session = try await startTrustedSession()
+
+        let document = session.documents.openDiff(path("link"), comparison: .workingTreeToIndex, presentation: .preview)
+        await session.waitForPendingDiffs()
+
+        guard case .text(let diff) = document.diff?.loadedContent?.body else {
+            Issue.record("差分にならない: \(String(describing: document.diff?.content))")
+            return
+        }
+        #expect(diff.oldLines == ["old/target"])
+        #expect(diff.newLines == ["new/missing-target"])
+        #expect(!client.blobReads.contains { $0.form == .workingTree })
+        await close(session)
     }
 
     /// 閉じたタブの計算の結果は捨てる

@@ -1,3 +1,4 @@
+import CryptoKit
 import DiffCore
 import Foundation
 import GitKit
@@ -249,6 +250,13 @@ public enum DiffTabComputer {
         guard let original = change.originalPath else { return nil }
         let kind = comparison == .workingTreeToIndex ? change.unstaged : change.staged
         return kind == .renamed ? original : nil
+    }
+
+    /// Git LFS のポインタの内容（LFS の仕様の文書の形: `version`、`oid sha256:`、`size` の 3 行）。作業ツリーの実体から、
+    /// クリーンのフィルタ（`git-lfs`）を実行せずに作る。LFS の保管場所には書かない
+    public static func lfsPointer(of payload: Data) -> Data {
+        let digest = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        return Data("version https://git-lfs.github.com/spec/v1\noid sha256:\(digest)\nsize \(payload.count)\n".utf8)
     }
 
     /// 比べる 2 つのモード

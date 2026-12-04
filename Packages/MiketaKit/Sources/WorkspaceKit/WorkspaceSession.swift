@@ -338,7 +338,11 @@ extension WorkspaceSession: DiffLoading {
         }
     }
 
-    /// 両側の内容を読む。名前変更（`TrackedChange.originalPath`）は旧側を元のパスで読む
+    /// 両側の内容を読む。名前変更（`TrackedChange.originalPath`）は旧側を元のパスで読む。
+    ///
+    /// 作業ツリーと比べるとき、旧側はまず生の blob を読み、Git LFS のポインタかシンボリックリンクでなければ作業ツリーの形で
+    /// 読み直す（`--filters` は smudge のフィルタを通し、LFS の実体を取りに行きうるため）。旧側が LFS のポインタなら、
+    /// 新側（作業ツリーの実体）もポインタの形にして比べる（DF-17。実体は比べない）
     private static func readDiffInput(
         path: WorkspacePath,
         repoPath: RepoPath,
@@ -352,9 +356,19 @@ extension WorkspaceSession: DiffLoading {
         if case .tracked(let change) = entry, let original = DiffTabComputer.renamedFrom(change, comparison: comparison) {
             oldPath = original
         }
-        let old = try await repository.readBlob(comparison.oldSource, path: oldPath, form: comparison.blobForm)
+        let stored = try await repository.readBlob(comparison.oldSource, path: oldPath, form: .stored)
+        let oldIsLFSPointer = stored.flatMap { GitParser.lfsPointer($0) } != nil
+        var oldIsSymbolicLink = false
+        if case .tracked(let change) = entry {
+            oldIsSymbolicLink = DiffTabComputer.modes(of: change, comparison: comparison).0 == .symbolicLink
+        }
+        let old: Data? = if comparison.blobForm == .workingTree, stored != nil, !oldIsLFSPointer, !oldIsSymbolicLink {
+            try await repository.readBlob(comparison.oldSource, path: oldPath, form: .workingTree)
+        } else {
+            stored
+        }
         let new: Data? = if comparison.includesWorkingTree {
-            try await readWorkingTree(path, from: files)
+            try await readWorkingTree(path, from: files, asLFSPointer: oldIsLFSPointer)
         } else {
             try await repository.readBlob(.index, path: repoPath, form: .stored)
         }
@@ -362,11 +376,25 @@ extension WorkspaceSession: DiffLoading {
         return DiffTabComputer.Input(old: old, new: new, entry: entry, comparison: comparison, allowsLargeFile: allowsLargeFile)
     }
 
-    /// 作業ツリーのファイル。ない、通常のファイルでない（ディレクトリ、サブモジュール）なら nil
+    /// 作業ツリーのファイル。シンボリックリンクは、git の blob と同じくリンク先のパスの文字列にする（たどらない）。
+    /// `asLFSPointer` なら、ポインタでない内容（smudge した実体）を LFS のポインタの形にする。
+    /// ない、通常のファイルでない（ディレクトリ、サブモジュール）なら nil
     @concurrent
-    private nonisolated static func readWorkingTree(_ path: WorkspacePath, from files: any FileContentAccessing) async throws -> Data? {
+    private nonisolated static func readWorkingTree(
+        _ path: WorkspacePath,
+        from files: any FileContentAccessing,
+        asLFSPointer: Bool
+    ) async throws -> Data? {
         do {
-            return try await files.readFile(at: path, maxSize: OpenDocuments.defaultMaximumFileSize).data
+            if let link = try await files.readSymbolicLink(at: path) {
+                return link
+            }
+            let data = try await files.readFile(at: path, maxSize: OpenDocuments.defaultMaximumFileSize).data
+            if asLFSPointer, GitParser.lfsPointer(data) == nil {
+                try Task.checkCancellation()
+                return DiffTabComputer.lfsPointer(of: data)
+            }
+            return data
         } catch WorkspaceError.itemNotFound, WorkspaceError.notARegularFile {
             return nil
         }

@@ -362,6 +362,11 @@ final class FakeWorkspaceHost: WorkspaceHost {
         try await fileContents?.stamp(at: path)
     }
 
+    func readSymbolicLink(at path: WorkspacePath) async throws -> Data? {
+        guard let fileContents else { throw WorkspaceError.itemNotFound(path) }
+        return try await fileContents.readSymbolicLink(at: path)
+    }
+
     // MARK: - FileManaging（T14）
 
     /// ファイル操作の記録
