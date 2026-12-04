@@ -98,6 +98,8 @@ public final class RemoteOperations {
         case idle
         /// 種類と、最後に届いた進捗
         case running(RemoteOperationKind, RemoteProgress?)
+        /// ブランチの切り替えか作成の最中。コミットとほかの操作を不可にする（コミットが切り替えの後ろに並ばないように）
+        case changingBranch
     }
 
     public private(set) var activity: Activity = .idle
@@ -339,6 +341,8 @@ public final class RemoteOperations {
     /// ブランチを切り替える。リモートにだけある名前なら、追跡するブランチを作って切り替える（T38）
     public func switchBranch(_ name: String) async throws {
         guard blocker(for: .switchBranch) == nil else { throw RemoteOperationError.busy }
+        activity = .changingBranch
+        defer { activity = .idle }
         try await repository.switchBranch(name)
         await refreshRefs()
     }
@@ -346,6 +350,8 @@ public final class RemoteOperations {
     /// HEAD からブランチを作って切り替える
     public func createBranch(_ name: String) async throws {
         guard blocker(for: .createBranch) == nil else { throw RemoteOperationError.busy }
+        activity = .changingBranch
+        defer { activity = .idle }
         try await repository.createBranch(name, switchingTo: true)
         await refreshRefs()
     }

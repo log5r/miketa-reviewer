@@ -174,7 +174,7 @@ extension WorkspaceWindowController {
 
     /// 実行中のリモート操作を止められるか
     var canCancelRemoteOperation: Bool {
-        session.remote.activity != .idle
+        if case .running = session.remote.activity { true } else { false }
     }
 
     /// メニューの項目の有効・無効。実行できなければ理由をヘルプタグに出す

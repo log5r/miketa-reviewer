@@ -338,10 +338,10 @@ public enum CommitError: Error, Sendable { case cannotPush(PushDestination), pus
 
 ブランチピッカーとリモート操作（T48。仕様 GIT-05〜GIT-08、NFR-08、NFR-09。計画 2 の 8.1 の K11、8.4 の H5、H6）:
 
-- モデルは `WorkspaceKit` の `RemoteOperations`（`@MainActor @Observable`）で、`WorkspaceSession` が `remote` として持つ（`repository` と同じ寿命。`start()` で始め、`close()` で止める）。fetch・pull・push の実行と進捗とキャンセル、ブランチの一覧とリモートの名前の保持、ブランチの切り替えと作成、コマンドの可否を受け持つ。ツールバー、「ソース管理」のメニュー、コミットの入力欄の「コミットしてプッシュ」は、すべてこのモデルを通す（H5 の「同じ流れに揃える」）。同時に走るリモート操作は高々 1 つで、走っている間はほかのリモート操作とブランチの切り替え・作成とコミットを不可にする。
+- モデルは `WorkspaceKit` の `RemoteOperations`（`@MainActor @Observable`）で、`WorkspaceSession` が `remote` として持つ（`repository` と同じ寿命。`start()` で始め、`close()` で止める）。fetch・pull・push の実行と進捗とキャンセル、ブランチの一覧とリモートの名前の保持、ブランチの切り替えと作成、コマンドの可否を受け持つ。ツールバー、「ソース管理」のメニュー、コミットの入力欄の「コミットしてプッシュ」は、すべてこのモデルを通す（H5 の「同じ流れに揃える」）。同時に走るリモート操作は高々 1 つで、走っている間はほかのリモート操作とブランチの切り替え・作成とコミットを不可にする。ブランチの切り替え・作成の間も同じにする（`activity` を `.changingBranch` にする。コミットが切り替えの後ろに並び、利用者が見ていたのと違うブランチにコミットされるのを防ぐ）。
 - ブランチの一覧（`refs`）とリモートの名前（`remotes`）は、リポジトリの状態のブランチの見出し（`BranchStatus`。HEAD、コミット、上流、ahead/behind）が変わったとき、リモート操作の後、ブランチピッカーのメニューを開いたときに読み直す。読み込み済みでなくなったら空にする（`remotes` は nil。まだ読んでいない）。読み直しの失敗は前の値を残して記録だけする（ピッカーの中身が古いだけで、操作のときに git が断る）。
 - コマンドの可否（`blocker(for:)`。nil なら実行できる）: 読み込み済みでなければ `.unavailable`、リモート操作の最中なら `.busy`。fetch はリモートがない（読んだうえで空）なら `.noRemote`。pull は detached なら `.detachedHead`、上流がなければ `.noUpstream`、上流の参照が消えていれば `.upstreamGone`。push と強制プッシュは detached なら `.detachedHead`、リモートがなければ `.noRemote`（上流がなければ K11 のとおり上流を設定してプッシュする）。ブランチの作成は最初のコミットの前なら `.noCommit`。切り替えは読み込み済みで最中でなければよい。理由はツールバーの項目とメニューのヘルプタグに出す。
-- 実行（`fetch()`、`pull()`、`push(force:prompts:)`）: `RepositoryModel` のストリームを、モデルが作る Task で消費する。呼び出し側の Task のキャンセルと `cancel()`（ツールバーの中止のボタン）のどちらでも、その Task をキャンセルして git を止め、`.cancelled` を返す。結果は `.completed`、`.stopped(InProgressOperation)`（pull が競合で止まった）、`.cancelled`。進捗は `activity`（`.running(種類, 最後の進捗)`）に入れる。
+- 実行（`fetch()`、`pull()`、`push(force:prompts:)`）: `RepositoryModel` のストリームを、モデルが作る Task で消費する。呼び出し側の Task のキャンセルと `cancel()`（ツールバーの中止のボタン）のどちらでも、その Task をキャンセルして git を止め、`.cancelled` を返す。結果は `.completed`、`.stopped(InProgressOperation)`（pull が競合で止まった）、`.cancelled`。進捗は `activity`（`.running(種類, 最後の進捗)`）に入れる。`cancel()` が止めるのは `.running` の操作だけで、ブランチの切り替え・作成は止めない。
 - プッシュ（K11）: プッシュ先は `PushDestination.resolve(branch:remotes:)`（T47）で決め、`chooseRemote` なら `prompts.chooseRemote` で選ばせる（nil なら `.cancelled`）。リモートがない、detached は `RemoteOperationError.cannotPush` を投げる。プッシュが non-fast-forward で拒否されたら（`RemoteFailureReporting` で分類を読む。5.1）、`prompts.offerForcePush` で拒否を知らせ、強制プッシュを選べるようにする。選ばなければ `.cancelled`（知らせは済んでいる）。
 - 強制プッシュ（GIT-06）: force-with-lease だけで、期待する oid は、実行の直前に読んだリモート追跡ブランチ（`refs/remotes/<リモート>/<相手のブランチ>`）の値にする（なければ nil で、相手のブランチがないこと）。実行の前に必ず `prompts.confirmForcePush` で確かめ、断られたら何もしない。確認は設定（SET-05）によらず出す（K7）。入口は、拒否の知らせの「強制プッシュ…」と、「ソース管理」の「プッシュ」の代替の項目（⌥）である。
 - ブランチの作成は HEAD から作って切り替える（Xcode の「New Branch」と同じ）。名前は `validateNewBranchName(_:)` で確かめる（空、`check-ref-format --branch` で不正、同じ名前のローカルのブランチがある）。
@@ -360,7 +360,7 @@ public struct RemotePrompts {                                   // どれも @Ma
     public var offerForcePush: (PushRequest, any Error) async -> Bool   // 拒否を知らせ、強制プッシュを選んだら true
 }
 @MainActor @Observable public final class RemoteOperations {
-    public enum Activity: Sendable, Equatable { case idle, running(RemoteOperationKind, RemoteProgress?) }
+    public enum Activity: Sendable, Equatable { case idle, running(RemoteOperationKind, RemoteProgress?), changingBranch }
     public private(set) var activity: Activity
     public private(set) var refs: [Ref]
     public private(set) var remotes: [String]?

@@ -348,6 +348,35 @@ struct RemoteOperationsTests {
         await close(session)
     }
 
+    /// ブランチの切り替え・作成の最中は、コミットとほかのコマンドを実行できない（コミットが切り替えの後ろに並んで、別のブランチに入らないように）
+    @Test func branchChangeBlocksCommitAndOtherCommands() async throws {
+        let session = try await loadedSession()
+        let remote = session.remote
+        let composer = CommitComposer(repository: session.repository, remote: remote)
+        composer.subject = "Fix"
+        #expect(composer.blocker != .unavailable)
+
+        for change in [{ try await remote.switchBranch("topic") }, { try await remote.createBranch("feature/x") }] as [@MainActor () async throws -> Void] {
+            client.holdWrites()
+            let count = client.writes.count
+            let task = Task { try await change() }
+            await client.waitForWrites(count + 1)
+            #expect(remote.activity == .changingBranch)
+            for command in SourceControlCommand.allCases {
+                #expect(remote.blocker(for: command) == .busy)
+            }
+            #expect(composer.blocker == .unavailable)
+            #expect(!composer.canAmend)
+            await #expect(throws: RemoteOperationError.busy) { _ = try await remote.fetch() }
+
+            client.releaseWrites()
+            try await task.value
+            #expect(remote.activity == .idle)
+        }
+        #expect(composer.blocker != .unavailable)
+        await close(session)
+    }
+
     /// 新しいブランチの名前: 空、不正、同じ名前がある
     @Test func validateNewBranchName() async throws {
         let session = try await loadedSession()
