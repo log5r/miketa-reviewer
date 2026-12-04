@@ -337,6 +337,9 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        // 比較対象のポップアップは target をこのオブジェクトにしているので、ポップアップの項目もここで検証される。
+        // 項目はいつでも選べる（ここで false を返すと、すべて無効になって選べない）
+        if menuItem.menu === comparisonPopUp.menu { return true }
         if let operation = Self.lineOperation(forAction: menuItem.action) {
             return canPerform(operation) && visibleDiffViewController?.selectedLineSelection != nil
         }

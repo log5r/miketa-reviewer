@@ -259,6 +259,20 @@ final class DiffTabTests {
         #expect(document.diff?.comparison == .workingTreeToHead)
     }
 
+    /// 比較対象のポップアップの項目は、どれも選べる。ポップアップの target が `validateMenuItem(_:)` を実装しているので、
+    /// そこで false を返すと項目がすべて無効になる（UI テストで見つけた）
+    @Test func comparisonPopUpItemsAreEnabled() async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        let fixture = try makeFixture()
+        let (_, controller) = try openDiff(fixture)
+
+        let menu = try #require(controller.comparisonPopUp.menu)
+        menu.update()
+        #expect(menu.items.count == DiffComparison.allCases.count)
+        #expect(menu.items.allSatisfy { $0.isEnabled })
+    }
+
     /// 巨大ファイルの案内の「差分を表示」で、閾値を超えて計算し直す
     @Test func largeFileNoticeComputesOnRequest() async throws {
         defer { tearDown() }
