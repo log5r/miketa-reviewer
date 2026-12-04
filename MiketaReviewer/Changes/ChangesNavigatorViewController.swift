@@ -67,7 +67,7 @@ final class ChangesNavigatorViewController: NSViewController {
         self.commands = commands
         self.prompter = prompter
         locator = WorkspaceFileLocator(session: session)
-        commitController = CommitViewController(composer: CommitComposer(repository: session.repository))
+        commitController = CommitViewController(composer: CommitComposer(repository: session.repository, remote: session.remote))
         super.init(nibName: nil, bundle: nil)
         commitController.canStartOperation = { [weak self] in self?.operationTask == nil && session.isTrusted }
         addChild(commitController)

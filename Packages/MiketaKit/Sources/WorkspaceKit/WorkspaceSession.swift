@@ -28,6 +28,8 @@ public final class WorkspaceSession {
     public let fileIndex: FileNameIndex
     /// リポジトリの状態（T34）。監視を始めた後に動かし始め、`close()` で止める
     public let repository: RepositoryModel
+    /// fetch・pull・push とブランチの切り替え・作成（T48）。`repository` と一緒に動かし始め、`close()` で止める
+    public let remote: RemoteOperations
     /// 監視の状態
     public private(set) var watchStatus: WatchStatus = .idle
     /// 信頼の状態（仕様 WS-07）。`.trusted` 以外は制限モードとして扱う
@@ -76,6 +78,7 @@ public final class WorkspaceSession {
         documents = OpenDocuments(content: host, makeTextDocument: makeTextDocument)
         fileIndex = FileNameIndex(listing: host)
         repository = RepositoryModel(workspaceRoot: rootURL, opener: host, files: host)
+        remote = RemoteOperations(repository: repository)
         fileOpenHandler = documents
         documents.diffLoader = self
         // 開いている文書は、ファイルツリーの次に変化を受け取る（外部変更の反映。T13、設計 2.5）
@@ -98,6 +101,7 @@ public final class WorkspaceSession {
         documents.cancelLoading()
         fileIndex.stop()
         repository.stop()
+        remote.stop()
     }
 
     /// 監視を始めてからルートを読む（設計 3.5）。2 回目からは何もしない
@@ -139,6 +143,7 @@ public final class WorkspaceSession {
         documents.cancelLoading()
         fileIndex.stop()
         repository.stop()
+        remote.stop()
     }
 
     /// `close()` の後、監視の Task が終わるまで待つ（テスト用）
@@ -204,6 +209,7 @@ public final class WorkspaceSession {
         fileTree.loadRoot()
         fileIndex.build()
         repository.start { [weak self] in self?.trust ?? .undetermined }
+        remote.start()
         observeRepository()
         return changes
     }

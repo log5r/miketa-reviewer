@@ -183,10 +183,12 @@ final class WorkspaceWindowLayoutTests {
 
         #expect(toolbar.itemIdentifiers == [
             .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, WorkspaceToolbar.diffLayoutItemIdentifier,
+        ] + WorkspaceToolbar.sourceControlItemIdentifiers + [
             WorkspaceToolbar.restrictedModeItemIdentifier, .inspectorTrackingSeparator, .toggleInspector,
         ])
         #expect(WorkspaceToolbar(hasInspector: false).itemIdentifiers == [
             .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, WorkspaceToolbar.diffLayoutItemIdentifier,
+        ] + WorkspaceToolbar.sourceControlItemIdentifiers + [
             WorkspaceToolbar.restrictedModeItemIdentifier,
         ])
     }

@@ -77,23 +77,24 @@ extension ErrorPresenter {
         }
     }
 
-    /// 分類できたリモートの失敗の原因（GIT-07）。対処の詳しい案内は T48 で足す
+    /// 分類できたリモートの失敗の原因と対処（GIT-07。T48 で対処を詳しくした）。
+    /// このアプリは資格情報を尋ねず、git の credential helper と ssh-agent に任せる（NFR-12、GIT-33 は P1）
     static func remoteFailureReason(_ failure: RemoteFailure) -> String {
         switch failure {
         case .authentication(.httpsCredentials):
             String(
-                localized: "Git couldn’t sign in to the remote over HTTPS. Check the user name and password or token saved for the remote.",
-                comment: "Alert detail when a push failed because HTTPS authentication failed"
+                localized: "Git couldn’t sign in to the remote over HTTPS. MiketaReviewer doesn’t ask for passwords. In Terminal, run “git fetch” in this folder once and sign in so that the credential helper saves your credentials in the keychain. If the host requires a token, use it as the password.",
+                comment: "Alert detail when a fetch, pull, or push failed because HTTPS authentication failed"
             )
         case .authentication(.sshKey):
             String(
-                localized: "The remote didn’t accept your SSH key. Check that the key is loaded in ssh-agent and registered with the remote.",
-                comment: "Alert detail when a push failed because the SSH key was rejected"
+                localized: "The remote didn’t accept your SSH key. Add the key to ssh-agent in Terminal (for example, “ssh-add --apple-use-keychain ~/.ssh/id_ed25519”), and check that its public key is registered with the remote.",
+                comment: "Alert detail when a fetch, pull, or push failed because the SSH key was rejected"
             )
         case .authentication(.hostKey):
             String(
-                localized: "The SSH host key of the remote couldn’t be verified. Connect to the host once in Terminal to check its key.",
-                comment: "Alert detail when a push failed because the SSH host key is unknown or changed"
+                localized: "The SSH host key of the remote couldn’t be verified. Connect to the host once in Terminal (for example, “ssh -T git@example.com” with the remote’s host) and check the key before you accept it.",
+                comment: "Alert detail when a fetch, pull, or push failed because the SSH host key is unknown or changed"
             )
         case .pushRejected(.nonFastForward):
             String(
@@ -161,6 +162,52 @@ extension ErrorPresenter {
         let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_./=:@%+,"))
         guard argument.isEmpty || argument.unicodeScalars.contains(where: { !safe.contains($0) }) else { return argument }
         return "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}
+
+/// リモート操作とブランチの失敗の文言（T48。設計書 2.3 の「ブランチピッカーとリモート操作」、9 章。仕様 GIT-05〜GIT-08）
+extension ErrorPresenter {
+    /// fetch・pull・push の失敗の文言。キャンセルなら nil
+    static func content(forRemote kind: RemoteOperationKind, error: any Error) -> Content? {
+        if error is CancellationError { return nil }
+        let message = switch kind {
+        case .fetch: String(localized: "The fetch failed.", comment: "Alert title when git fetch failed")
+        case .pull: String(localized: "The pull failed.", comment: "Alert title when git pull failed")
+        case .push: String(localized: "The push failed.", comment: "Alert title when git push failed")
+        }
+        switch error {
+        case RemoteOperationError.cannotPush(let destination):
+            return Content(message: message, informativeText: pushDestinationReason(destination))
+        case RemoteOperationError.busy:
+            return Content(message: message, informativeText: SourceControlPresentation.reason(.busy))
+        default:
+            return gitContent(message: message, error: error)
+        }
+    }
+
+    /// ブランチの切り替え・作成の失敗の文言。キャンセルなら nil
+    static func content(forBranchSwitch error: any Error, creating: Bool) -> Content? {
+        if error is CancellationError { return nil }
+        let message = creating
+            ? String(localized: "The branch couldn’t be created.", comment: "Alert title when creating a branch failed")
+            : String(localized: "The branch couldn’t be switched.", comment: "Alert title when switching branches failed, for example because local changes would be overwritten")
+        if case RemoteOperationError.busy = error {
+            return Content(message: message, informativeText: SourceControlPresentation.reason(.busy))
+        }
+        return gitContent(message: message, error: error)
+    }
+
+    /// プッシュ先を決められなかった理由（何もしていない）
+    static func pushDestinationReason(_ destination: PushDestination) -> String {
+        switch destination {
+        case .detachedHead:
+            String(localized: "You aren’t on a branch, so there’s nothing to push.", comment: "Alert detail when Push is used on a detached HEAD")
+        default:
+            String(
+                localized: "The repository has no remote. Add one with “git remote add”, then try again.",
+                comment: "Alert detail when Push is used in a repository without remotes"
+            )
+        }
     }
 }
 

@@ -302,7 +302,7 @@ AppDelegate
 - sign-off: チェックボックスの値をそのまま `CommitRequest.signOff` に渡す。コミットの後も残す（ウィンドウの間の好み）。
 - マージの続行（K12）: 状態の進行中の操作が `.merge` になり、欄が両方とも空なら、`mergeMessage()` を欄に入れる。1 回のマージで 1 回だけ入れる（消した後にまた入れない）。マージが終われば次のマージでまた入れる。
 - コミットの後: 成功したら欄を空にし、amend を外す。失敗したら欄を残す。失敗はシートで知らせ、git の出力を「詳細を表示」で確かめられる（9 章。フックの失敗の出力は標準エラーに入る）。
-- コミットしてプッシュ（GIT-04、GIT-06。K11）: コミットの前にプッシュ先を決める（`PushDestination.resolve(branch:remotes:)`）。上流があれば、上流の名前（`origin/main`）をリモートの一覧と照らして、最も長く一致するリモートの名前とその後のブランチ名に分ける（リモートの名前に `/` を含みうるため）。上流がない（または上流のリモートが一覧にない）ときは K11 のとおり、リモートが 1 つならそれ、`origin` があれば `origin` に、上流を設定して（`setsUpstream`）同じ名前のブランチへプッシュする。どちらでもなければリモートを選ぶシートを出す（`NSAlert` にポップアップを付けたもの。キャンセルしたら何もしない）。リモートがない、または detached HEAD なら、コミットせずに理由を知らせる。プッシュ先が決まってからコミットし、成功したときだけプッシュする。プッシュの途中はボタンの左に進捗（回る印と git の進捗の行）と「キャンセル」を出し、キャンセルしたらプッシュだけを止める（コミットは残る）。プッシュの失敗は、コミットはできたことを題に入れて知らせる。強制プッシュ（non-fast-forward のときの force-with-lease）、認証の失敗の対処の詳しい案内、ツールバーの進捗は T48 で足す（計画 2 の 8.4 の H5）。
+- コミットしてプッシュ（GIT-04、GIT-06。K11）: コミットの前にプッシュ先を決める（`PushDestination.resolve(branch:remotes:)`）。上流があれば、上流の名前（`origin/main`）をリモートの一覧と照らして、最も長く一致するリモートの名前とその後のブランチ名に分ける（リモートの名前に `/` を含みうるため）。上流がない（または上流のリモートが一覧にない）ときは K11 のとおり、リモートが 1 つならそれ、`origin` があれば `origin` に、上流を設定して（`setsUpstream`）同じ名前のブランチへプッシュする。どちらでもなければリモートを選ぶシートを出す（`NSAlert` にポップアップを付けたもの。キャンセルしたら何もしない）。リモートがない、または detached HEAD なら、コミットせずに理由を知らせる。プッシュ先が決まってからコミットし、成功したときだけプッシュする。プッシュの途中はボタンの左に進捗（回る印と git の進捗の行）と「キャンセル」を出し、キャンセルしたらプッシュだけを止める（コミットは残る）。プッシュの失敗は、コミットはできたことを題に入れて知らせる。強制プッシュ（non-fast-forward のときの force-with-lease）、認証の失敗の対処の詳しい案内、ツールバーの進捗は T48 で足し、プッシュ先の決定とプッシュを `RemoteOperations` に任せた（下の「ブランチピッカーとリモート操作」。計画 2 の 8.4 の H5）。
 - 「ソース管理」のメニューの「コミット…」（キー等価なし。G21）は、「変更」ナビゲータを出して件名の欄にフォーカスを移す。受け手はワークスペースのウィンドウで、信頼済みで読み込み済みのときだけ有効にする。メニューの並びは「コミット…」、区切り、「ステージ」「アンステージ」「変更を破棄…」、区切り、「Git リポジトリを作成」。
 - 書きかけのメッセージ、amend、sign-off は、ウィンドウを閉じるまでメモリに持つだけで、状態として保存しない（仕様 WS-05 の範囲にない。計画 2 の T47 の注意点）。
 - 読み上げ（NFR-09）: 件名と本文の欄、チェックボックス、ボタンに、見えている名前と同じラベルを付ける。進捗の行はプッシュ中の段階を読み上げの値にする。
@@ -328,13 +328,78 @@ public enum PushDestination: Sendable, Hashable {
     public var canAmend: Bool { get }                          // 読み込み済みで HEAD にコミットがある
     public func setAmend(_ amend: Bool) async throws
     public func repositoryDidChange() async                    // マージのメッセージを入れる（K12）
-    public func commit(push: Bool, chooseRemote: @MainActor ([String]) async -> String?) async throws -> CommitOutcome
+    public func commit(push: Bool, prompts: RemotePrompts) async throws -> CommitOutcome
 }
 public enum CommitOutcome: Sendable, Hashable { case committed(ObjectID), pushed(ObjectID), pushCancelled(ObjectID), cancelled }
 public enum CommitError: Error, Sendable { case cannotPush(PushDestination), pushFailed(commit: ObjectID, underlying: any Error) }
 ```
 
-- `commit(push:chooseRemote:)` は、`blocker` が nil でなければ `RepositoryError.notAvailable` を投げる。プッシュするなら、リモートを読んでプッシュ先を決め（選ぶシートでキャンセルしたら `.cancelled` を返して何もしない。リモートがない、detached HEAD は `CommitError.cannotPush` を投げる）、コミットし、プッシュのストリームを読み終えるまで `activity` を `.pushing` にする。呼んだ Task をキャンセルするとプッシュの消費をやめ（git が止まる。5.1）、`.pushCancelled` を返す。プッシュの失敗は `CommitError.pushFailed` で包む（コミットは成功している）。
+- `commit(push:prompts:)` は、`blocker` が nil でなければ `RepositoryError.notAvailable` を投げる。リモート操作の最中（`RemoteOperations.activity`）も不可（`.unavailable`）にする。プッシュするなら、`RemoteOperations.pushRequest(prompts:)` でプッシュ先を決め（選ぶシートでキャンセルしたら `.cancelled` を返して何もしない。リモートがない、detached HEAD は `CommitError.cannotPush` を投げる）、コミットし、`RemoteOperations.push(_:force:prompts:onProgress:)` が終わるまで `activity` を `.pushing` にする。呼んだ Task をキャンセルするか、ツールバーで中止すると、プッシュの消費をやめ（git が止まる。5.1）、`.pushCancelled` を返す。拒否の知らせで強制プッシュを選ばなかったときも `.pushCancelled` を返す（知らせは済んでいる）。プッシュの失敗は `CommitError.pushFailed` で包む（コミットは成功している）。
+
+ブランチピッカーとリモート操作（T48。仕様 GIT-05〜GIT-08、NFR-08、NFR-09。計画 2 の 8.1 の K11、8.4 の H5、H6）:
+
+- モデルは `WorkspaceKit` の `RemoteOperations`（`@MainActor @Observable`）で、`WorkspaceSession` が `remote` として持つ（`repository` と同じ寿命。`start()` で始め、`close()` で止める）。fetch・pull・push の実行と進捗とキャンセル、ブランチの一覧とリモートの名前の保持、ブランチの切り替えと作成、コマンドの可否を受け持つ。ツールバー、「ソース管理」のメニュー、コミットの入力欄の「コミットしてプッシュ」は、すべてこのモデルを通す（H5 の「同じ流れに揃える」）。同時に走るリモート操作は高々 1 つで、走っている間はほかのリモート操作とブランチの切り替え・作成とコミットを不可にする。
+- ブランチの一覧（`refs`）とリモートの名前（`remotes`）は、リポジトリの状態のブランチの見出し（`BranchStatus`。HEAD、コミット、上流、ahead/behind）が変わったとき、リモート操作の後、ブランチピッカーのメニューを開いたときに読み直す。読み込み済みでなくなったら空にする（`remotes` は nil。まだ読んでいない）。読み直しの失敗は前の値を残して記録だけする（ピッカーの中身が古いだけで、操作のときに git が断る）。
+- コマンドの可否（`blocker(for:)`。nil なら実行できる）: 読み込み済みでなければ `.unavailable`、リモート操作の最中なら `.busy`。fetch はリモートがない（読んだうえで空）なら `.noRemote`。pull は detached なら `.detachedHead`、上流がなければ `.noUpstream`、上流の参照が消えていれば `.upstreamGone`。push と強制プッシュは detached なら `.detachedHead`、リモートがなければ `.noRemote`（上流がなければ K11 のとおり上流を設定してプッシュする）。ブランチの作成は最初のコミットの前なら `.noCommit`。切り替えは読み込み済みで最中でなければよい。理由はツールバーの項目とメニューのヘルプタグに出す。
+- 実行（`fetch()`、`pull()`、`push(force:prompts:)`）: `RepositoryModel` のストリームを、モデルが作る Task で消費する。呼び出し側の Task のキャンセルと `cancel()`（ツールバーの中止のボタン）のどちらでも、その Task をキャンセルして git を止め、`.cancelled` を返す。結果は `.completed`、`.stopped(InProgressOperation)`（pull が競合で止まった）、`.cancelled`。進捗は `activity`（`.running(種類, 最後の進捗)`）に入れる。
+- プッシュ（K11）: プッシュ先は `PushDestination.resolve(branch:remotes:)`（T47）で決め、`chooseRemote` なら `prompts.chooseRemote` で選ばせる（nil なら `.cancelled`）。リモートがない、detached は `RemoteOperationError.cannotPush` を投げる。プッシュが non-fast-forward で拒否されたら（`RemoteFailureReporting` で分類を読む。5.1）、`prompts.offerForcePush` で拒否を知らせ、強制プッシュを選べるようにする。選ばなければ `.cancelled`（知らせは済んでいる）。
+- 強制プッシュ（GIT-06）: force-with-lease だけで、期待する oid は、実行の直前に読んだリモート追跡ブランチ（`refs/remotes/<リモート>/<相手のブランチ>`）の値にする（なければ nil で、相手のブランチがないこと）。実行の前に必ず `prompts.confirmForcePush` で確かめ、断られたら何もしない。確認は設定（SET-05）によらず出す（K7）。入口は、拒否の知らせの「強制プッシュ…」と、「ソース管理」の「プッシュ」の代替の項目（⌥）である。
+- ブランチの作成は HEAD から作って切り替える（Xcode の「New Branch」と同じ）。名前は `validateNewBranchName(_:)` で確かめる（空、`check-ref-format --branch` で不正、同じ名前のローカルのブランチがある）。
+- 利用者への問い合わせ（`RemotePrompts`）は、閉包の組にする（アプリはシートを出す閉包を渡し、テストは結果を決めた閉包を渡す）。
+
+```swift
+public enum RemoteOperationKind: Sendable, Hashable { case fetch, pull, push }
+public enum SourceControlCommand: Sendable, Hashable, CaseIterable { case fetch, pull, push, forcePush, switchBranch, createBranch }
+public enum SourceControlBlocker: Sendable, Hashable { case unavailable, busy, noRemote, noUpstream, upstreamGone, detachedHead, noCommit }
+public enum RemoteOutcome: Sendable, Hashable { case completed, stopped(InProgressOperation), cancelled }
+public enum RemoteOperationError: Error, Sendable, Hashable { case busy, cannotPush(PushDestination) }
+public enum BranchNameProblem: Sendable, Hashable { case empty, invalid, exists }
+public struct RemotePrompts {                                   // どれも @MainActor の閉包。既定はすべて断る
+    public var chooseRemote: ([String]) async -> String?
+    public var confirmForcePush: (PushRequest) async -> Bool
+    public var offerForcePush: (PushRequest, any Error) async -> Bool   // 拒否を知らせ、強制プッシュを選んだら true
+}
+@MainActor @Observable public final class RemoteOperations {
+    public enum Activity: Sendable, Equatable { case idle, running(RemoteOperationKind, RemoteProgress?) }
+    public private(set) var activity: Activity
+    public private(set) var refs: [Ref]
+    public private(set) var remotes: [String]?
+    public func blocker(for command: SourceControlCommand) -> SourceControlBlocker?
+    public func refreshRefs() async
+    public func fetch() async throws -> RemoteOutcome
+    public func pull() async throws -> RemoteOutcome
+    public func push(force: Bool, prompts: RemotePrompts) async throws -> RemoteOutcome
+    public func pushRequest(prompts: RemotePrompts) async throws -> PushRequest?          // nil は選ぶシートでのキャンセル
+    public func push(_ request: PushRequest, force: Bool, prompts: RemotePrompts,
+                     onProgress: (@MainActor (RemoteProgress) -> Void)?) async throws -> RemoteOutcome
+    public func cancel()
+    public func switchBranch(_ name: String) async throws
+    public func createBranch(_ name: String) async throws
+    public func validateNewBranchName(_ name: String) async throws -> BranchNameProblem?
+}
+public struct BranchMenu: Sendable, Equatable {                // ピッカーの中身（refs と HEAD から作る値）
+    public struct Local: Sendable, Hashable { public var name: String; public var isCurrent: Bool }
+    public struct Remote: Sendable, Hashable { public var displayName: String; public var branchName: String }  // origin/topic と topic
+    public var detachedCommit: ObjectID?                     // detached ならそのコミット
+    public var locals: [Local]; public var remotes: [Remote]
+    public static func make(branch: BranchStatus, refs: [Ref], remotes: [String]?) -> BranchMenu
+}
+```
+
+- ピッカーの中身（`BranchMenu.make`）: ローカルのブランチを名前順（`localizedStandardCompare`）に並べ、現在のブランチに印を付ける。detached なら先頭に「detached HEAD（短いハッシュ）」を無効の項目で出す。リモートのブランチは、同じ名前のローカルのブランチがなく、その名前が 1 つのリモートにだけあるものを「リモートのブランチ」の見出しの下に出す（選ぶと `git switch <名前>` が追跡するブランチを作って切り替える。T38。複数のリモートにある名前は git が断るので出さない）。シンボリックな参照（`origin/HEAD`）は出さない。リモートの名前は `remotes` と照らして最も長く一致するもので分ける（読んでいなければ最初の `/` で分ける）。
+- ツールバー（`WorkspaceToolbar.statusItemIdentifiers`。差分のレイアウトの切り替えの後ろ、制限モードの表示の前）に、左から、リモート操作の進捗、ブランチピッカー、フェッチ、プル、プッシュを並べる。項目はリポジトリを読み込んでいないとき（リポジトリでない、制限モード、使えない、読み込み中）は `isHidden` で隠す。ツールバーのカスタマイズは許さないまま（計画 1 の G58 は未決。決まったら従う）。
+  - ブランチピッカーは `NSMenuToolbarItem`（SF Symbols の `arrow.triangle.branch` と現在のブランチ名。detached は短いハッシュ）。メニューは開くたびに `BranchMenu` から作り直し（`NSMenuDelegate.menuNeedsUpdate(_:)`）、開いたときに `refreshRefs()` を始める。末尾に区切りと「新しいブランチ…」を置く。現在のブランチの項目を選んでも何もしない。
+  - フェッチ（`arrow.triangle.2.circlepath`）、プル（`arrow.down`）、プッシュ（`arrow.up`）はボタンの項目で、プルには behind の数、プッシュには ahead の数を文字で添える（0 なら添えない。上流がない、消えたときも添えない）。読み上げのラベルは「プル、取り込んでいないコミット 2 件」のように数を含める（NFR-09）。有効・無効とヘルプタグは `blocker(for:)` に従い、ボタンのビューに当てる（ビューの項目は AppKit が自動で検証しないため、モデルを `Observations` で購読して当てる）。ツールバーからあふれたときのメニューの項目は、メニューと同じセレクタを送る。
+  - 進捗の項目は、リモート操作の最中だけ出す。回る印、段階と割合の文字（「プッシュ中: Writing objects 45%」）、中止のボタン（`xmark.circle.fill`。`cancelRemoteOperation(_:)`）からなる。コミットの入力欄の進捗（T47）は残す（入力欄の近くで結果を見られるようにする）。
+- 「ソース管理」のメニューに、「フェッチ」「プル」「プッシュ」（代替の項目 ⌥ が「強制プッシュ…」）、区切り、「新しいブランチ…」を足す。並びは「コミット…」、区切り、「ステージ」「アンステージ」「変更を破棄…」、区切り、「フェッチ」「プル」「プッシュ」、区切り、「新しいブランチ…」、区切り、「Git リポジトリを作成」。キー等価は付けない（Xcode の Integrate のメニューにも既定のキーがなく、G21 と同じ扱い）。受け手はワークスペースのウィンドウ（`fetchFromRemote(_:)`、`pullFromRemote(_:)`、`pushToRemote(_:)`、`forcePushToRemote(_:)`、`createNewBranch(_:)`、`switchToBranch(_:)`、`cancelRemoteOperation(_:)`）で、有効・無効は `blocker(for:)` に従う。
+- シート（`SourceControlAlert`。どれもウィンドウのシートの `NSAlert`）:
+  - 新しいブランチ: 名前の欄（`NSTextField`）を付けたもの。「作成」（既定）と「キャンセル」。名前が正しくなければ、シートを閉じずに理由を欄の下に出す（空のときは「作成」を無効にする）。
+  - 強制プッシュの確認: 題に相手（「“main” を “origin” に強制プッシュしますか?」）、説明に、手元にないリモートのコミットが失われること、最後にフェッチした後にリモートが変わっていれば断られること（force-with-lease）を書く。「キャンセル」が既定（Return）で、「強制プッシュ」は破壊的な操作のボタン（既定にしない）。
+  - 拒否の知らせ: 題「プッシュが拒否されました」、説明に原因（リモートに手元にないコミットがある）と対処（プルしてからもう一度プッシュする）、「詳細を表示」（9 章）。ボタンは「OK」（既定）と「強制プッシュ…」。「強制プッシュ…」を選ぶと、上の確認を出す。
+  - リモートを選ぶシート（T47 の `CommitAlert` から移す）。
+- 失敗の知らせ（9 章）: 題は操作ごと（「フェッチできませんでした」「プルできませんでした」「プッシュできませんでした」「ブランチを切り替えられませんでした」「ブランチを作成できませんでした」）。認証の失敗（GIT-07）は、原因と対処を説明に書く。HTTPS は、このアプリはパスワードを尋ねないこと、ターミナルで一度フェッチして credential helper にキーチェーンへ保存させるか、トークンを使うこと。SSH の鍵は、`ssh-add --apple-use-keychain` で ssh-agent に入れ、公開鍵をリモートに登録すること。ホスト鍵は、ターミナルで一度接続して鍵を確かめること。pull が競合で止まったときは、失敗でなく知らせ（題「プルの途中で競合が起きました」）を出す（続行と中止のバナーは T49）。成功したときは何も出さない。
+- コミットしてプッシュ（T47）は、プッシュ先の決定（`pushRequest(prompts:)`）とプッシュ（`push(_:force:prompts:onProgress:)`）をこのモデルに任せる。拒否の知らせと強制プッシュも同じ流れになる。プッシュの最中はツールバーにも進捗が出て、ツールバーの中止のボタンでも止められる（コミットは残る）。
+- 読み上げ（NFR-09）: ブランチピッカーのラベルは「ブランチ: main」、メニューの現在のブランチは印（`state = .on`）で示す。フェッチ・プル・プッシュのボタンは見えている名前と数を含むラベル、進捗の項目は段階を値にする。
 
 設定ウィンドウの組み立て（T21。仕様 SET-01〜SET-03、ED-08、NFR-08。アプリターゲットの `MiketaReviewer/Settings/`）:
 
@@ -1790,6 +1855,7 @@ public struct PushRequest: Sendable, Hashable {
     public var remote: String; public var branch: String; public var remoteBranch: String?   // nil は同じ名前
     public var setsUpstream: Bool; public var force: ForcePush   // .none か .withLease(expected: ObjectID?)
 }
+public protocol RemoteFailureReporting: Error { var remoteFailure: RemoteFailure? { get } }   // GitError が準拠する（T48。WorkspaceKit が拒否を見分ける）
 public enum RemoteFailure: Sendable, Hashable {   // GitCLI は GitError.remoteFailed(RemoteFailure, CommandRecord) で投げる
     case authentication(AuthenticationFailure)   // .httpsCredentials、.sshKey、.hostKey
     case pushRejected(PushRejection)             // .nonFastForward、.staleLease

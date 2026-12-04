@@ -49,6 +49,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     let unsavedChangesPrompter: any UnsavedChangesPrompting
     /// 設定（自動保存の方針を読む。T13）
     let settings: AppSettings
+    /// ブランチとリモート操作のシート（T48。テストで差し替える）
+    let sourceControlPrompter: any SourceControlPrompting
 
     /// 新しいウィンドウの中身の大きさ
     static let defaultContentSize = NSSize(width: 1100, height: 720)
@@ -63,13 +65,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         trustPolicy: WorkspaceTrustPolicy,
         settings: AppSettings,
         fileCommands: FileCommandEnvironment = .live(),
-        unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert()
+        unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
+        sourceControlPrompter: any SourceControlPrompting = SourceControlAlert()
     ) {
         self.session = session
         self.folderIdentity = folderIdentity
         self.stateKeeper = stateKeeper
         self.trustPolicy = trustPolicy
         self.unsavedChangesPrompter = unsavedChangesPrompter
+        self.sourceControlPrompter = sourceControlPrompter
         self.settings = settings
         let editorArea = EditorAreaViewController()
         let editorTabs = EditorTabsViewController(
@@ -116,6 +120,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         window.restorationClass = WorkspaceWindowRestoration.self
         super.init(window: window)
         window.delegate = self
+        toolbar.branchMenuDelegate = self
         Self.applyTitle(of: session.rootURL, to: window)
         editorTabs.onCloseRequest = { [weak self] document in
             self?.closeEditorTab(document)
@@ -143,6 +148,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         trustObservation?.cancel()
         subtitleObservation?.cancel()
         diffTabObservation?.cancel()
+        sourceControlObservation?.cancel()
+        sourceControlTask?.cancel()
     }
 
     /// タイトルにフォルダの表示名を、`representedURL` にフォルダを設定する。
@@ -598,6 +605,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     var subtitleObservation: Task<Void, Never>?
     /// 選択中のタブが差分のタブかの購読（T43。`+Diff`）
     var diffTabObservation: Task<Void, Never>?
+    /// ツールバーの Git の項目の購読（T48。`+SourceControl`）
+    var sourceControlObservation: Task<Void, Never>?
+    /// 実行中のブランチとリモートの操作（T48。シートの途中を含む）。同時に 2 つ始めない
+    var sourceControlTask: Task<Void, Never>? {
+        didSet { updateSourceControlItems() }
+    }
+    /// ブランチピッカーのメニューを開いている（T48）
+    var isBranchMenuOpen = false
     private static let trustLogger = Logger(subsystem: AppLog.subsystem, category: "App.trust")
 
     /// 信頼の記録を読む（DEBUG の `.assumeTrusted` では信頼済みにする）。制限モードの表示を当て、以後の変化を購読する
@@ -612,6 +627,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         trustDidChange(session.trust)
         observeTrust()
         observeBranchForSubtitle()
+        observeSourceControl()
         observeSelectedDiffTab()
     }
 
@@ -740,6 +756,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         subtitleObservation = nil
         diffTabObservation?.cancel()
         diffTabObservation = nil
+        sourceControlObservation?.cancel()
+        sourceControlObservation = nil
         quickOpenController?.dismiss(restoringFocus: false)
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
         stateKeeper.saveNow()
@@ -795,6 +813,11 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             canCreateGitRepository
         case #selector(showCommitMessage(_:)):
             canShowCommitMessage
+        case #selector(fetchFromRemote(_:)), #selector(pullFromRemote(_:)), #selector(pushToRemote(_:)),
+             #selector(forcePushToRemote(_:)), #selector(createNewBranch(_:)), #selector(switchToBranch(_:)):
+            validateSourceControlItem(menuItem)
+        case #selector(cancelRemoteOperation(_:)):
+            canCancelRemoteOperation
         case #selector(showFileNavigator(_:)):
             checkNavigatorItem(menuItem, .files)
         case #selector(showChangesNavigator(_:)):

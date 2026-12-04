@@ -624,17 +624,6 @@
         }
       }
     },
-    "Git couldn’t sign in to the remote over HTTPS. Check the user name and password or token saved for the remote." : {
-      "comment" : "Alert detail when a push failed because HTTPS authentication failed",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "HTTPS でリモートにサインインできませんでした。リモート用に保存したユーザ名とパスワード（またはトークン）を確かめてください。"
-          }
-        }
-      }
-    },
     "Git exited with code %d." : {
       "comment" : "Line in the details of a failed Git command. The argument is the exit code",
       "localizations" : {
@@ -1010,7 +999,7 @@
       }
     },
     "Push" : {
-      "comment" : "Default button of the sheet that asks which remote to push to",
+      "comment" : "Source Control menu item, toolbar item, and button of the sheet that asks which remote to push to. Pushes the current branch",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -1592,17 +1581,6 @@
         }
       }
     },
-    "The remote didn’t accept your SSH key. Check that the key is loaded in ssh-agent and registered with the remote." : {
-      "comment" : "Alert detail when a push failed because the SSH key was rejected",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リモートが SSH 鍵を受け付けませんでした。鍵が ssh-agent に読み込まれ、リモートに登録されていることを確かめてください。"
-          }
-        }
-      }
-    },
     "The repository has no remote. Add one with “git remote add”, then try again. Nothing was committed." : {
       "comment" : "Alert detail when Commit and Push is used in a repository without remotes",
       "localizations" : {
@@ -1643,17 +1621,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選択した未ステージの変更を、ステージした内容（なければ最後のコミットの内容）に戻します。破棄の前に、MiketaReviewer はファイルの状態をスナップショットとして記録します。"
-          }
-        }
-      }
-    },
-    "The SSH host key of the remote couldn’t be verified. Connect to the host once in Terminal to check its key." : {
-      "comment" : "Alert detail when a push failed because the SSH host key is unknown or changed",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リモートの SSH ホスト鍵を確認できませんでした。ターミナルで一度ホストに接続して、鍵を確かめてください。"
           }
         }
       }
@@ -3843,6 +3810,666 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@、%2$@、%3$@"
+          }
+        }
+      }
+    },
+    "Git couldn’t sign in to the remote over HTTPS. MiketaReviewer doesn’t ask for passwords. In Terminal, run “git fetch” in this folder once and sign in so that the credential helper saves your credentials in the keychain. If the host requires a token, use it as the password." : {
+      "comment" : "Alert detail when a fetch, pull, or push failed because HTTPS authentication failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTPS でリモートにサインインできませんでした。MiketaReviewer はパスワードを尋ねません。ターミナルでこのフォルダに移って「git fetch」を一度実行してサインインし、credential helper に資格情報をキーチェーンへ保存させてください。ホストがトークンを求める場合は、パスワードの代わりにトークンを使います。"
+          }
+        }
+      }
+    },
+    "The remote didn’t accept your SSH key. Add the key to ssh-agent in Terminal (for example, “ssh-add --apple-use-keychain ~/.ssh/id_ed25519”), and check that its public key is registered with the remote." : {
+      "comment" : "Alert detail when a fetch, pull, or push failed because the SSH key was rejected",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートが SSH 鍵を受け付けませんでした。ターミナルで鍵を ssh-agent に追加し（例:「ssh-add --apple-use-keychain ~/.ssh/id_ed25519」）、公開鍵がリモートに登録されていることを確かめてください。"
+          }
+        }
+      }
+    },
+    "The SSH host key of the remote couldn’t be verified. Connect to the host once in Terminal (for example, “ssh -T git@example.com” with the remote’s host) and check the key before you accept it." : {
+      "comment" : "Alert detail when a fetch, pull, or push failed because the SSH host key is unknown or changed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートの SSH ホスト鍵を確認できませんでした。ターミナルで一度ホストに接続し（例:「ssh -T git@example.com」。ホスト名はリモートのものにする）、鍵を確かめてから受け入れてください。"
+          }
+        }
+      }
+    },
+    "The fetch failed." : {
+      "comment" : "Alert title when git fetch failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フェッチできませんでした。"
+          }
+        }
+      }
+    },
+    "The pull failed." : {
+      "comment" : "Alert title when git pull failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プルできませんでした。"
+          }
+        }
+      }
+    },
+    "The push failed." : {
+      "comment" : "Alert title when git push failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プッシュできませんでした。"
+          }
+        }
+      }
+    },
+    "You aren’t on a branch, so there’s nothing to push." : {
+      "comment" : "Alert detail when Push is used on a detached HEAD",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチにいないため、プッシュするものがありません。"
+          }
+        }
+      }
+    },
+    "The repository has no remote. Add one with “git remote add”, then try again." : {
+      "comment" : "Alert detail when Push is used in a repository without remotes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リポジトリにリモートがありません。「git remote add」でリモートを追加してから、もう一度試してください。"
+          }
+        }
+      }
+    },
+    "The branch couldn’t be created." : {
+      "comment" : "Alert title when creating a branch failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチを作成できませんでした。"
+          }
+        }
+      }
+    },
+    "The branch couldn’t be switched." : {
+      "comment" : "Alert title when switching branches failed, for example because local changes would be overwritten",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチを切り替えられませんでした。"
+          }
+        }
+      }
+    },
+    "Fetch" : {
+      "comment" : "Source Control menu item and toolbar item that fetches from all remotes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フェッチ"
+          }
+        }
+      }
+    },
+    "Pull" : {
+      "comment" : "Source Control menu item and toolbar item that pulls from the upstream branch",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プル"
+          }
+        }
+      }
+    },
+    "Force Push…" : {
+      "comment" : "Alternate Source Control menu item (Option key) that force pushes the current branch with lease",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強制プッシュ…"
+          }
+        }
+      }
+    },
+    "New Branch…" : {
+      "comment" : "Source Control menu item and branch picker item that creates a branch from HEAD and switches to it",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいブランチ…"
+          }
+        }
+      }
+    },
+    "Branch" : {
+      "comment" : "Label of the branch picker toolbar item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチ"
+          }
+        }
+      }
+    },
+    "Remote Branches" : {
+      "comment" : "Section header in the branch picker for branches that exist only on a remote",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートのブランチ"
+          }
+        }
+      }
+    },
+    "Stop" : {
+      "comment" : "Button in the toolbar that stops the running fetch, pull, or push",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中止"
+          }
+        }
+      }
+    },
+    "Git Activity" : {
+      "comment" : "Label of the toolbar item that shows the progress of a fetch, pull, or push",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git の進捗"
+          }
+        }
+      }
+    },
+    "Branch: detached HEAD at %@" : {
+      "comment" : "Accessibility label of the branch picker when HEAD is detached. The argument is a short commit hash",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチ: %@ の detached HEAD"
+          }
+        }
+      }
+    },
+    "Branch: %@" : {
+      "comment" : "Accessibility label of the branch picker. The argument is the current branch name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチ: %@"
+          }
+        }
+      }
+    },
+    "Detached HEAD at %@" : {
+      "comment" : "Disabled branch picker item when HEAD is detached. The argument is a short commit hash",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の detached HEAD"
+          }
+        }
+      }
+    },
+    "Detached HEAD" : {
+      "comment" : "Disabled branch picker item when HEAD is detached before the first commit",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "detached HEAD"
+          }
+        }
+      }
+    },
+    "Pull, %lld commits to pull" : {
+      "comment" : "Accessibility label of the Pull toolbar button. The argument is the number of commits the branch is behind its upstream",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プル、取り込んでいないコミット %lld 件"
+          }
+        }
+      }
+    },
+    "Push, %lld commits to push" : {
+      "comment" : "Accessibility label of the Push toolbar button. The argument is the number of commits the branch is ahead of its upstream",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プッシュ、送っていないコミット %lld 件"
+          }
+        }
+      }
+    },
+    "Fetch from all remotes" : {
+      "comment" : "Help tag of the Fetch toolbar button",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのリモートからフェッチ"
+          }
+        }
+      }
+    },
+    "Pull from the upstream branch" : {
+      "comment" : "Help tag of the Pull toolbar button",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上流のブランチからプル"
+          }
+        }
+      }
+    },
+    "Push the current branch (hold Option in the Source Control menu to force push)" : {
+      "comment" : "Help tag of the Push toolbar button",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のブランチをプッシュ（「ソース管理」メニューで Option キーを押すと強制プッシュ）"
+          }
+        }
+      }
+    },
+    "Force push the current branch with lease" : {
+      "comment" : "Help tag of the Force Push menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のブランチを強制プッシュ（force-with-lease）"
+          }
+        }
+      }
+    },
+    "Switch branches or create a branch" : {
+      "comment" : "Help tag of the branch picker toolbar item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチを切り替えるか作成"
+          }
+        }
+      }
+    },
+    "Create a branch from the current commit and switch to it" : {
+      "comment" : "Help tag of the New Branch menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のコミットからブランチを作成して切り替え"
+          }
+        }
+      }
+    },
+    "The repository isn’t ready." : {
+      "comment" : "Help tag of a Git command while the repository isn't loaded",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リポジトリの準備ができていません。"
+          }
+        }
+      }
+    },
+    "Another Git operation is running." : {
+      "comment" : "Help tag of a Git command while a fetch, pull, or push is running",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかの Git の操作が実行中です。"
+          }
+        }
+      }
+    },
+    "The repository has no remote." : {
+      "comment" : "Help tag of Fetch or Push when the repository has no remote",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リポジトリにリモートがありません。"
+          }
+        }
+      }
+    },
+    "The current branch has no upstream branch. Push it first to set one." : {
+      "comment" : "Help tag of Pull when the branch has no upstream",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のブランチには上流のブランチがありません。先にプッシュして上流を設定してください。"
+          }
+        }
+      }
+    },
+    "The upstream branch no longer exists on the remote." : {
+      "comment" : "Help tag of Pull when the upstream branch was deleted",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上流のブランチがリモートにもうありません。"
+          }
+        }
+      }
+    },
+    "You aren’t on a branch." : {
+      "comment" : "Help tag of Pull or Push on a detached HEAD",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチにいません。"
+          }
+        }
+      }
+    },
+    "Make the first commit before creating a branch." : {
+      "comment" : "Help tag of New Branch before the first commit",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチを作成する前に、最初のコミットをしてください。"
+          }
+        }
+      }
+    },
+    "Fetching: %@ %@" : {
+      "comment" : "Toolbar progress of a fetch. The arguments are Git's progress phase and the percentage",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フェッチ中: %1$@ %2$@"
+          }
+        }
+      }
+    },
+    "Pulling: %@ %@" : {
+      "comment" : "Toolbar progress of a pull. The arguments are Git's progress phase and the percentage",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プル中: %1$@ %2$@"
+          }
+        }
+      }
+    },
+    "Fetching: %@" : {
+      "comment" : "Toolbar progress of a fetch. The argument is Git's progress line",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フェッチ中: %@"
+          }
+        }
+      }
+    },
+    "Fetching…" : {
+      "comment" : "Toolbar progress of a fetch before Git reports progress",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フェッチ中…"
+          }
+        }
+      }
+    },
+    "Pulling: %@" : {
+      "comment" : "Toolbar progress of a pull. The argument is Git's progress line",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プル中: %@"
+          }
+        }
+      }
+    },
+    "Pulling…" : {
+      "comment" : "Toolbar progress of a pull before Git reports progress",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プル中…"
+          }
+        }
+      }
+    },
+    "Force Push" : {
+      "comment" : "Destructive button of the sheet that confirms a force push",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強制プッシュ"
+          }
+        }
+      }
+    },
+    "Force push “%@” to “%@/%@”?" : {
+      "comment" : "Title of the sheet that confirms a force push. The arguments are the local branch and the remote branch",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”を“%2$@/%3$@”に強制プッシュしますか?"
+          }
+        }
+      }
+    },
+    "Commits on the remote branch that aren’t in your branch will be lost. If someone pushed to the remote branch after you last fetched, the push is refused and nothing is replaced." : {
+      "comment" : "Explanation in the sheet that confirms a force push with lease",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートのブランチにあって手元のブランチにないコミットは失われます。最後にフェッチした後にほかの人がリモートのブランチにプッシュしていれば、プッシュは拒否され、何も置き換えません。"
+          }
+        }
+      }
+    },
+    "The push was rejected." : {
+      "comment" : "Title of the sheet shown when a push was rejected as non-fast-forward",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プッシュが拒否されました。"
+          }
+        }
+      }
+    },
+    "The remote branch has commits that aren’t in your branch. Pull, then push again. To replace the remote branch with yours, choose Force Push." : {
+      "comment" : "Explanation in the sheet shown when a push was rejected as non-fast-forward",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートのブランチに、手元のブランチにないコミットがあります。プルしてから、もう一度プッシュしてください。リモートのブランチを手元のブランチで置き換えるには、「強制プッシュ…」を選びます。"
+          }
+        }
+      }
+    },
+    "OK" : {
+      "comment" : "Default button of an alert that only informs",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
+    "New Branch" : {
+      "comment" : "Title of the sheet that creates a branch",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいブランチ"
+          }
+        }
+      }
+    },
+    "Branch name" : {
+      "comment" : "Placeholder and accessibility label of the field in the New Branch sheet",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチ名"
+          }
+        }
+      }
+    },
+    "The branch starts at “%@”, and you switch to it." : {
+      "comment" : "Explanation in the New Branch sheet. The argument is the current branch or short commit hash",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”からブランチを作成し、そのブランチに切り替えます。"
+          }
+        }
+      }
+    },
+    "The branch starts at the current commit, and you switch to it." : {
+      "comment" : "Explanation in the New Branch sheet",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のコミットからブランチを作成し、そのブランチに切り替えます。"
+          }
+        }
+      }
+    },
+    "Create" : {
+      "comment" : "Default button of the New Branch sheet",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作成"
+          }
+        }
+      }
+    },
+    "Enter a branch name." : {
+      "comment" : "Shown in the New Branch sheet when the name is empty",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチ名を入力してください。"
+          }
+        }
+      }
+    },
+    "“%@” isn’t a valid branch name." : {
+      "comment" : "Shown in the New Branch sheet when Git doesn't accept the name. The argument is the name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”はブランチ名として使えません。"
+          }
+        }
+      }
+    },
+    "A branch named “%@” already exists." : {
+      "comment" : "Shown in the New Branch sheet when the branch exists. The argument is the name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”という名前のブランチはすでにあります。"
+          }
+        }
+      }
+    },
+    "The pull stopped because of conflicts." : {
+      "comment" : "Title of the alert shown when a pull stopped with conflicts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合のため、プルが途中で止まりました。"
+          }
+        }
+      }
+    },
+    "Git is rebasing your branch. Resolve the conflicts in the Changes navigator and stage the files, then continue the rebase in Terminal with “git rebase --continue”." : {
+      "comment" : "Explanation when a pull stopped in a rebase with conflicts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git がブランチをリベースしている途中です。「変更」ナビゲータで競合を解決してファイルをステージし、ターミナルで「git rebase --continue」を実行してリベースを続けてください。"
+          }
+        }
+      }
+    },
+    "Git is merging the upstream branch. Resolve the conflicts in the Changes navigator, stage the files, and commit to finish the merge." : {
+      "comment" : "Explanation when a pull stopped in a merge with conflicts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git が上流のブランチをマージしている途中です。「変更」ナビゲータで競合を解決してファイルをステージし、コミットしてマージを終えてください。"
           }
         }
       }

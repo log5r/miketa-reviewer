@@ -541,7 +541,7 @@ final class WorkspaceTrustTests {
         let item = try #require(controller.toolbar.restrictedModeItem)
         let button = try #require(item.view as? NSButton)
 
-        #expect(controller.toolbar.statusItemIdentifiers == [WorkspaceToolbar.restrictedModeItemIdentifier])
+        #expect(controller.toolbar.statusItemIdentifiers.last == WorkspaceToolbar.restrictedModeItemIdentifier)
         // 色だけに頼らず、記号と文字で示す
         #expect(button.title == String(localized: "Restricted Mode"))
         #expect(button.image != nil)
