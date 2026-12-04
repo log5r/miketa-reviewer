@@ -44,7 +44,7 @@ let grammarTargets: [Target] = [
 
 let package = Package(
     name: "MiketaGrammars",
-    platforms: [.macOS("27.2"), .iOS("27.2")],
+    platforms: [.macOS("27.0"), .iOS("27.2")],
     products: [
         .library(name: "MiketaGrammars", targets: ["MiketaGrammars"]),
     ],

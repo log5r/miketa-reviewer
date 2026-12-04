@@ -9,7 +9,7 @@ let commonSwiftSettings: [SwiftSetting] = [
 
 let package = Package(
     name: "MiketaKit",
-    platforms: [.macOS("27.2"), .iOS("27.2")],
+    platforms: [.macOS("27.0"), .iOS("27.2")],
     products: [
         // 全 OS。iOS でのビルド検査はこのプロダクトだけを対象にする（設計書 1.3）
         .library(name: "MiketaCore", targets: ["DiffCore", "GitKit", "WorkspaceKit", "SyntaxKit"]),
