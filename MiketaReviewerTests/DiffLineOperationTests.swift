@@ -341,7 +341,7 @@ final class DiffLineOperationTests {
         let content = try #require(ErrorPresenter.content(for: GitIndexError.lineEditingUnsupported(RepoPath("dir/big.bin"), .filter("lfs"))))
         #expect(content.message.contains("big.bin"))
         #expect(content.informativeText.contains("lfs"))
-        for limitation in [LineEditingLimitation.submodule, .symbolicLink, .conflict, .pathNotUTF8] {
+        for limitation in [LineEditingLimitation.submodule, .symbolicLink, .conflict, .pathNotUTF8, .encodingChanged] {
             let other = try #require(ErrorPresenter.content(for: GitIndexError.lineEditingUnsupported(RepoPath("x"), limitation)))
             #expect(other.informativeText != content.informativeText)
         }

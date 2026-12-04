@@ -14,6 +14,11 @@ public protocol GitIndexWriting: Sendable {
     ///   （項目がない、intent-to-add の項目）ことを表す
     /// - Throws: `GitIndexError.indexChanged`（照合で食い違った。書かない）、`.lineEditingUnsupported`
     func writeIndexEntry(_ entry: IndexEdit.Result, path: RepoPath, expected: ObjectID?) async throws
+    /// インデックスの項目が計算したときのままかを照合する（書かない。T46 の選択単位の破棄が使う）。
+    ///
+    /// - Parameter expected: `writeIndexEntry(_:path:expected:)` と同じ規則の oid
+    /// - Throws: `GitIndexError.indexChanged`（食い違った）
+    func checkIndexEntry(_ path: RepoPath, expected: ObjectID?) async throws
 
     /// 追跡中のファイルの作業ツリーを、インデックスの内容へ戻す（設計書 5.3 の手順 6。T36）。
     ///
@@ -40,6 +45,9 @@ public enum LineEditingLimitation: Sendable, Hashable {
     case conflict
     /// パスが UTF-8 でない
     case pathNotUTF8
+    /// 差分の両側で改行の単位が違う（UTF-8 などと UTF-16 の間でエンコーディングが変わった）。
+    /// git でなく、選択単位の入口が差分から判定する（T46）
+    case encodingChanged
 }
 
 /// インデックスへの書き込みのエラー（設計書 5.3）

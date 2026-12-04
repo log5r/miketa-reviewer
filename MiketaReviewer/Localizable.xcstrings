@@ -1141,6 +1141,17 @@
         }
       }
     },
+    "The file’s encoding differs between the two versions (for example, UTF-8 and UTF-16), so its lines can’t be changed separately. Stage, unstage, or discard the whole file in the Changes navigator." : {
+      "comment" : "Alert detail when selected lines can't be staged because the file's encoding changed between the two sides of the diff (for example, between UTF-8 and UTF-16)",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2 つの版でファイルのエンコーディングが違う（UTF-8 と UTF-16 など）ため、行ごとには変更できません。「変更」ナビゲータで、ファイル全体をステージ、アンステージ、または破棄してください。"
+          }
+        }
+      }
+    },
     "The file or its staged content changed after the diff was shown, so nothing was changed. The diff has been updated. Select the changes again." : {
       "comment" : "Explanation in the alert shown when staging or discarding selected changes was stopped because the file or the index changed",
       "localizations" : {

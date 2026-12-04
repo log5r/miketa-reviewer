@@ -637,6 +637,73 @@ struct RepositoryModelTests {
         )
         #expect(client.writes == [.record(.preDiscard), .discard([]), .record(.preDiscard), .discard([])])
         #expect(host.operations == [.trash(WorkspacePath("new.txt")!)])
+        // 破棄の前に、インデックスの項目が計算したときのままかを確かめた
+        #expect(client.indexChecks == [
+            FakeIndexCheck(path: RepoPath("f.txt"), expected: Self.indexID),
+            FakeIndexCheck(path: RepoPath("new.txt"), expected: nil),
+        ])
+        await close(session)
+    }
+
+    /// 計算した後にインデックスが変わったら、選択した行を破棄しない（計算したときのインデックスの内容へ戻してしまうため）
+    @Test func discardingIsRejectedWhenTheIndexChanged() async throws {
+        let session = try await loadedSession()
+        host.addFile("f.txt")
+        contents.setFile("f.txt", "A\nb\nC\n")
+        let modified = try await diff(index: "a\nb\nc\n", workTree: "A\nb\nC\n")
+        client.setIndexChanged(RepoPath("f.txt"))
+
+        await #expect(throws: GitIndexError.indexChanged(RepoPath("f.txt"))) {
+            try await session.repository.apply(
+                .discard, to: modified, basis: basis(.workingTreeToIndex), selection: IndexEdit.Selection(changes: modified.lines.changes)
+            )
+        }
+        #expect(client.writes.isEmpty)
+        #expect(contents.data(at: "f.txt") == Data("A\nb\nC\n".utf8))
+        await close(session)
+    }
+
+    /// 表示した後に未追跡のファイルが変わったら、まとめてゴミ箱へ移さない
+    @Test func discardingAnUntrackedFileChecksItsContents() async throws {
+        let session = try await loadedSession()
+        host.addFile("new.txt")
+        contents.setFile("new.txt", "new\nmore\n")
+        let shown = try await diff(index: "", workTree: "new\n")
+        let untrackedBasis = basis(.workingTreeToIndex, path: "new.txt", indexID: nil, oldExists: false, isUntracked: true)
+
+        await #expect(throws: RepositoryError.workingTreeChanged(RepoPath("new.txt"))) {
+            try await session.repository.apply(.discard, to: shown, basis: untrackedBasis, selection: IndexEdit.Selection(changes: shown.lines.changes))
+        }
+        #expect(host.operations.isEmpty)
+        #expect(contents.data(at: "new.txt") == Data("new\nmore\n".utf8))
+
+        // ほかでステージされて追跡中になった
+        contents.setFile("new.txt", "new\n")
+        client.setIndexChanged(RepoPath("new.txt"))
+        await #expect(throws: GitIndexError.indexChanged(RepoPath("new.txt"))) {
+            try await session.repository.apply(.discard, to: shown, basis: untrackedBasis, selection: IndexEdit.Selection(changes: shown.lines.changes))
+        }
+        #expect(host.operations.isEmpty)
+        await close(session)
+    }
+
+    /// 両側の改行の単位が違う（UTF-8 と UTF-16 の間でエンコーディングが変わった）差分は、止まらずに断る
+    @Test func encodingChangesAreRejected() async throws {
+        let session = try await loadedSession()
+        let old = DiffText(bytes: Array("a\n".utf8))
+        let new = DiffText(bytes: [0x62, 0x00, 0x0A, 0x00], unit: .utf16LittleEndian)
+        let diff = FileDiff(old: old, new: new, lines: try await LineDiffer.diff(from: old, to: new))
+        let all = IndexEdit.Selection(changes: diff.lines.changes)
+
+        for operation in [DiffLineOperation.stage, .discard] {
+            await #expect(throws: GitIndexError.lineEditingUnsupported(RepoPath("f.txt"), .encodingChanged)) {
+                try await session.repository.apply(operation, to: diff, basis: basis(.workingTreeToIndex), selection: all)
+            }
+        }
+        await #expect(throws: GitIndexError.lineEditingUnsupported(RepoPath("f.txt"), .encodingChanged)) {
+            try await session.repository.apply(.unstage, to: diff, basis: basis(.indexToHead), selection: all)
+        }
+        #expect(client.writes.isEmpty)
         await close(session)
     }
 

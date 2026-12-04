@@ -87,6 +87,11 @@ struct ErrorPresenter {
                 localized: "The file name can’t be passed to Git line by line. Stage, unstage, or discard the whole file in the Changes navigator.",
                 comment: "Alert detail when selected lines can't be staged because the path is not valid UTF-8"
             )
+        case .encodingChanged:
+            String(
+                localized: "The file’s encoding differs between the two versions (for example, UTF-8 and UTF-16), so its lines can’t be changed separately. Stage, unstage, or discard the whole file in the Changes navigator.",
+                comment: "Alert detail when selected lines can't be staged because the file's encoding changed between the two sides of the diff (for example, between UTF-8 and UTF-16)"
+            )
         }
         return Content(
             message: String(

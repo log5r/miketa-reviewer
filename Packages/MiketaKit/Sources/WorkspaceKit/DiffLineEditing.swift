@@ -89,6 +89,7 @@ extension RepositoryModel {
     ///
     /// 選択が変更のすべてで、片側の内容がない（ファイルの追加か削除）ときは、ファイル単位の操作にする（blob 方式では、
     /// 削除の代わりに空のファイルが残るため）。それ以外は blob 方式で書く。破棄は記録してから書く（`discard(_:)`）。
+    /// 破棄は、インデックスの項目と作業ツリーのファイルが計算したときのままかを確かめてから書く。
     ///
     /// - Parameters:
     ///   - diff: 差分のタブが計算した差分
@@ -96,7 +97,8 @@ extension RepositoryModel {
     ///   - order: 変更の一部の行だけを選んだときの並び。設定（SET-05）は T52 で足す
     /// - Returns: 破棄で記録したスナップショット。ステージとアンステージ、選択が空のときは nil
     /// - Throws: `RepositoryError.notAvailable`（信頼済みで開けていない、比較対象で使えない操作）、
-    ///   `GitIndexError.indexChanged`、`.lineEditingUnsupported`、`RepositoryError.workingTreeChanged`、git とホストの失敗
+    ///   `GitIndexError.indexChanged`、`.lineEditingUnsupported`（両側のエンコーディングの改行の単位が違えば `.encodingChanged`）、
+    ///   `RepositoryError.workingTreeChanged`、git とホストの失敗
     @discardableResult
     public func apply(
         _ operation: DiffLineOperation,
@@ -112,6 +114,11 @@ extension RepositoryModel {
         let path = basis.path
         let wholeFile = selection.covers(changes)
 
+        // 破棄は計算したときのインデックスの内容へ戻すので、確認の間にインデックスが変わっていたら断る
+        if operation == .discard {
+            try await checkIndexEntry(path, expected: basis.indexID)
+        }
+
         switch operation {
         case .stage where wholeFile && !basis.newExists:
             try await stage([path])
@@ -120,11 +127,15 @@ extension RepositoryModel {
             try await unstage([path])
             return nil
         case .discard where wholeFile && basis.isUntracked:
-            return try await discard([.untrackedFile(path)])
+            return try await discard([.untrackedFile(path, expected: diff.new.bytes)])
         default:
             break
         }
 
+        // `IndexEdit` は両側の改行の単位が同じことを前提とする（UTF-8 などと UTF-16 の間で変わったものは断る）
+        guard diff.old.unit == diff.new.unit else {
+            throw GitIndexError.lineEditingUnsupported(path, .encodingChanged)
+        }
         if case .unsupported(let limitation) = try await lineEditingSupport(for: path) {
             throw GitIndexError.lineEditingUnsupported(path, limitation)
         }

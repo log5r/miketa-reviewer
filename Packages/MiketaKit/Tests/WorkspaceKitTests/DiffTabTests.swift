@@ -186,6 +186,28 @@ struct DiffTabComputerTests {
         #expect(changed)
     }
 
+    /// 内容がない側は、もう片側の改行の単位にそろえる（T46。新規の UTF-16 のファイルの一部をステージしても止まらない）
+    @Test func emptySideTakesTheOtherSidesLineBreakUnit() async throws {
+        let utf16: [UInt8] = [0xFF, 0xFE] + Array("x\ny\n".utf16).flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        let added = try await compute(oldBytes: nil, newBytes: Data(utf16), entry: .untracked(RepoPath("new.txt")))
+        guard case .text(let addedDiff) = added.body else {
+            Issue.record("テキストの差分にならない: \(added.body)")
+            return
+        }
+        #expect(addedDiff.diff.old.unit == .utf16LittleEndian)
+        #expect(addedDiff.diff.new.unit == .utf16LittleEndian)
+        let firstLine = IndexEdit.stage(addedDiff.diff, selection: IndexEdit.Selection(new: [0]))
+        #expect(firstLine.bytes == Array(utf16.prefix(6)))
+
+        // 中身を消した（空のファイルが残る）側も同じ
+        let emptied = try await compute(oldBytes: Data(utf16), newBytes: Data(), entry: tracked("a.txt"))
+        guard case .text(let emptiedDiff) = emptied.body else {
+            Issue.record("テキストの差分にならない: \(emptied.body)")
+            return
+        }
+        #expect(emptiedDiff.diff.new.unit == .utf16LittleEndian)
+    }
+
     /// 選んだ変更の操作の前提（T46）。テキストの差分で、追跡中か未追跡の項目があるときだけ作る
     @Test func editBasisRecordsWhatTheDiffWasComputedFrom() async throws {
         let modified = try await compute(old: "a\n", new: "b\n", entry: tracked("a.txt"), comparison: .workingTreeToIndex)

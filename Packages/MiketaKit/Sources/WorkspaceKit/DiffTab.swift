@@ -211,8 +211,14 @@ public enum DiffTabComputer {
         if (input.old ?? Data()) == (input.new ?? Data()) {
             return DiffTabContent(body: .identical, notes: notes)
         }
-        guard let old = try await side(input.old), let new = try await side(input.new) else {
+        guard var old = try await side(input.old), var new = try await side(input.new) else {
             return DiffTabContent(body: .binary(oldSize: oldSize, newSize: newSize), notes: notes)
+        }
+        // 内容がない側は、もう片側の改行の単位にそろえる（ステージと破棄の `IndexEdit` が両側の単位をそろえて求めるため）
+        if old.text.bytes.isEmpty {
+            old.text = DiffText(bytes: [], unit: new.text.unit)
+        } else if new.text.bytes.isEmpty {
+            new.text = DiffText(bytes: [], unit: old.text.unit)
         }
         if !input.allowsLargeFile, max(old.text.lineCount, new.text.lineCount) > maximumLineCount {
             return DiffTabContent(body: .tooLarge(oldSize: oldSize, newSize: newSize), notes: notes)
