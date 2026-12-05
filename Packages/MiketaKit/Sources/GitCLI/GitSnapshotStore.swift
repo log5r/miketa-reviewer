@@ -88,6 +88,7 @@ public struct GitSnapshotStore: SnapshotStore {
     }
 
     private func record(_ kind: SnapshotKind, scope: SnapshotScope, writer: GitRepositoryExecutor.WriteScope) async throws -> Snapshot {
+        guard scope.isValid else { throw SnapshotError.invalidScope(scope) }
         let index = try makeTemporaryIndex()
         defer { try? FileManager.default.removeItem(at: index) }
         let indexEnvironment = ["GIT_INDEX_FILE": index.path(percentEncoded: false)]
@@ -137,12 +138,121 @@ public struct GitSnapshotStore: SnapshotStore {
             let refName = refPrefix(for: scope) + Self.refComponent(number: try await nextNumber(scope: scope, writer: writer), kind: kind)
             do {
                 _ = try await writer.run(command(["update-ref", refName, commit.hex, ""]))
-                return Snapshot(refName: refName, commit: commit, kind: kind, scope: scope, excluded: excluded)
+                return Snapshot(refName: refName, commit: commit, kind: kind, scope: scope, excluded: excluded, head: head)
             } catch GitError.commandFailed(let record) where attempt < Self.refCreationAttempts
                 && record.standardErrorTail.range(of: Data("reference already exists".utf8)) != nil {
                 Self.logger.notice("Snapshot ref \(refName, privacy: .public) already exists; retrying")
             }
         }
+    }
+
+    // MARK: - 比較と一覧
+
+    /// ツリー同士の比較（`diff-tree -r -M -z`）。コミットを渡すと、そのツリーを比べる
+    public func changes(from start: Snapshot, to end: Snapshot) async throws -> [TreeChange] {
+        var command = GitCommand(["diff-tree", "-r", "-M", "-z", "--no-commit-id", start.commit.hex, end.commit.hex], access: .read)
+        command.origin = .background
+        let output = try await executor.run(command)
+        do {
+            return try GitParser.treeChanges(output.standardOutput)
+        } catch {
+            throw GitError.parseFailed(error)
+        }
+    }
+
+    /// 範囲の参照を読み、連番の順に返す。名前の形が違う参照は飛ばす
+    public func list(scope: SnapshotScope) async throws -> [Snapshot] {
+        guard scope.isValid else { throw SnapshotError.invalidScope(scope) }
+        let prefix = refPrefix(for: scope)
+        var command = GitCommand(
+            ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(parent)%00%(contents)%00", prefix],
+            access: .read
+        )
+        command.origin = .background
+        let output = try await executor.run(command)
+        let fields = output.standardOutput.split(separator: 0, omittingEmptySubsequences: false)
+        var snapshots: [(number: Int, snapshot: Snapshot)] = []
+        var index = 0
+        while index + 3 < fields.count {
+            defer { index += 4 }
+            let refName = String(decoding: fields[index], as: UTF8.self).trimmingCharacters(in: .newlines)
+            guard refName.hasPrefix(prefix),
+                  let (number, kind) = Self.parseRefComponent(String(refName.dropFirst(prefix.count))),
+                  let commit = ObjectID(hex: String(decoding: fields[index + 1], as: UTF8.self)) else { continue }
+            let parent = String(decoding: fields[index + 2], as: UTF8.self).split(separator: " ").first.flatMap { ObjectID(hex: $0) }
+            let message = String(decoding: fields[index + 3], as: UTF8.self)
+            snapshots.append((number, Snapshot(
+                refName: refName,
+                commit: commit,
+                kind: kind,
+                scope: scope,
+                excluded: Self.exclusions(inMessage: message),
+                head: parent
+            )))
+        }
+        return snapshots.sorted { $0.number < $1.number }.map(\.snapshot)
+    }
+
+    /// 参照の名前の最後の要素（`000001-turn-start`）を読む
+    static func parseRefComponent(_ component: String) -> (Int, SnapshotKind)? {
+        guard let dash = component.firstIndex(of: "-"), let number = Int(component[..<dash]) else { return nil }
+        guard let kind = SnapshotKind(rawValue: String(component[component.index(after: dash)...])) else { return nil }
+        return (number, kind)
+    }
+
+    /// コミットメッセージの `Miketa-Excluded` の trailer を読む（`message(kind:scope:mergeHead:excluded:)` の逆）
+    static func exclusions(inMessage message: String) -> [SnapshotExclusion] {
+        message.split(separator: "\n").compactMap { line -> SnapshotExclusion? in
+            guard line.hasPrefix("Miketa-Excluded: ") else { return nil }
+            let value = line.dropFirst("Miketa-Excluded: ".count)
+            if value.hasPrefix("nested-repository ") {
+                return unquoted(value.dropFirst("nested-repository ".count)).map {
+                    SnapshotExclusion(path: $0, reason: .nestedRepository)
+                }
+            }
+            if value.hasPrefix("too-large ") {
+                let rest = value.dropFirst("too-large ".count)
+                guard let space = rest.firstIndex(of: " "), let size = Int64(rest[..<space]),
+                      let path = unquoted(rest[rest.index(after: space)...]) else { return nil }
+                return SnapshotExclusion(path: path, reason: .tooLarge(size: size))
+            }
+            return nil
+        }
+    }
+
+    /// `quoted(_:)` の逆。引用符で囲まれていなければそのまま
+    static func unquoted(_ text: Substring) -> RepoPath? {
+        guard text.hasPrefix("\""), text.hasSuffix("\""), text.count >= 2 else {
+            return RepoPath(bytes: text.utf8)
+        }
+        let inner = Array(text.utf8.dropFirst().dropLast())
+        var bytes: [UInt8] = []
+        var position = 0
+        while position < inner.count {
+            let byte = inner[position]
+            guard byte == UInt8(ascii: "\\") else {
+                bytes.append(byte)
+                position += 1
+                continue
+            }
+            guard position + 1 < inner.count else { return nil }
+            let next = inner[position + 1]
+            switch next {
+            case UInt8(ascii: "t"): bytes.append(0x09); position += 2
+            case UInt8(ascii: "n"): bytes.append(0x0A); position += 2
+            case UInt8(ascii: "\""), UInt8(ascii: "\\"): bytes.append(next); position += 2
+            case UInt8(ascii: "0")...UInt8(ascii: "7"):
+                guard position + 3 < inner.count,
+                      let value = UInt8(String(decoding: inner[(position + 1)...(position + 3)], as: UTF8.self), radix: 8) else {
+                    return nil
+                }
+                bytes.append(value)
+                position += 4
+            default:
+                return nil
+            }
+        }
+        return RepoPath(bytes: bytes)
     }
 
     /// 記録の 1 回の git 実行

@@ -335,10 +335,15 @@ public final class RepositoryModel {
     /// 進行中の操作を続行・中止・スキップする。読み直しを終えてから返す（失敗しても）。
     ///
     /// 続行やスキップが次のコミットで止まると、進行中の操作と競合が変わる。返った時点で古い状態が残っていると、
-    /// 呼び出し側（`RemoteOperations`）が古い競合の数で次の指示を許してしまうため、読み直しを待つ（T49）
+    /// 呼び出し側（`RemoteOperations`）が古い競合の数で次の指示を許してしまうため、読み直しを待つ（T49）。
+    /// 中止は解決途中の作業ツリーの変更を捨てるので、先に `pre-reset` を記録する。記録に失敗したら中止しない
+    /// （仕様 RV-01。計画 3 の M5）
     @discardableResult
     public func control(_ operation: InProgressOperation, _ action: OperationAction) async throws -> OperationOutcome {
         let client = try writableClient()
+        if action == .abort {
+            _ = try await client.record(.preReset, scope: .local)
+        }
         do {
             let outcome = try await client.control(operation, action)
             await reloadAndWait()

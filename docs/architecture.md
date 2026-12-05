@@ -2242,6 +2242,28 @@ public struct SnapshotExclusion: Sendable, Hashable {
 - 参照の連番は、`for-each-ref` で同じ wt-id と scope の参照を読み、先頭の数の最大に 1 を足して 6 桁の 0 埋めにする（`refs/miketa/main/local/000001-pre-discard`）。`update-ref` の古い値に空を渡すので、参照が既にあれば失敗する。そのときは連番を読み直して 3 回までやり直す（ほかのプロセスが同時に記録したとき）。
 - コミットメッセージは、1 行目を `Miketa snapshot: <種類>` にし、空行の後に trailer を置く。`Miketa-Kind`、`Miketa-Scope`、`MERGE_HEAD` があれば `Miketa-Merge-Head`、除外したファイルごとに `Miketa-Excluded: too-large <バイト数> <パス>` か `Miketa-Excluded: nested-repository <パス>` である。パスは、制御文字、`"`、`\`、UTF-8 でないバイトを含むときだけ、git と同じく `"` で囲んで 8 進でエスケープする。
 
+T61 で足したこと（フェーズ 3。計画 3 の N4）:
+
+```swift
+public protocol SnapshotStore: Sendable {
+    func record(_ kind: SnapshotKind, scope: SnapshotScope) async throws -> Snapshot
+    func changes(from start: Snapshot, to end: Snapshot) async throws -> [TreeChange]
+    func list(scope: SnapshotScope) async throws -> [Snapshot]
+}
+public enum SnapshotKind: String { case turnStart = "turn-start", turnEnd = "turn-end", preDiscard = "pre-discard", preReset = "pre-reset" }
+public enum SnapshotScope { case local, session(String)   // セッションの ID（GitKit は AgentKit に依存しないので文字列）
+    var component: String; init(component:); var isValid: Bool }
+public enum SnapshotError: Error { case invalidScope(SnapshotScope) }
+public struct Snapshot { …; public var head: ObjectID? }   // 記録したときの HEAD（コミットの親）。最初のコミットの前は nil
+```
+
+- セッションの ID は参照の名前の 1 段になるので、英数字と `-`、`_`、`.` だけで、`.` で始まらず、`..` と末尾の `.lock` を含まず、`local` でないものに限る。ほかは `record` と `list` が `invalidScope` を投げる（参照を作らない）。Claude Code と Codex のセッションの ID（UUID）は満たす。
+- `changes` は `diff-tree -r -M -z --no-commit-id <start> <end>` でスナップショットのコミットのツリー同士を比べ、5.2 の raw 形式のパーサで読む。ユーザーのインデックスと HEAD を通さないので、人間のステージとコミットは結果に出ない。開始時に未追跡だったファイルもスナップショットに入っているので、その変更と削除も出る。読むだけなので `withWriteAccess` の外で実行する。
+- `head` は記録のコミットの親で、ターンの開始時と終了時で比べると、ターンの間に HEAD が変わったか分かる（6.4）。
+- `list` は `for-each-ref --format=%(refname)%00%(objectname)%00%(parent)%00%(contents)%00 refs/miketa/<wt-id>/<scope>/` で読み、名前の連番の順に返す。種類は名前の末尾から、除外したファイルはコミットメッセージの `Miketa-Excluded` の trailer から（引用符のパスは 8 進のエスケープを戻して）読む。形の違う参照は飛ばす。
+- 進行中の操作の中止（`RepositoryModel.control(_:.abort)`）は、先に `pre-reset` を `local` に記録し、記録に失敗したら中止しない（計画 3 の M5）。続行とスキップは記録しない。
+- 性能（`PerformanceTests`）: 10 万ファイルのリポジトリで、20 個の変更の比較は 14 ms（上限は仕様 10.7 の約 0.2 秒の 3 倍の 600 ms）。
+
 - 掃除（RV-13、P1。P0 の間は参照が溜まるだけで、掃除しない）は次のとおり。参照の削除は `update-ref --stdin` でまとめて行う。保持期間は、ターンのものが 14 日、破棄・reset・復元の前のものが 30 日である。LFS を使うリポジトリでは、どちらも 7 日にする。掃除はワークスペースを開いたときと、開いている間は 1 日 1 回行う。アプリは gc を実行しない。
 
 ---

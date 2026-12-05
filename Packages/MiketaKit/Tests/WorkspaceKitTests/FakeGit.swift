@@ -563,6 +563,15 @@ final class FakeGitClient: GitClient {
         return FakeGit.snapshot
     }
 
+    /// 比較は使わない（ターンの比較は T62 で偽の SnapshotStore を使う）
+    func changes(from start: Snapshot, to end: Snapshot) async throws -> [TreeChange] {
+        []
+    }
+
+    func list(scope: SnapshotScope) async throws -> [Snapshot] {
+        []
+    }
+
     /// 記録し、止めていれば進めるまで待ち、設定した失敗を投げる（キャンセルは見ない）
     private func write(_ write: FakeGitWrite) async throws {
         let (isHeld, ready) = state.withLock { state in
