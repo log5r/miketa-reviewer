@@ -399,6 +399,20 @@ struct MainMenuBuilder {
         menu.addItem(.separator())
         menu.addItem(title: SourceControlPresentation.newBranch, action: #selector(WorkspaceWindowController.createNewBranch(_:)))
         menu.addItem(.separator())
+        // 進行中の操作（T49）。受け手はワークスペースのウィンドウで、名前は検証のときにいまの操作に合わせる。キー等価は付けない
+        menu.addItem(
+            title: OperationBannerPresentation.menuTitle(.continue, operation: nil),
+            action: #selector(WorkspaceWindowController.continueInProgressOperation(_:))
+        )
+        menu.addItem(
+            title: OperationBannerPresentation.menuTitle(.skip, operation: nil),
+            action: #selector(WorkspaceWindowController.skipInProgressOperation(_:))
+        )
+        menu.addItem(
+            title: OperationBannerPresentation.menuTitle(.abort, operation: nil),
+            action: #selector(WorkspaceWindowController.abortInProgressOperation(_:))
+        )
+        menu.addItem(.separator())
         menu.addItem(title: SourceControlStrings.createRepository, action: #selector(WorkspaceWindowController.createGitRepository(_:)))
         return menu
     }

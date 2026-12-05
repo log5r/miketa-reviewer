@@ -15,6 +15,8 @@ protocol SourceControlPrompting: Sendable {
     func newBranchName(hint: String, on window: NSWindow, validate: @escaping @MainActor (String) async -> String?) async -> String?
     /// 知らせる（pull が競合で止まったときなど）
     func inform(message: String, informativeText: String, on window: NSWindow) async
+    /// 進行中の操作を中止してよいかを確かめる（T49。GIT-09）
+    func confirmAbort(_ operation: InProgressOperation, on window: NSWindow) async -> Bool
 }
 
 extension SourceControlPrompting {
@@ -37,6 +39,8 @@ struct SourceControlAlert: SourceControlPrompting {
         static let rejectedForcePush = "push-rejected-force-push"
         static let rejectedOK = "push-rejected-ok"
         static let remotePopUp = "push-remote-pop-up"
+        static let abortConfirm = "operation-abort-confirm"
+        static let abortCancel = "operation-abort-cancel"
     }
 
     func chooseRemote(_ remotes: [String], on window: NSWindow) async -> String? {
@@ -104,6 +108,27 @@ struct SourceControlAlert: SourceControlPrompting {
         alert.messageText = message
         alert.informativeText = informativeText
         _ = await alert.beginSheetModal(for: window)
+    }
+
+    func confirmAbort(_ operation: InProgressOperation, on window: NSWindow) async -> Bool {
+        await Self.makeAbortAlert(operation).beginSheetModal(for: window) == .alertSecondButtonReturn
+    }
+
+    /// 進行中の操作の中止の確認（T49）。「キャンセル」が既定（Return）で、「中止」は破壊的な操作のボタン（既定にしない）。
+    /// 設定（SET-05）によらず必ず出す（計画 2 の K7 が切れるのは変更の破棄の確認だけ）
+    static func makeAbortAlert(_ operation: InProgressOperation) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = OperationBannerPresentation.abortConfirmationTitle(operation)
+        alert.informativeText = OperationBannerPresentation.abortConfirmationText
+        let cancel = alert.addButton(withTitle: SourceControlPresentation.cancel)
+        cancel.keyEquivalent = "\r"
+        cancel.setAccessibilityIdentifier(Identifier.abortCancel)
+        let abort = alert.addButton(withTitle: OperationBannerPresentation.abortButton)
+        abort.keyEquivalent = ""
+        abort.hasDestructiveAction = true
+        abort.setAccessibilityIdentifier(Identifier.abortConfirm)
+        return alert
     }
 }
 

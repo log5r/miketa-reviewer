@@ -151,6 +151,50 @@
         }
       }
     },
+    "A cherry-pick is in progress." : {
+      "comment" : "First sentence of the banner while Git is cherry-picking",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェリーピックの途中です。"
+          }
+        }
+      }
+    },
+    "A merge is in progress." : {
+      "comment" : "First sentence of the banner while Git is merging",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マージの途中です。"
+          }
+        }
+      }
+    },
+    "A rebase is in progress." : {
+      "comment" : "First sentence of the banner while Git is rebasing",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リベースの途中です。"
+          }
+        }
+      }
+    },
+    "A revert is in progress." : {
+      "comment" : "First sentence of the banner while Git is reverting",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リバートの途中です。"
+          }
+        }
+      }
+    },
     "A text diff isn’t shown for binary files." : {
       "comment" : "Message shown in a diff tab for a binary file",
       "localizations" : {
@@ -158,6 +202,127 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "バイナリファイルのテキストの差分は表示しません。"
+          }
+        }
+      }
+    },
+    "Abort" : {
+      "comment" : "Destructive button in the alert that confirms aborting a merge, rebase, cherry-pick, or revert",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中止"
+          }
+        }
+      }
+    },
+    "Abort Cherry-Pick…" : {
+      "comment" : "Source Control menu item while cherry-picking",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェリーピックを中止…"
+          }
+        }
+      }
+    },
+    "Abort Merge…" : {
+      "comment" : "Source Control menu item while merging",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マージを中止…"
+          }
+        }
+      }
+    },
+    "Abort Operation…" : {
+      "comment" : "Disabled Source Control menu item when no merge, rebase, cherry-pick, or revert is in progress",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作を中止…"
+          }
+        }
+      }
+    },
+    "Abort Rebase…" : {
+      "comment" : "Source Control menu item while rebasing",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リベースを中止…"
+          }
+        }
+      }
+    },
+    "Abort Revert…" : {
+      "comment" : "Source Control menu item while reverting",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リバートを中止…"
+          }
+        }
+      }
+    },
+    "Abort the cherry-pick?" : {
+      "comment" : "Title of the alert that confirms aborting a cherry-pick",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェリーピックを中止しますか？"
+          }
+        }
+      }
+    },
+    "Abort the merge?" : {
+      "comment" : "Title of the alert that confirms aborting a merge",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マージを中止しますか？"
+          }
+        }
+      }
+    },
+    "Abort the rebase?" : {
+      "comment" : "Title of the alert that confirms aborting a rebase",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リベースを中止しますか？"
+          }
+        }
+      }
+    },
+    "Abort the revert?" : {
+      "comment" : "Title of the alert that confirms aborting a revert",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リバートを中止しますか？"
+          }
+        }
+      }
+    },
+    "Abort…" : {
+      "comment" : "Banner button that aborts a merge, rebase, cherry-pick, or revert after confirmation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中止…"
           }
         }
       }
@@ -294,6 +459,28 @@
         }
       }
     },
+    "Commit Merge…" : {
+      "comment" : "Banner button and Source Control menu item that moves to the commit message to finish a merge",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マージをコミット…"
+          }
+        }
+      }
+    },
+    "Commit the resolved changes and apply the remaining commits" : {
+      "comment" : "Help tag of the Continue button in the banner",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解決した変更をコミットし、残りのコミットを当てます"
+          }
+        }
+      }
+    },
     "Commit the staged changes (⌘Return in the message)" : {
       "comment" : "Help tag of the Commit button when it can commit",
       "localizations" : {
@@ -356,6 +543,61 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更を含む"
+          }
+        }
+      }
+    },
+    "Continue" : {
+      "comment" : "Banner button that continues a rebase, cherry-pick, or revert",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "続行"
+          }
+        }
+      }
+    },
+    "Continue Cherry-Pick" : {
+      "comment" : "Source Control menu item while cherry-picking",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェリーピックを続行"
+          }
+        }
+      }
+    },
+    "Continue Operation" : {
+      "comment" : "Disabled Source Control menu item when no merge, rebase, cherry-pick, or revert is in progress",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作を続行"
+          }
+        }
+      }
+    },
+    "Continue Rebase" : {
+      "comment" : "Source Control menu item while rebasing",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リベースを続行"
+          }
+        }
+      }
+    },
+    "Continue Revert" : {
+      "comment" : "Source Control menu item while reverting",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リバートを続行"
           }
         }
       }
@@ -635,6 +877,17 @@
         }
       }
     },
+    "Git is rebasing your branch. Resolve the conflicts in the Changes navigator and stage the files, then click Continue in the banner at the top of the window." : {
+      "comment" : "Explanation when a pull stopped in a rebase with conflicts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git がブランチをリベースしている途中です。「変更」ナビゲータで競合を解決してファイルをステージし、ウインドウの上のバナーで「続行」をクリックしてください。"
+          }
+        }
+      }
+    },
     "Git isn’t installed. In Terminal, run “xcode-select --install” to install the Command Line Tools for Xcode." : {
       "comment" : "Alert detail when Git isn't installed",
       "localizations" : {
@@ -664,6 +917,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Git の出力"
+          }
+        }
+      }
+    },
+    "Git returns the branch and the files to the state before the operation started. Changes made during the operation, such as resolved conflicts, are lost and can’t be restored." : {
+      "comment" : "Explanation in the alert that confirms aborting a merge, rebase, cherry-pick, or revert",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチとファイルを、操作を始める前の状態に戻します。競合の解決など、操作の途中で行った変更は失われ、元に戻せません。"
           }
         }
       }
@@ -811,6 +1075,17 @@
         }
       }
     },
+    "Leave out the commit being applied and go on to the next one" : {
+      "comment" : "Help tag of the Skip button in the banner",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当てている途中のコミットを除いて、次のコミットへ進みます"
+          }
+        }
+      }
+    },
     "Light" : {
       "comment" : "Appearance option in Settings",
       "localizations" : {
@@ -910,6 +1185,39 @@
         }
       }
     },
+    "No conflicts remain. Commit the merge to finish it." : {
+      "comment" : "Second sentence of the banner for a merge in progress without conflicts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合はありません。マージをコミットすると、マージが終わります。"
+          }
+        }
+      }
+    },
+    "No conflicts remain. Continue to apply the remaining commits." : {
+      "comment" : "Second sentence of the banner for a rebase, cherry-pick, or revert in progress without conflicts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "競合はありません。続行すると、残りのコミットを当てます。"
+          }
+        }
+      }
+    },
+    "No Git operation is in progress." : {
+      "comment" : "Help tag of Continue, Skip, or Abort when no merge, rebase, cherry-pick, or revert is in progress",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "進行中の Git の操作はありません。"
+          }
+        }
+      }
+    },
     "No Matches" : {
       "comment" : "Shown in the Open Quickly panel when no file matches what was typed",
       "localizations" : {
@@ -950,6 +1258,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "クイックオープン…"
+          }
+        }
+      }
+    },
+    "operation-banner.message" : {
+      "comment" : "Banner for an operation in progress. The arguments are the operation sentence and the conflict sentence",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@%2$@"
           }
         }
       }
@@ -1082,6 +1407,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ から名前を変更（類似度 %2$lld%%）"
+          }
+        }
+      }
+    },
+    "Resolve the conflicts and stage the files first." : {
+      "comment" : "Help tag of Continue or Commit Merge while conflicts remain",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に競合を解決して、ファイルをステージしてください。"
           }
         }
       }
@@ -1240,6 +1576,28 @@
         }
       }
     },
+    "Skip" : {
+      "comment" : "Banner button that skips the commit being applied by a rebase, cherry-pick, or revert",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキップ"
+          }
+        }
+      }
+    },
+    "Skip Current Commit" : {
+      "comment" : "Source Control menu item that skips the commit being applied by a rebase, cherry-pick, or revert",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコミットをスキップ"
+          }
+        }
+      }
+    },
     "spaces" : {
       "comment" : "Unit after the tab width field in Settings",
       "localizations" : {
@@ -1324,6 +1682,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "読み上げを停止"
+          }
+        }
+      }
+    },
+    "Stop the cherry-pick and go back to the state before it started" : {
+      "comment" : "Help tag of the Abort button in the banner while cherry-picking",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェリーピックをやめて、始める前の状態に戻します"
+          }
+        }
+      }
+    },
+    "Stop the merge and go back to the state before it started" : {
+      "comment" : "Help tag of the Abort button in the banner while merging",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マージをやめて、始める前の状態に戻します"
+          }
+        }
+      }
+    },
+    "Stop the rebase and go back to the state before it started" : {
+      "comment" : "Help tag of the Abort button in the banner while rebasing",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リベースをやめて、始める前の状態に戻します"
+          }
+        }
+      }
+    },
+    "Stop the revert and go back to the state before it started" : {
+      "comment" : "Help tag of the Abort button in the banner while reverting",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リバートをやめて、始める前の状態に戻します"
           }
         }
       }
@@ -1416,6 +1818,28 @@
         }
       }
     },
+    "The cherry-pick couldn’t be aborted." : {
+      "comment" : "Alert title when git cherry-pick --abort failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェリーピックを中止できませんでした。"
+          }
+        }
+      }
+    },
+    "The cherry-pick couldn’t be continued." : {
+      "comment" : "Alert title when git cherry-pick --continue failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェリーピックを続行できませんでした。"
+          }
+        }
+      }
+    },
     "The commit couldn’t be created." : {
       "comment" : "Alert title when git commit failed, for example because a hook failed",
       "localizations" : {
@@ -1434,6 +1858,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "コミットをプッシュできません。"
+          }
+        }
+      }
+    },
+    "The commit couldn’t be skipped." : {
+      "comment" : "Alert title when skipping a commit in a rebase, cherry-pick, or revert failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミットをスキップできませんでした。"
           }
         }
       }
@@ -1559,6 +1994,39 @@
         }
       }
     },
+    "The merge couldn’t be aborted." : {
+      "comment" : "Alert title when git merge --abort failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マージを中止できませんでした。"
+          }
+        }
+      }
+    },
+    "The rebase couldn’t be aborted." : {
+      "comment" : "Alert title when git rebase --abort failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リベースを中止できませんでした。"
+          }
+        }
+      }
+    },
+    "The rebase couldn’t be continued." : {
+      "comment" : "Alert title when git rebase --continue failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リベースを続行できませんでした。"
+          }
+        }
+      }
+    },
     "The remote branch changed after it was last fetched, so it wasn’t replaced." : {
       "comment" : "Alert detail when a force push with lease was rejected because the remote branch moved",
       "localizations" : {
@@ -1610,6 +2078,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "リポジトリの準備ができていないか、ほかの Git の操作が実行中です。"
+          }
+        }
+      }
+    },
+    "The revert couldn’t be aborted." : {
+      "comment" : "Alert title when git revert --abort failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リバートを中止できませんでした。"
+          }
+        }
+      }
+    },
+    "The revert couldn’t be continued." : {
+      "comment" : "Alert title when git revert --continue failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リバートを続行できませんでした。"
           }
         }
       }
@@ -1724,6 +2214,17 @@
         }
       }
     },
+    "Unresolved conflicts: %lld. Resolve them and stage the files to continue." : {
+      "comment" : "Second sentence of the banner for a merge, rebase, cherry-pick, or revert in progress. The argument is the number of conflicted files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解決していない競合: %lld 件。競合を解決してファイルをステージすると、続行できます。"
+          }
+        }
+      }
+    },
     "Unstage Hunk" : {
       "comment" : "Button on a hunk header in a diff that unstages the hunk",
       "localizations" : {
@@ -1808,6 +2309,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "行を折り返す"
+          }
+        }
+      }
+    },
+    "Write the commit message to finish the merge" : {
+      "comment" : "Help tag of the Commit Merge button in the banner",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コミットメッセージを書いて、マージを終えます"
           }
         }
       }
@@ -4437,17 +4949,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "競合のため、プルが途中で止まりました。"
-          }
-        }
-      }
-    },
-    "Git is rebasing your branch. Resolve the conflicts in the Changes navigator and stage the files, then continue the rebase in Terminal with “git rebase --continue”." : {
-      "comment" : "Explanation when a pull stopped in a rebase with conflicts",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Git がブランチをリベースしている途中です。「変更」ナビゲータで競合を解決してファイルをステージし、ターミナルで「git rebase --continue」を実行してリベースを続けてください。"
           }
         }
       }

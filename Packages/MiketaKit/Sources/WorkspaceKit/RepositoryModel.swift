@@ -313,12 +313,21 @@ public final class RepositoryModel {
         try await writableClient().mergeMessage()
     }
 
-    /// 進行中の操作を続行・中止・スキップする
+    /// 進行中の操作を続行・中止・スキップする。読み直しを終えてから返す（失敗しても）。
+    ///
+    /// 続行やスキップが次のコミットで止まると、進行中の操作と競合が変わる。返った時点で古い状態が残っていると、
+    /// 呼び出し側（`RemoteOperations`）が古い競合の数で次の指示を許してしまうため、読み直しを待つ（T49）
     @discardableResult
     public func control(_ operation: InProgressOperation, _ action: OperationAction) async throws -> OperationOutcome {
         let client = try writableClient()
-        defer { reload() }
-        return try await client.control(operation, action)
+        do {
+            let outcome = try await client.control(operation, action)
+            await reloadAndWait()
+            return outcome
+        } catch {
+            await reloadAndWait()
+            throw error
+        }
     }
 
     /// ルートで `git init` を実行し、開き直す。信頼済みでリポジトリでないときだけ行う
@@ -507,6 +516,16 @@ public final class RepositoryModel {
                     self.state = .unavailable(error)
                 }
             }
+        }
+    }
+
+    /// 読み直しを始め、終わるまで待つ。待つ間に別の読み直しに替わったら、それも待つ（最後の読み直しの結果が当たるまで）
+    private func reloadAndWait() async {
+        reload()
+        var awaited: Task<Void, Never>?
+        while let task = workTask, task != awaited {
+            awaited = task
+            await task.value
         }
     }
 
