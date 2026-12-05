@@ -30,18 +30,22 @@ public enum DiskReloadResult: Sendable, Equatable {
 public struct AutosavePolicy: Sendable, Hashable {
     /// 非アクティブになったときに保存する
     public var savesWhenInactive: Bool
+    /// エージェントへ送る前に保存する（計画 3 の M7。既定でオン）。切ったときの確認は `TurnCoordinator` が行う
+    public var savesBeforeAgentMessage: Bool
 
-    public init(savesWhenInactive: Bool) {
+    public init(savesWhenInactive: Bool, savesBeforeAgentMessage: Bool = true) {
         self.savesWhenInactive = savesWhenInactive
+        self.savesBeforeAgentMessage = savesBeforeAgentMessage
     }
 
-    /// 既定（仕様 7.11 の決定: 非アクティブになったときに保存する）
-    public static let `default` = AutosavePolicy(savesWhenInactive: true)
+    /// 既定（仕様 7.11 の決定: 非アクティブになったときに保存する。エージェントへ送る前にも保存する）
+    public static let `default` = AutosavePolicy(savesWhenInactive: true, savesBeforeAgentMessage: true)
 
     /// `trigger` で保存するか
     public func saves(on trigger: AutosaveTrigger) -> Bool {
         switch trigger {
         case .inactive: savesWhenInactive
+        case .beforeAgentMessage: savesBeforeAgentMessage
         }
     }
 }
@@ -50,7 +54,8 @@ public struct AutosavePolicy: Sendable, Hashable {
 public enum AutosaveTrigger: Sendable, Hashable {
     /// アプリが非アクティブになった、ワークスペースのウィンドウがメインウィンドウでなくなった（計画 8 章 B10）
     case inactive
-    // フェーズ 3 で、エージェントへメッセージを送る直前を足す
+    /// エージェントへメッセージを送る直前（ED-08。設計 6.4）。衝突とディスク上にない文書も対象にする
+    case beforeAgentMessage
 }
 
 /// 自動保存の失敗（表せない文字、書けなかった）。`serial` は失敗のたびに増え、同じ理由で続けて失敗しても UI が出し直せる
@@ -343,12 +348,12 @@ extension OpenDocuments: WorkspaceChangeReceiving {
     // MARK: - 自動保存（ED-08）
 
     /// 自動保存の入口（設計 2.5）。方針が `trigger` で保存しないなら何もしない。保存するなら、未保存の文書を確かめずに
-    /// （表せない文字があれば書かずに）保存する。衝突の文書とディスク上にない文書は対象にしない。
-    /// 表せない文字と書けなかったときは、その文書の `autosaveFailure` に入れる（文書は未保存のまま）。
-    /// アプリに依存しないので、エージェント送信前の保存（フェーズ 3）も同じ入口を呼べる
+    /// （表せない文字があれば書かずに）保存する。非アクティブになったときは、衝突の文書とディスク上にない文書を
+    /// 対象にしない。エージェントへ送る前は対象にし、結果を呼び出し側（`TurnCoordinator`）が見て送るかを決める。
+    /// 表せない文字と書けなかったときは、その文書の `autosaveFailure` に入れる（文書は未保存のまま）
     public func autosave(on trigger: AutosaveTrigger, policy: AutosavePolicy) async -> [DocumentSaveOutcome] {
         guard policy.saves(on: trigger) else { return [] }
-        let outcomes = await saveAll(unrepresentableCharacters: .doNotSave, skippingDiskIssues: true)
+        let outcomes = await saveAll(unrepresentableCharacters: .doNotSave, skippingDiskIssues: trigger == .inactive)
         for outcome in outcomes {
             switch outcome.result {
             case .unrepresentableCharacters, .failed:

@@ -89,7 +89,7 @@ let package = Package(
         ),
         .testTarget(
             name: "WorkspaceKitTests",
-            dependencies: ["WorkspaceKit", "GitKit", "DiffCore"],
+            dependencies: ["WorkspaceKit", "GitKit", "DiffCore", "AgentKit"],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
