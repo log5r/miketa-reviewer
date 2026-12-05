@@ -51,13 +51,14 @@ enum SyntaxHighlightTestSupport {
         return nil
     }
 
-    /// 条件が成り立つまで、メインアクターを手放しながら待つ（上限 5 秒）
+    /// 条件が成り立つまで、メインアクターを手放しながら待つ（上限 30 秒）
     static func waitUntil(_ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(10)
+        // CI のランナーではテストが並行して走り、待ち行列で待つ時間も含まれる。main でも 10 秒の待ちに余裕がなかった（2026-12-05）
+        let deadline = clock.now + .seconds(30)
         while await !condition() {
             if clock.now > deadline {
-                Issue.record("待っている条件が 10 秒たっても成り立たない", sourceLocation: sourceLocation)
+                Issue.record("待っている条件が 30 秒たっても成り立たない", sourceLocation: sourceLocation)
                 return
             }
             try? await Task.sleep(for: .milliseconds(2))
