@@ -105,8 +105,11 @@ struct SyntaxHighlighterTests {
     // MARK: - 増分パース
 
     /// 編集を重ねた増分パースの結果が、編集後の文書を全体からパースした結果と一致する。
+    ///
+    /// パースを区切らないパーサで比べる（LanguageHighlightTests の同名のテストと同じ理由。設計書 8.3）。
     @Test(arguments: [LanguageID.swift, .json])
     func incrementalParseMatchesFullParse(language: LanguageID) async throws {
+        let highlighter = SyntaxHighlighter(parseSlice: 0)
         let pieces: [String] = language == .swift
             ? ["let ", "x", " = ", "\"😀\"", "\r\n", "\n", "func f() {", "}", "// あ", "1", "(", ")", "e\u{301}", "."]
             : ["{", "}", "[", "]", "\"k😀\"", ": ", "1", ", ", "\r\n", "\n", "true", "\"あ\""]
@@ -229,7 +232,7 @@ struct SyntaxHighlighterTests {
 }
 
 /// キャンセルを確かめる箇所に来た回数を数え、`cancelAt` 回目でそのときの Task をキャンセルする
-private final class CheckpointCounter: Sendable {
+final class CheckpointCounter: Sendable {
     private let reached = Atomic<Int>(0)
     private let cancelAt: Int?
 

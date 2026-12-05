@@ -20,8 +20,8 @@ public protocol SyntaxHighlighting: Sendable {
 ///   キャンセルを確かめる。
 /// - 言語の文法とコンパイル済みのクエリは `LanguageRegistry` が読み込んで共有する（クエリは読むだけ）。
 public struct SyntaxHighlighter: SyntaxHighlighting {
-    /// パースを区切る間隔。キャンセルに応じるまでの遅れの上限の目安
-    static let parseSlice: TimeInterval = 0.005
+    /// パースを区切る間隔の既定値。キャンセルに応じるまでの遅れの上限の目安
+    static let defaultParseSlice: TimeInterval = 0.005
     /// tree-sitter に 1 回に渡す長さ（バイト）
     static let readChunkBytes = 64 * 1024
     /// クエリの結果を何件ごとにキャンセルを確かめるか
@@ -29,14 +29,18 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
 
     /// キャンセルを確かめる直前に呼ぶ（テスト用。処理が途中まで進んでからキャンセルするため）
     let cancellationCheckpoint: (@Sendable () -> Void)?
+    /// パースを区切る間隔（テストでは短くして、止めたパースの再開を確かめる）
+    let parseSlice: TimeInterval
 
     public init() {
         cancellationCheckpoint = nil
+        parseSlice = Self.defaultParseSlice
     }
 
     /// `cancellationCheckpoint` は、パースの区切りごとと、クエリの結果を一定の件数ごとにキャンセルを確かめる直前に呼ぶ
-    init(cancellationCheckpoint: @escaping @Sendable () -> Void) {
+    init(parseSlice: TimeInterval = defaultParseSlice, cancellationCheckpoint: (@Sendable () -> Void)? = nil) {
         self.cancellationCheckpoint = cancellationCheckpoint
+        self.parseSlice = parseSlice
     }
 
     @concurrent public func parse(_ text: String, language: LanguageID) async throws -> SyntaxTree {
@@ -44,7 +48,7 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
         try Task.checkCancellation()
         let units = Array(text.utf16)
         let newlines = NewlineIndex(units: units)
-        let tree = try Self.runParser(loaded, units: units, oldTree: nil, checkpoint: cancellationCheckpoint)
+        let tree = try Self.runParser(loaded, units: units, oldTree: nil, slice: parseSlice, checkpoint: cancellationCheckpoint)
         return SyntaxTree(
             language: language, text: text, utf16Length: units.count, tree: tree, newlines: newlines,
             changedRanges: units.isEmpty ? [] : [0..<units.count]
@@ -77,7 +81,7 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
         guard let editedTree = try tree.workingCopy().edit(inputEdit) else {
             throw SyntaxError.grammarUnavailable(tree.language)
         }
-        let newTree = try Self.runParser(loaded, units: units, oldTree: editedTree, checkpoint: cancellationCheckpoint)
+        let newTree = try Self.runParser(loaded, units: units, oldTree: editedTree, slice: parseSlice, checkpoint: cancellationCheckpoint)
         return SyntaxTree(
             language: tree.language, text: newText, utf16Length: units.count, tree: newTree, newlines: newlines,
             changedRanges: Self.changedRanges(from: editedTree, to: newTree, length: units.count)
@@ -145,7 +149,7 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
     /// `units`（UTF-16）をパースする。`oldTree` は編集を反映済みの前の木（増分パース）。
     /// `checkpoint` は区切りごとにキャンセルを確かめる直前に呼ぶ（テスト用）。
     private static func runParser(
-        _ loaded: LanguageRegistry.LoadedLanguage, units: [UInt16], oldTree: Tree?,
+        _ loaded: LanguageRegistry.LoadedLanguage, units: [UInt16], oldTree: Tree?, slice: TimeInterval,
         checkpoint: (@Sendable () -> Void)?
     ) throws -> Tree {
         let parser = Parser()
@@ -154,7 +158,7 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
         } catch {
             throw SyntaxError.grammarUnavailable(loaded.id)
         }
-        parser.timeout = parseSlice
+        parser.timeout = slice
         let byteCount = units.count * 2
         let read: Parser.ReadBlock = { byteOffset, _ in
             guard byteOffset < byteCount else { return nil }

@@ -46,4 +46,9 @@ public struct SyntaxTree: Sendable {
     var sExpression: String? {
         (try? workingCopy())?.rootNode?.sExpressionString
     }
+
+    /// 構文エラー（ERROR か MISSING の節）を含むか（テストで使う）
+    var hasError: Bool {
+        (try? workingCopy())?.rootNode?.hasError ?? false
+    }
 }
