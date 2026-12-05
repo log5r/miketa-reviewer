@@ -297,6 +297,40 @@ final class ReviewCommentTests {
         #expect(diffView.commentRow(id.rawValue) != nil)
     }
 
+    /// 書いている途中に比較を切り替えても、その入力を新しい比較に付けない。元の比較に戻ると入力が戻る
+    @Test func unfinishedCommentsStayWithTheirComparison() async throws {
+        defer { tearDown() }
+        let (fixture, controller, diffView) = try await openDiff()
+        try addComment("Saved", to: diffView)
+        let saved = try #require(fixture.session.reviewComments.drafts.first?.id).rawValue
+        let row = try Self.row(diffView, .pair(old: 16, new: 16))
+        diffView.tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        #expect(diffView.beginComment())
+        Self.type("Unfinished", into: try Self.commentCell(diffView, id: DiffCommentItem.composerID))
+        diffView.editComment(saved)
+        Self.type("Edited", into: try Self.commentCell(diffView, id: saved))
+
+        fixture.documents.setComparison(.indexToHead, of: controller.document)
+        controller.applyModelChanges()
+        #expect(diffView.commentComposer == nil)
+        #expect(diffView.commentDrafts.isEmpty)
+        #expect(!diffView.rows.rows.contains(.comment(DiffCommentItem.composerID)))
+        // 新しい比較に付けようとしても、書きかけは残っていない
+        diffView.saveComment(DiffCommentItem.composerID)
+        #expect(fixture.session.reviewComments.drafts.count == 1)
+
+        fixture.documents.setComparison(.workingTreeToIndex, of: controller.document)
+        controller.applyModelChanges()
+        #expect(diffView.commentComposer?.lines == 16...16)
+        #expect(diffView.commentDrafts[DiffCommentItem.composerID] == "Unfinished")
+        #expect(diffView.commentDrafts[saved] == "Edited")
+        #expect(try Self.commentCell(diffView, id: DiffCommentItem.composerID).textView.string == "Unfinished")
+        diffView.saveComment(DiffCommentItem.composerID)
+        let added = try #require(fixture.session.reviewComments.drafts.last)
+        #expect(added.source == .diff(.workspace(WorkspacePath("a.txt")!), .workingTreeToIndex))
+        #expect(added.excerpt == ["LINE 17"])
+    }
+
     @Test func commentsSurviveLayoutChangesAndExpansion() async throws {
         defer { tearDown() }
         let (fixture, _, diffView) = try await openDiff()

@@ -41,6 +41,31 @@ extension DiffViewController {
         reloadComments(changed: changed)
     }
 
+    /// 書いている途中の入力（書き始めたばかりのコメントと、直している途中の本文）を取り出し、行から外す。
+    /// 比較を切り替えるとき、差分のタブが元の比較のものとして預かる（別の比較に付けないため）
+    func takeCommentInput() -> DiffCommentInput {
+        let input = DiffCommentInput(composer: commentComposer, drafts: commentDrafts)
+        guard !input.isEmpty else { return input }
+        let changed = Set(commentDrafts.keys)
+        commentComposer = nil
+        commentDrafts = [:]
+        reloadComments(changed: changed)
+        return input
+    }
+
+    /// 預けていた入力を戻す（同じ比較に戻ったとき）。今のコメントにない、直している途中の本文は捨てる
+    func restoreCommentInput(_ input: DiffCommentInput) {
+        guard !input.isEmpty else { return }
+        let ids = Set(commentItems.map(\.id))
+        if let composer = input.composer, commentComposer == nil {
+            commentComposer = composer
+        }
+        for (id, text) in input.drafts where ids.contains(id) || (id == DiffCommentItem.composerID && commentComposer != nil) {
+            commentDrafts[id] = text
+        }
+        reloadComments(changed: Set(commentDrafts.keys))
+    }
+
     /// コメントを差し込み直す。`changed` のコメントの行は描き直して高さを測り直す
     func reloadComments(changed: Set<Int>) {
         for id in changed {

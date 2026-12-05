@@ -83,6 +83,10 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     private(set) var pendingCommentReveal: ReviewCommentID?
     /// 確かめている削除（T71）
     private(set) var commentDeletionTask: Task<Void, Never>?
+    /// 差分ビューにコメントを渡したときの比較（T71）
+    private(set) var appliedCommentSource: ReviewCommentSource?
+    /// 比較を切り替えたときに預かった、書いている途中の入力（元の比較ごと。T71）
+    private(set) var stashedCommentInputs: [ReviewCommentSource: DiffCommentInput] = [:]
 
     init(
         document: OpenDocument, documents: OpenDocuments, settings: AppSettings,
@@ -265,6 +269,8 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
             comparisonPopUp.selectItem(at: DiffComparison.allCases.firstIndex(of: comparison) ?? 0)
         }
         updateUnsavedBanner(comparison: comparison)
+        // 比較を切り替えたら、差分を計算し直す前に書いている途中の入力を元の比較に預ける（T71）
+        updateComments()
         // 計算し直している間（`.loaded` のまま）も、届くまでは前の注記を出す
         if let content = diff.loadedContent {
             updateNotes(content.notes)
@@ -680,11 +686,23 @@ extension DiffTabViewController: DiffCommentDelegate {
     func updateComments() {
         guard let diffViewController else { return }
         let source = commentSource
+        // 比較が変わったら、書いている途中の入力を元の比較のものとして預け、新しい比較の入力を戻す（別の比較に付けない）
+        let switched = source != appliedCommentSource
+        if switched {
+            let input = diffViewController.takeCommentInput()
+            if let previous = appliedCommentSource, !input.isEmpty {
+                stashedCommentInputs[previous] = input
+            }
+            appliedCommentSource = source
+        }
         diffViewController.commentsEnabled = source != nil
         let drafts = source.flatMap { source in reviewComments?.drafts(for: source) } ?? []
         diffViewController.setComments(drafts.map {
             DiffCommentItem(id: $0.id.rawValue, side: $0.side, lines: $0.lines, body: $0.body)
         })
+        if switched, let source, let input = stashedCommentInputs.removeValue(forKey: source) {
+            diffViewController.restoreCommentInput(input)
+        }
     }
 
     /// コメントの行を見せる（下書きの一覧の「開く」から）。差分をまだ出していなければ、出したときに見せる
@@ -699,7 +717,8 @@ extension DiffTabViewController: DiffCommentDelegate {
     }
 
     func diffView(_ controller: DiffViewController, addCommentOn side: DiffSide, lines: ClosedRange<Int>, body: String) -> Bool {
-        guard let reviewComments, let source = commentSource else { return false }
+        // 差分ビューに出している比較と違えば足さない（切り替えの途中に、別の比較に付けない）
+        guard let reviewComments, let source = commentSource, source == appliedCommentSource else { return false }
         let text = side == .old ? controller.content.oldLines : controller.content.newLines
         let excerpt = lines.compactMap { text.indices.contains($0) ? text[$0] : nil }
         guard reviewComments.add(source: source, side: side, lines: lines, excerpt: excerpt, body: body) != nil else { return false }

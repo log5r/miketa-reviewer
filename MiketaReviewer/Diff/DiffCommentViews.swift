@@ -14,6 +14,16 @@ struct DiffCommentItem: Equatable {
     var body: String
 }
 
+/// 書いている途中の入力。比較を切り替える間、差分のタブが元の比較のものとして預かる
+struct DiffCommentInput: Equatable {
+    /// 書き始めたばかりのコメント
+    var composer: DiffCommentItem?
+    /// 書いている状態のコメントの入力（識別子ごと。書き始めたばかりのものを含む）
+    var drafts: [Int: String] = [:]
+
+    var isEmpty: Bool { composer == nil && drafts.isEmpty }
+}
+
 /// コメントの受け手（差分のタブ）。下書きを足す、直す、消す
 @MainActor
 protocol DiffCommentDelegate: AnyObject {
