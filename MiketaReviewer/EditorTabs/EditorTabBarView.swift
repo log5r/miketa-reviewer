@@ -1,4 +1,5 @@
 import AppKit
+import WorkspaceKit
 
 /// タブバーに出す 1 つのタブの内容
 struct EditorTabBarItem: Equatable {
@@ -22,6 +23,8 @@ struct EditorTabBarItem: Equatable {
     var isProposal = false
     /// ワークスペースの外の差分のタブか（T55。ツールチップと読み上げに「ワークスペースの外」を添え、識別子を分ける）
     var isOutsideWorkspace = false
+    /// ターンの差分のタブの範囲（T70。読み上げに「ターンでの変更」などを添え、識別子を分ける）。ほかのタブは nil
+    var turnChangeScope: TurnChangeTarget.Scope?
 
     /// ツールチップとアクセシビリティのヘルプ。ワークスペースの外なら、そのことを添える（T55）
     var helpText: String {
@@ -47,6 +50,7 @@ final class EditorTabBarView: NSView {
     /// ディスクとの比較のタブの識別子の接頭辞（T51）
     static let diskComparisonTabAccessibilityIdentifierPrefix = "editor-disk-comparison-tab:"
     static let proposalTabAccessibilityIdentifierPrefix = "editor-proposal-tab:"
+    static let turnChangeTabAccessibilityIdentifierPrefix = "editor-turn-tab:"
     /// ワークスペースの外の差分のタブの識別子の接頭辞（T55）。後ろはリポジトリのパス
     static let outsideDiffTabAccessibilityIdentifierPrefix = "editor-outside-diff-tab:"
 
@@ -464,6 +468,9 @@ final class EditorTabItemView: NSView {
         if item.isProposal {
             return DiffTabPresentation.proposalTabAccessibilityLabel(name: item.name)
         }
+        if let scope = item.turnChangeScope {
+            return DiffTabPresentation.turnChangeTabAccessibilityLabel(name: item.name, isSession: scope == .session)
+        }
         if item.isOutsideWorkspace {
             return DiffTabPresentation.outsideWorkspaceTabAccessibilityLabel(name: item.name)
         }
@@ -506,6 +513,8 @@ final class EditorTabItemView: NSView {
             EditorTabBarView.diskComparisonTabAccessibilityIdentifierPrefix
         } else if item.isProposal {
             EditorTabBarView.proposalTabAccessibilityIdentifierPrefix
+        } else if item.turnChangeScope != nil {
+            EditorTabBarView.turnChangeTabAccessibilityIdentifierPrefix
         } else if item.isOutsideWorkspace {
             EditorTabBarView.outsideDiffTabAccessibilityIdentifierPrefix
         } else if item.isDiff {

@@ -179,6 +179,11 @@ enum AgentPanelBannerPresentation {
     }
 }
 
+/// 2 つのスナップショットの間で変わったファイル（T70。`TurnChangeReading.turnChanges(from:to:)`）
+typealias SessionChangesSource = @MainActor (
+    _ start: TurnSummaryRecord.SnapshotReference, _ end: TurnSummaryRecord.SnapshotReference
+) async throws -> [TurnSummaryRecord.ChangedFile]
+
 /// 編集の提案の出どころ（T68。AG-07）。要求のパスをワークスペースのパスにし、行の要約の差分を計算する
 struct EditProposalSource {
     let resolver: FileLocationResolver
@@ -205,6 +210,8 @@ final class AgentPanelModel {
 
     @ObservationIgnored private let hosting: (any AgentHosting)?
     @ObservationIgnored private let editProposals: EditProposalSource?
+    /// 2 つのスナップショットの間で変わったファイル（T70。`TurnChangeReading.turnChanges(from:to:)`）
+    @ObservationIgnored private let sessionChanges: SessionChangesSource?
     @ObservationIgnored private var proposalSummaryTasks: [PermissionRequestID: Task<Void, Never>] = [:]
     @ObservationIgnored private let isTrusted: @MainActor () -> Bool
     @ObservationIgnored private let isRepository: @MainActor () -> Bool?
@@ -217,11 +224,13 @@ final class AgentPanelModel {
         providerID: AgentProviderID = .claudeCode,
         isTrusted: @escaping @MainActor () -> Bool,
         isRepository: @escaping @MainActor () -> Bool?,
-        editProposals: EditProposalSource? = nil
+        editProposals: EditProposalSource? = nil,
+        sessionChanges: SessionChangesSource? = nil
     ) {
         self.area = area
         self.hosting = hosting
         self.editProposals = editProposals
+        self.sessionChanges = sessionChanges
         self.providerID = providerID
         self.isTrusted = isTrusted
         self.isRepository = isRepository
@@ -446,6 +455,41 @@ final class AgentPanelModel {
         } catch {
             Self.logger.error("Switching the model failed: \(String(describing: error), privacy: .private)")
             failure = AgentStrings.modelChangeFailed
+        }
+    }
+
+    // MARK: - ターンの差分（T70。AG-13、DF-19）
+
+    /// 会話のターンの要約
+    var turnSummaries: [TurnSummaryRecord] {
+        area?.conversation.items.compactMap { item in
+            if case .turnSummary(let summary) = item.content { summary } else { nil }
+        } ?? []
+    }
+
+    /// ターンの要約のファイルの「このターンでの変更」。要約がない、記録がない、番号が範囲の外なら nil
+    func turnChangeTarget(turn: TurnID, fileIndex: Int) -> TurnChangeTarget? {
+        guard let summary = turnSummaries.last(where: { $0.turn == turn }),
+              case .compared(let files) = summary.comparison, files.indices.contains(fileIndex)
+        else { return nil }
+        return TurnChangeTarget.turn(summary, file: files[fileIndex])
+    }
+
+    /// 「このセッション全体の変更」の最初のファイル。両端がなければ nil。変更がない、比べられないときは知らせを出して nil
+    func sessionChangeTarget() async -> TurnChangeTarget? {
+        guard let sessionChanges, let bounds = TurnChangeTarget.sessionBounds(of: turnSummaries) else { return nil }
+        do {
+            let files = try await sessionChanges(bounds.start, bounds.end)
+            guard let first = files.first else {
+                failure = AgentStrings.noSessionChanges
+                return nil
+            }
+            failure = nil
+            return TurnChangeTarget(scope: .session, start: bounds.start, end: bounds.end, files: files, file: first)
+        } catch {
+            Self.logger.error("Comparing the session failed: \(String(describing: error), privacy: .private)")
+            failure = AgentStrings.sessionChangesFailed
+            return nil
         }
     }
 

@@ -257,7 +257,7 @@ AppDelegate
 - 復元（WS-05）: `prepare()` の最後（信頼を読んだ後）に `AgentArea.restore(_:)` で保存したセッションの記録を読み、会話を出す。CLI は起動しない（次に送るときに再開する。2.5）。その後 `Observations { agentArea.state }` を購読して `stateKeeper.update { $0.agent = … }` で写す。ウィンドウを閉じるときは `AgentArea.close()` を始める（終了の流れでの待ち方は T76）。
 - CLI の検出（6.8）: 信頼済みで、インスペクタを開いているときに 1 回だけ行う（`AgentPanelModel.detectIfNeeded()`。信頼の変化とレイアウトの変化のたびに確かめる）。ウィンドウを開くたびに、隠れたパネルのために CLI を起動しないため。知らせの「もう一度確認」で探し直す。
 - 状態の表示（`AgentPanelState`。純粋な値）: 上端の知らせは、優先の順に、エージェントを使えない（ホストがプロバイダを返さない）、制限モード（説明と「フォルダを信頼…」。`trustWorkspace(_:)` を送る）、検出中、使えない理由（T60 の `AgentDetection.Problem` ごとの題と対処。対処のボタンは「もう一度確認」）、検証済みより新しい版の警告（使える）、開始中・再開中、直前の開始・送信の失敗。Git リポジトリでないとき（`RepositoryState.notRepository`）は、ターンの変更を記録できないことを小さな文で添える。送れるのは、信頼済み、検出で問題がない、開始・再開・ターン・送信の最中でないとき。
-- 会話: view-based の `NSTableView`（列は 1 つ、見出しなし、選択なし）。行の中身は `ChatRowPresentation` が項目から作る（利用者の発言は背景つき、応答は Markdown、ツール呼び出し・思考・計画は下の「ツール呼び出し、思考、計画」、権限要求は下の「権限要求」、ターンの要約は T70 で仕上げるまで 1 行の控えめな文、エラーの知らせは赤）。本文は選択できる読み取り専用の `NSTextView`（TextKit 1）。行の高さは `tableView(_:heightOfRow:)` で、セルと同じ設定の TextKit 1 で本文を測って返し、幅ごとに覚える（自動の行の高さは、幅で高さが変わるテキストビューと合わないので使わない）。表の幅が変わったら全行の高さを知らせ直す。
+- 会話: view-based の `NSTableView`（列は 1 つ、見出しなし、選択なし）。行の中身は `ChatRowPresentation` が項目から作る（利用者の発言は背景つき、応答は Markdown、ツール呼び出し・思考・計画は下の「ツール呼び出し、思考、計画」、権限要求は下の「権限要求」、ターンの要約は下の「ターンの要約」、エラーの知らせは赤）。本文は選択できる読み取り専用の `NSTextView`（TextKit 1）。行の高さは `tableView(_:heightOfRow:)` で、セルと同じ設定の TextKit 1 で本文を測って返し、幅ごとに覚える（自動の行の高さは、幅で高さが変わるテキストビューと合わないので使わない）。表の幅が変わったら全行の高さを知らせ直す。
 - 更新: `Observations { agentArea.conversation }` を購読し、表示している行と比べる。先頭からの項目の ID が同じなら、増えた行を `insertRows` で足し、中身が変わった行だけを作り直して `reloadData(forRowIndexes:)` と `noteHeightOfRows(withIndexesChanged:)` を呼ぶ（ストリーミング中は最後の行だけ）。項目が減ったか ID が違えば（新しいセッション、復元）全体を読み直す。末尾を見ていたら、更新の後も末尾に送る。
 - Markdown（`ChatMarkdown`）: ブロック（見出し、リスト、引用、コードブロック、段落）は行単位で自前で分け、行の中の書式（強調、斜体、取り消し線、インラインコード、リンク）は `AttributedString(markdown:)` の `.inlineOnlyPreservingWhitespace` に任せて、その結果の `inlinePresentationIntent` と `link` を NSAttributedString の属性に写す。Foundation の完全な解析（`PresentationIntent`）を使わないのは、ストリーミング中の閉じていないコードブロックを最後までコードとして扱いたいこと、ブロックの間の空行と字下げを自分で決めたいことのためである。コードブロックの言語は情報文字列を拡張子とみなして `LanguageRegistry.language(forFileName:)` で引き、拡張子でない名前（`python`、`bash` など）は別名の表で直す。
 - ツール呼び出し、思考、計画（T65。AG-02）: 思考とツール呼び出しは折りたためる行にし、既定で畳む。行の左に標準の開閉ボタン（`NSButton` の `.disclosure`。読み上げは「詳細を表示」「詳細を隠す」）を置き、本文はその右から始める。開いている行は項目の ID で覚え、開閉したらその行だけを作り直して高さを知らせる。別の会話を読み直したら（新しいセッション、復元）忘れる。
@@ -1247,6 +1247,55 @@ extension OpenDocuments {
 - 名前変更・移動: 付け替えない（CLI が書くのは要求のパスのため）。保存（WS-05）: 保存しない（権限要求は復元しない）。選択中のタブがこれなら、選択中のタブを保存しない。
 - 権限要求の行（2.3）: 提案があれば、ファイル名と追加・削除の行数（`EditProposalSummary`。`OpenDocuments.editProposalContent(_:)` で計算し、計算するまでは名前だけ）と、「差分を表示」を出す。
 - 画面: 差分のタブの画面（`DiffTabViewController`。8.2）を使う。比較対象のポップアップの代わりに「編集の提案」の見出しと、「編集して承認…」「拒否…」「承認」のボタンを出す。未保存の変更のバナー、選んだ変更の操作、次・前のファイルへの移動は出さない。ボタンは応答者の連鎖でウィンドウのコントローラに送り、対話パネルが要求の ID で応える（要求がもう待っていなければ何もしない）。「拒否…」は行と同じく理由を尋ねる。「編集して承認…」（M10）はシートのエディタ（等幅の `NSTextView`）に、Write は全文、Edit は置換の後の文字列を入れて直させ、「承認」（⌘Return。Return は改行）で `PermissionDecision.allow(always: false, revisedEdit:)` を返す（直していなければ `revisedEdit` は nil）。取りやめ（⎋）とウィンドウを閉じたときは応えない。シートを出している間に要求が片付いたら、承認しても送らない。読めなかったときの案内は「ディスク上のファイルを読めませんでした。」にする。タブの読み上げは「名前、編集の提案」、UI テストの識別子の接頭辞は `editor-proposal-tab:`、見出しとボタンは `diff-proposal-title`、`diff-proposal-edit-approve`、`diff-proposal-deny`、`diff-proposal-approve`、シートのエディタは `agent-revise-edit-text`。
+
+ターンの差分のタブ（T70。仕様 AG-13、DF-19、RV-01。計画 3 の 8.1 の M12、8.3 の N8）:
+
+```swift
+public struct TurnChangeTarget: Codable, Sendable, Hashable {
+    public enum Scope: Codable, Sendable, Hashable { case turn(TurnID), session }   // このターン、このセッション全体
+    public var scope: Scope
+    public var start: TurnSummaryRecord.SnapshotReference                     // 旧側（ターンの開始時。セッション全体は最初のターンの開始時）
+    public var end: TurnSummaryRecord.SnapshotReference                       // 新側（ターンの終了時。セッション全体は最後のターンの終了時）
+    public var files: [TurnSummaryRecord.ChangedFile]                         // 変更されたファイル（並びは次・前のファイルの順）
+    public var file: TurnSummaryRecord.ChangedFile                            // このタブのファイル（files の 1 つ）
+}
+public protocol TurnChangeReading: AnyObject {                                 // WorkspaceSession が実装する
+    func readTurnChange(_ target: TurnChangeTarget) async throws -> TurnChangeComputer.Input   // 旧側と新側の内容
+    func turnChanges(from start: SnapshotReference, to end: SnapshotReference) async throws -> [TurnSummaryRecord.ChangedFile]
+    func existingSnapshots(_ refNames: Set<String>) async -> Set<String>?    // 確かめられなければ nil
+    func turnChangeLocation(for target: TurnChangeTarget) -> DiffTabLocation? // タブの指す先。リポジトリを読んでいなければ nil
+}
+public enum TurnChangeComputer {                                               // 2 つの内容を比べる。git は使わない
+    public struct Input: Sendable {
+        public var old: Data?; public var new: Data?                          // 内容。ない側（追加、削除、サブモジュール）は nil
+        public var renamedFrom: RepoPath?; public var similarity: Int?
+        public var oldMode: FileMode; public var newMode: FileMode            // ツリーの項目のモード。ない側は .none
+        public var oldID: ObjectID?; public var newID: ObjectID?              // ツリーの項目のオブジェクト（サブモジュールではコミット）
+        public var allowsLargeFile: Bool
+    }
+    @concurrent public static func compute(_ input: Input, options: LineDiffOptions = .init()) async throws -> DiffTabContent
+}
+extension OpenDocument {
+    public let turnChange: TurnChangeTarget?                                  // kind が .turnChange のときだけ
+}
+extension OpenDocuments {
+    public weak var turnChangeReader: (any TurnChangeReading)?
+    @discardableResult
+    public func openTurnChange(_ target: TurnChangeTarget, location: DiffTabLocation, presentation: FileOpenRequest.Presentation) -> OpenDocument
+    @discardableResult
+    public func openTurnChange(_ target: TurnChangeTarget, presentation: FileOpenRequest.Presentation) -> OpenDocument?   // 指す先を turnChangeReader に尋ねる
+    public var hasPendingTurnChanges: Bool
+    public func restorePendingTurnChanges() async                             // 参照を確かめてから、保存したターンの差分のタブを戻す
+}
+```
+
+- 比較: 旧側は開始時のスナップショットのコミットの `path`（名前変更なら `oldPath`）、新側は終了時のスナップショットのコミットの `path` の内容（`readBlob(.revision(コミット), path:, form: .workingTree)`）。追加は旧側なし、削除は新側なし。モード、オブジェクト、名前変更の似ている度合いは、2 つのスナップショットのツリーの差分（`SnapshotStore.changes`）のそのファイルの項目から取る（内容だけでは、モードだけの変化とサブモジュールの変化が「変更なし」に見えるため）。内容の比べ方、閾値、注記（名前変更は `renamed`、両側にモードがあって違えば `modeChanged`）は Git の差分のタブと同じ（`DiffTabComputer.side` と `LineDiffer`）。どちらかの側がサブモジュールなら、内容を読まずにポインタの変化（`DiffTabBody.submodule`。サブモジュールでない側は nil）を出す。作業ツリーを含まないので、行の操作（ステージ、取り消し）はない。計算は `OpenDocuments` が `turnChangeReader` で内容を読んで行う（編集の提案のタブと同じく `diskComparisonTasks` を使う）。スナップショットは消えないので、作業ツリーの変化で計算し直さない。
+- このセッション全体: 会話のターンの要約のうち、開始時の記録がある最初のものの `start` と、終了時の記録がある最後のものの `end` を比べる。ファイルの一覧は `turnChanges(from:to:)`（`SnapshotStore.changes`）で作る。間に人の編集やほかの操作が混ざっても区別しない（6.4 の P0 の範囲）。
+- 一覧と識別: ターン（またはセッション全体）、両端の参照、ファイルのパスが同じタブは 1 つ。ワークスペースの中のファイルはワークスペースのパス、外のファイル（リポジトリのルートがワークスペースより上）はワークスペースの外の差分のタブ（T55）と同じくリポジトリのパスで持つ。開き方は Git の差分のタブと同じ（要約の行のファイル名はプレビュー、ダブルクリックはない）。名前変更・移動の付け替えはしない（スナップショットの中のパスのため）。
+- 次・前のファイル（DF-06）: 選択中のタブがターンの差分なら、`files` の並びで隣のファイルの同じ比較を、プレビューで開く。端では止まる。
+- 保存と復元（WS-05、M12）: 保存する（`OpenDocumentsState.turnChanges`。タブの並びの位置、プレビューか、選択中か、`TurnChangeTarget`、外のファイルならリポジトリのパス）。タブの復元（`restore(_:)`）は信頼とリポジトリを読む前に行うので、ターンの差分のタブはそこでは戻さず保留する。保留したタブは、保存する状態にそのまま含める（読む前に閉じても失わない）。ウィンドウのコントローラは、信頼を読んだ後、リポジトリの状態が定まったら（読み終えた、リポジトリでない、制限モード、使えない。`Observations` で待つ）`restorePendingTurnChanges()` を 1 回呼び、`existingSnapshots` で両端の参照があるものだけを、保存した位置（今の並びに収める）に戻す。保存したときに選択中だったら選ぶ。参照がなくなっていたものと、確かめられない（Git リポジトリでない、制限モード）ものは戻さず、保留から捨てる。
+- ターンの要約の行（2.3）: 「n 個のファイルを変更」の後に、ファイルごとに状態の語（「追加」「変更」「削除」「名前変更」など。「変更」ナビゲータと同じ語。記号にしないのは、読み上げでも同じ語にするため）とパスを 1 行ずつ並べ、名前変更とコピーは「元 → 先」にする。パスはリンクにする（`miketa-turn-file:<ファイルの番号>?turn=<ターンの ID>`。押すと、会話のそのターンの要約から、そのファイルの「このターンでの変更」をプレビューで開く。要約やファイルが見つからなければ何もしない）。11 個以上あれば最初の 10 個と「ほか n 個」にし、折りたたみ（T65）を開くと全部を出す。その下に「このセッション全体の変更を表示」のボタン（`agent-turn-session-changes`。その要約に開始時と終了時の記録がないときは出さない）。押すと、会話の要約からセッション全体の両端を決め、変わったファイルの一覧を作って最初のファイルを開く。変更がなければ「このセッションで変更されたファイルはありません。」、比べられなければ「このセッションの変更を比べられませんでした。」をパネルの知らせ（直前の失敗と同じ場所）に出す。HEAD が変わったら「このターンの間に HEAD が変わりました。コミットやチェックアウトによる変更も含みます。」を、除いたファイルがあれば「記録から除いたファイル: …」（3 個まで、ほかは件数）を控えめな文で添える。変更がなければ「変更されたファイルはありません」、記録しなかった・失敗したときは今の 1 行の文のまま。
+- 画面: 差分のタブの画面（`DiffTabViewController`。8.2）を使う。比較対象のポップアップの代わりに「このターンでの変更」「このセッション全体の変更」の見出し（`diff-turn-title`）を出す。タブの見出しはファイル名（ほかの差分のタブと同じ）、読み上げは「名前、ターンでの変更」「名前、セッション全体の変更」。識別子はタブ `editor-turn-tab:<パス>`。
 
 ファイル名の索引とクイックオープン（T20。仕様 NAV-01、NFR-01）:
 
@@ -3460,7 +3509,7 @@ extension ChangeList {   // WorkspaceKit
 - 文字の位置は、行の番号（表の行）と行の中の UTF-16 の位置で持つ。展開、レイアウトの切り替え、内容の置き換えで行が変わったら、文字の選択を外す（行の番号が指すものが変わるため）。位置と x 座標の変換は Core Text（`CTLineGetStringIndexForPosition`、`CTLineGetOffsetForStringIndex`）で行い、本文と同じ字体と段落の属性を使う。選択は本文の下に `selectedTextBackgroundColor`（表が最初の応答者でないときは `unemphasizedSelectedTextBackgroundColor`）で描き、改行まで選んだ行は列の右端まで塗る。
 - コピー（編集 > コピー、`copy(_:)`。受け手は `DiffViewController`）: 文字の選択があればその文字を、なければ選んだ行の本文を写す。どちらも記号（`+`、`−`）と行番号を含めず、詰め行、見出し、折りたたみの行は飛ばす。行の選択では、各行の本文の後に改行を付ける。行の選択の列は、最後にクリックした列（なければ並列では右、インラインでは本文）にする。折りたたみで隠れた行は写さない（見えているものを写す）。改行は LF にする。
 - 次・前の変更（DF-06）: 基準は、行の選択、文字の選択、見えている先頭の行の順に決める。次は基準の後ろ（基準の行の範囲の後）で始まる最初の変更、前は基準より前で始まる最後の変更にする。移った変更の行を選び（行の選択）、変更の先頭が見える範囲の上から 4 分の 1 に来るようにスクロールする（すでに全体が見えていればスクロールしない）。VoiceOver には「変更 3/7」を知らせる（`announcementRequested`）。ファイルの最後の変更の次（最初の変更の前）は、次（前）のファイルへ移る（下記）。
-- 次・前のファイル（DF-06）: 並びは「変更」ナビゲータの並び（`ChangeList` のグループと項目の順）で、差分を開けない項目（`ChangeItem.diffLocation` が nil。UTF-8 でないパス）は飛ばす。ワークスペースの外の項目も含める（T55）。今のファイルは、選択中の差分のタブの指すファイル（`DiffTabLocation`）と比較対象が既定（`DiffComparison.default(for:)`）の項目、なければ同じパスの最初の項目とする。どちらもなければ、次は先頭、前は末尾の項目にする。移った先は「変更」ナビゲータからのシングルクリックと同じく、グループの既定の比較対象でプレビューとして開き、ナビゲータの行も選ぶ。差分を読み込んだ後に、次のファイルへ移ったときは最初の変更、変更をたどって前のファイルへ移ったときは最後の変更に移る（`DiffTabViewController.revealChange(_:)`。読み込み前に頼まれたら、差分ビューに内容を渡したときに当てる。案内を出したら捨てる）。最後のファイルの次はない（ビープ）。
+- 次・前のファイル（DF-06）: ターンの差分のタブ（T70）は、そのターンのファイルの並び（2.5 の「ターンの差分のタブ」）。それ以外の差分のタブの並びは「変更」ナビゲータの並び（`ChangeList` のグループと項目の順）で、差分を開けない項目（`ChangeItem.diffLocation` が nil。UTF-8 でないパス）は飛ばす。ワークスペースの外の項目も含める（T55）。今のファイルは、選択中の差分のタブの指すファイル（`DiffTabLocation`）と比較対象が既定（`DiffComparison.default(for:)`）の項目、なければ同じパスの最初の項目とする。どちらもなければ、次は先頭、前は末尾の項目にする。移った先は「変更」ナビゲータからのシングルクリックと同じく、グループの既定の比較対象でプレビューとして開き、ナビゲータの行も選ぶ。差分を読み込んだ後に、次のファイルへ移ったときは最初の変更、変更をたどって前のファイルへ移ったときは最後の変更に移る（`DiffTabViewController.revealChange(_:)`。読み込み前に頼まれたら、差分ビューに内容を渡したときに当てる。案内を出したら捨てる）。最後のファイルの次はない（ビープ）。
 - コマンド（表示メニュー。受け手は `WorkspaceWindowController`。フォーカスがナビゲータにあっても届くように、ウィンドウの段だけで受ける）:
 
 | コマンド | ショートカット | セレクタ | 有効なとき |

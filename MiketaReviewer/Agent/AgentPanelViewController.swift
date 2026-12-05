@@ -33,6 +33,8 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     var onOpenLocation: (@MainActor (FileLocation) -> Void)?
     /// 権限要求の行の「差分を表示」が押されたとき（T68）。ウィンドウが提案のタブを開く
     var onShowProposal: (@MainActor (EditProposal) -> Void)?
+    /// ターンの要約のファイルのリンクと「このセッション全体の変更を表示」（T70）。ウィンドウがターンの差分のタブを開く
+    var onShowTurnChange: (@MainActor (TurnChangeTarget) -> Void)?
     /// 「編集して承認…」で、提案の直せる文字列（Write は全文、Edit は置換の後の文字列）を直させる。nil は取りやめ。
     /// テストは差し替える
     var asksRevisedText: @MainActor (EditProposal) async -> String? = { _ in nil }
@@ -519,6 +521,12 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     /// リンクがワークスペースのファイルの参照なら、エディタで開く。開いたら真
     @discardableResult
     func openLink(_ link: Any) -> Bool {
+        if let file = ChatRowPresentation.turnFile(forLink: link) {
+            if let target = model.turnChangeTarget(turn: file.turn, fileIndex: file.fileIndex) {
+                onShowTurnChange?(target)
+            }
+            return true
+        }
         guard let location = links?.location(forLink: link) else { return false }
         onOpenLocation?(location)
         return true
@@ -629,6 +637,9 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         }
         cell.onShowProposalDiff = { [weak self] in
             self?.showProposal(forItemWithID: id)
+        }
+        cell.onShowSessionChanges = { [weak self] in
+            self?.showSessionChanges()
         }
         return cell
     }
@@ -750,6 +761,20 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
             await model.respond(to: id, with: .allow(always: false, revisedEdit: proposal.revised(text)))
         }
     }
+
+    // MARK: - ターンの差分（T70）
+
+    /// 「このセッション全体の変更を表示」。最初のファイルのタブを開く
+    func showSessionChanges() {
+        sessionChangesTask?.cancel()
+        sessionChangesTask = Task { [weak self] in
+            guard let self, let target = await self.model.sessionChangeTarget(), !Task.isCancelled else { return }
+            self.onShowTurnChange?(target)
+        }
+    }
+
+    /// 動いている「このセッション全体の変更を表示」（テストで終わりを待つ）
+    private(set) var sessionChangesTask: Task<Void, Never>?
 
     /// 動いている応答（テストで終わりを待つ）
     private(set) var respondTask: Task<Void, Never>?

@@ -56,6 +56,28 @@
         }
       }
     },
+    "%@, Changes in Session" : {
+      "comment" : "Accessibility label of a tab showing what the whole agent session changed in a file. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@、セッション全体の変更"
+          }
+        }
+      }
+    },
+    "%@, Changes in Turn" : {
+      "comment" : "Accessibility label of a tab showing what an agent turn changed in a file. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@、ターンでの変更"
+          }
+        }
+      }
+    },
     "%@, Diff" : {
       "comment" : "Accessibility label of a diff tab. The argument is the file name",
       "localizations" : {
@@ -140,6 +162,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@: %2$@"
+          }
+        }
+      }
+    },
+    "%lld more files" : {
+      "comment" : "In the summary at the end of an agent turn, after the first files. The argument is the number of files not shown",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほか %lld 個"
           }
         }
       }
@@ -745,6 +778,28 @@
         }
       }
     },
+    "Changes in This Session" : {
+      "comment" : "Heading in a diff tab that shows what the whole agent session changed in a file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッション全体の変更"
+          }
+        }
+      }
+    },
+    "Changes in This Turn" : {
+      "comment" : "Heading in a diff tab that shows what an agent turn changed in a file",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターンでの変更"
+          }
+        }
+      }
+    },
     "Change…" : {
       "comment" : "Button in Settings that opens the Fonts window to choose the editor font",
       "localizations" : {
@@ -1126,6 +1181,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "権限モードを変えられませんでした。"
+          }
+        }
+      }
+    },
+    "Couldn't compare the changes in this session." : {
+      "comment" : "Shown when the changes of the whole agent session could not be compared",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションの変更を比べられませんでした。"
           }
         }
       }
@@ -1548,6 +1614,28 @@
         }
       }
     },
+    "Files left out of the record: %@" : {
+      "comment" : "Note in the summary at the end of an agent turn. The argument is a list of file paths",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記録から除いたファイル: %@"
+          }
+        }
+      }
+    },
+    "Files left out of the record: %@, and %lld more" : {
+      "comment" : "Note in the summary at the end of an agent turn. The first argument is a list of file paths; the second is the number of other files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記録から除いたファイル: %@、ほか %lld 個"
+          }
+        }
+      }
+    },
     "Find" : {
       "comment" : "Edit menu item that opens the Find submenu",
       "localizations" : {
@@ -1786,6 +1874,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Git:"
+          }
+        }
+      }
+    },
+    "HEAD changed during this turn. The changes include those from commits or checkouts." : {
+      "comment" : "Note in the summary at the end of an agent turn when HEAD moved",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターンの間に HEAD が変わりました。コミットやチェックアウトによる変更も含みます。"
           }
         }
       }
@@ -2237,6 +2336,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "競合はありません。続行すると、残りのコミットを当てます。"
+          }
+        }
+      }
+    },
+    "No files changed in this session." : {
+      "comment" : "Shown when the user asks for the changes of the whole agent session and nothing changed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションで変更されたファイルはありません。"
+          }
+        }
+      }
+    },
+    "No files changed in this turn." : {
+      "comment" : "Summary at the end of an agent turn when no files changed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更されたファイルはありません。"
           }
         }
       }
@@ -2804,6 +2925,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "現在の行の変更を表示"
+          }
+        }
+      }
+    },
+    "Show Changes in This Session" : {
+      "comment" : "Button under the summary at the end of an agent turn that opens the changes of the whole session",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッション全体の変更を表示"
           }
         }
       }

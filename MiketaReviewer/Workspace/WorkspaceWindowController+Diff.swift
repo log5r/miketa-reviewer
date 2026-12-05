@@ -77,7 +77,12 @@ extension WorkspaceWindowController: NSToolbarItemValidation {
 
     /// 次・前のファイルの差分をプレビューで開き（グループの既定の比較対象）、ナビゲータの行も選ぶ。差分を出したら `landing` の変更を見せる
     func moveToChangedFile(_ direction: DiffNavigationDirection, landing: DiffViewController.ChangeLanding) {
-        guard editorTabs.selectedDiffTabViewController != nil, let item = adjacentChangedItem(direction),
+        if let target = adjacentTurnChange(direction) {
+            moveToTurnChange(target, landing: landing)
+            return
+        }
+        guard editorTabs.selectedDiffTabViewController != nil, session.documents.selected?.kind != .turnChange,
+              let item = adjacentChangedItem(direction),
               let location = item.diffLocation else {
             NSSound.beep()
             return
@@ -90,11 +95,36 @@ extension WorkspaceWindowController: NSToolbarItemValidation {
 
     func canMoveToChange(_ direction: DiffNavigationDirection) -> Bool {
         guard let tab = editorTabs.selectedDiffTabViewController, let inFile = tab.canMoveToChange(direction) else { return false }
-        return inFile || adjacentChangedItem(direction) != nil
+        return inFile || hasAdjacentFile(direction)
     }
 
     func canMoveToChangedFile(_ direction: DiffNavigationDirection) -> Bool {
-        editorTabs.selectedDiffTabViewController != nil && adjacentChangedItem(direction) != nil
+        editorTabs.selectedDiffTabViewController != nil && hasAdjacentFile(direction)
+    }
+
+    private func hasAdjacentFile(_ direction: DiffNavigationDirection) -> Bool {
+        if session.documents.selected?.kind == .turnChange {
+            return adjacentTurnChange(direction) != nil
+        }
+        return adjacentChangedItem(direction) != nil
+    }
+
+    // MARK: - ターンの差分のタブ（T70。DF-06）
+
+    /// 選択中のターンの差分のタブの、そのターンのファイルの並びで次・前のファイルの同じ比較。端か、ターンの差分のタブでなければ nil
+    func adjacentTurnChange(_ direction: DiffNavigationDirection) -> TurnChangeTarget? {
+        guard let target = session.documents.selected?.turnChange, let file = target.adjacentFile(direction) else { return nil }
+        return target.with(file: file)
+    }
+
+    /// ターンの差分のタブをプレビューで開き、差分を出したら `landing` の変更を見せる
+    private func moveToTurnChange(_ target: TurnChangeTarget, landing: DiffViewController.ChangeLanding) {
+        guard let document = session.documents.openTurnChange(target, presentation: .preview) else {
+            NSSound.beep()
+            return
+        }
+        editorTabs.applyModelChanges()
+        editorTabs.diffTabViewController(for: document)?.revealChange(landing)
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {

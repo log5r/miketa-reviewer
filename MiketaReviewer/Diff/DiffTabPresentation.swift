@@ -31,7 +31,7 @@ enum DiffTabPresentation {
             let message = switch kind {
             case .diskComparison: diskComparisonFailureMessage
             case .proposal: proposalFailureMessage
-            case .file, .diff: failureMessage(error)
+            case .file, .diff, .turnChange: failureMessage(error)
             }
             return .notice(Notice(title: cannotShowTitle, message: message, actionTitle: nil))
         case .loaded(let content):
@@ -262,6 +262,29 @@ enum DiffTabPresentation {
             localized: "\(path) — Outside Workspace",
             comment: "Tooltip of a diff tab for a file outside the opened folder (in the same Git repository). The argument is the path from the repository root"
         )
+    }
+
+    /// ターンの差分のタブの見出し（T70）
+    static func turnChangeTitle(_ scope: TurnChangeTarget.Scope) -> String {
+        switch scope {
+        case .turn:
+            String(localized: "Changes in This Turn", comment: "Heading in a diff tab that shows what an agent turn changed in a file")
+        case .session:
+            String(localized: "Changes in This Session", comment: "Heading in a diff tab that shows what the whole agent session changed in a file")
+        }
+    }
+
+    /// ターンの差分のタブの読み上げのラベル（「a.txt、ターンでの変更」。T70）
+    static func turnChangeTabAccessibilityLabel(name: String, isSession: Bool) -> String {
+        isSession
+            ? String(
+                localized: "\(name), Changes in Session",
+                comment: "Accessibility label of a tab showing what the whole agent session changed in a file. The argument is the file name"
+            )
+            : String(
+                localized: "\(name), Changes in Turn",
+                comment: "Accessibility label of a tab showing what an agent turn changed in a file. The argument is the file name"
+            )
     }
 
     /// 編集の提案のタブの読み上げのラベル（「a.txt、編集の提案」。T68）

@@ -187,7 +187,8 @@ final class EditorTabsViewController: NSViewController {
                     isDiff: document.kind.showsDiff,
                     isDiskComparison: document.kind == .diskComparison,
                     isProposal: document.kind == .proposal,
-                    isOutsideWorkspace: document.outsideWorkspacePath != nil
+                    isOutsideWorkspace: document.outsideWorkspacePath != nil,
+                    turnChangeScope: document.turnChange?.scope
                 )
             },
             selectedID: documents.selected.map(ObjectIdentifier.init)

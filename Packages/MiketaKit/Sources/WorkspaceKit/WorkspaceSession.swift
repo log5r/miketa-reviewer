@@ -81,6 +81,7 @@ public final class WorkspaceSession {
         remote = RemoteOperations(repository: repository)
         fileOpenHandler = documents
         documents.diffLoader = self
+        documents.turnChangeReader = self
         // 開いている文書は、ファイルツリーの次に変化を受け取る（外部変更の反映。T13、設計 2.5）
         changeReceivers = [documents]
     }
@@ -432,5 +433,86 @@ extension WorkspaceSession: DiffLoading {
         guard asLFSPointer, let data, GitParser.lfsPointer(data) == nil else { return data }
         try Task.checkCancellation()
         return DiffTabComputer.lfsPointer(of: data)
+    }
+}
+
+// MARK: - ターンの差分のタブ（T70。設計 2.5 の「ターンの差分のタブ」）
+
+extension WorkspaceSession: TurnChangeReading {
+    public func turnChangeLocation(for target: TurnChangeTarget) -> DiffTabLocation? {
+        guard case .loaded(let snapshot) = repository.state else { return nil }
+        if let path = snapshot.mapping.workspacePath(for: target.path), !path.isRoot {
+            return .workspace(path)
+        }
+        return target.path.isValidUTF8 ? .outsideWorkspace(target.path) : nil
+    }
+
+    /// 両側の内容をスナップショットのコミットから読む。追加は旧側なし、削除は新側なし。モードとオブジェクト（サブモジュールの
+    /// コミット）は 2 つのスナップショットのツリーの差分から取る（内容だけでは、モードだけの変化とサブモジュールの変化が分からない）
+    public func readTurnChange(_ target: TurnChangeTarget) async throws -> TurnChangeComputer.Input {
+        let repository = repository
+        let change = try await treeChange(for: target)
+        let old: Data? = if let oldPath = target.oldPath, change?.oldMode != .submodule {
+            try await repository.readBlob(.revision(target.start.commit), path: oldPath, form: .workingTree)
+        } else {
+            nil
+        }
+        let new: Data? = target.hasNewSide && change?.newMode != .submodule
+            ? try await repository.readBlob(.revision(target.end.commit), path: target.path, form: .workingTree)
+            : nil
+        let renamedFrom: RepoPath? = target.file.kind == .renamed ? target.oldPath : nil
+        return TurnChangeComputer.Input(
+            old: old, new: new, renamedFrom: renamedFrom, similarity: renamedFrom == nil ? nil : change?.similarity,
+            oldMode: change?.oldMode ?? .none, newMode: change?.newMode ?? .none,
+            oldID: change?.oldID, newID: change?.newID
+        )
+    }
+
+    /// タブのファイルの、2 つのスナップショットのツリーの差分の項目。記録先を開けていない、見つからないなら nil
+    private func treeChange(for target: TurnChangeTarget) async throws -> TreeChange? {
+        guard let store = repository.snapshotStore, let start = Self.snapshot(target.start, kind: .turnStart),
+              let end = Self.snapshot(target.end, kind: .turnEnd)
+        else { return nil }
+        let path = target.path
+        return try await store.changes(from: start, to: end).first { change in
+            target.hasNewSide ? change.newPath == path : change.oldPath == path
+        }
+    }
+
+    /// 2 つのスナップショットの間で変わったファイル（`SnapshotStore.changes`）
+    public func turnChanges(
+        from start: TurnSummaryRecord.SnapshotReference,
+        to end: TurnSummaryRecord.SnapshotReference
+    ) async throws -> [TurnSummaryRecord.ChangedFile] {
+        guard let store = repository.snapshotStore, let startSnapshot = Self.snapshot(start, kind: .turnStart),
+              let endSnapshot = Self.snapshot(end, kind: .turnEnd)
+        else { throw RepositoryError.notAvailable }
+        return try await store.changes(from: startSnapshot, to: endSnapshot).map(TurnSummaryRecord.ChangedFile.init)
+    }
+
+    /// 今もある参照。記録先を開けていなければ nil
+    public func existingSnapshots(_ refNames: Set<String>) async -> Set<String>? {
+        guard let store = repository.snapshotStore else { return nil }
+        let scopes = Set(refNames.compactMap(Self.scope(ofRefName:)))
+        var existing = Set<String>()
+        for scope in scopes {
+            guard let snapshots = try? await store.list(scope: scope) else { return nil }
+            existing.formUnion(snapshots.map(\.refName).filter(refNames.contains))
+        }
+        return existing
+    }
+
+    /// 参照の名前（`refs/miketa/<作業ツリー>/<範囲>/<番号>-<種類>`）の範囲
+    static func scope(ofRefName refName: String) -> SnapshotScope? {
+        let components = refName.split(separator: "/")
+        guard components.count >= 2 else { return nil }
+        let scope = SnapshotScope(component: String(components[components.count - 2]))
+        return scope.isValid ? scope : nil
+    }
+
+    /// 記録した参照からスナップショットを作る（比べるのにはコミットだけを使う）
+    static func snapshot(_ reference: TurnSummaryRecord.SnapshotReference, kind: SnapshotKind) -> Snapshot? {
+        guard let commit = ObjectID(hex: reference.commit), let scope = scope(ofRefName: reference.refName) else { return nil }
+        return Snapshot(refName: reference.refName, commit: commit, kind: kind, scope: scope, excluded: [])
     }
 }

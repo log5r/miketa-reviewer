@@ -40,6 +40,11 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     let comparisonPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     /// ディスクとの比較のタブの見出し（T51）。比較対象のポップアップの代わりに出す
     let diskComparisonTitleField = NSTextField(labelWithString: DiffTabPresentation.diskComparisonTitle)
+    /// ターンの差分のタブ（T70）の見出し。比較対象のポップアップの代わりに出す
+    lazy var turnChangeTitleField = NSTextField(
+        labelWithString: document.turnChange.map { DiffTabPresentation.turnChangeTitle($0.scope) } ?? ""
+    )
+    static let turnChangeTitleAccessibilityIdentifier = "diff-turn-title"
     /// 編集の提案のタブ（T68）の見出しとボタン
     let proposalTitleField = NSTextField(labelWithString: DiffTabPresentation.proposalTitle)
     let editAndApproveButton = NSButton(
@@ -136,6 +141,11 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
             for (button, _) in proposalButtons {
                 header.addView(button, in: .trailing)
             }
+        case .turnChange:
+            turnChangeTitleField.font = .preferredFont(forTextStyle: .subheadline)
+            turnChangeTitleField.textColor = .secondaryLabelColor
+            turnChangeTitleField.setAccessibilityIdentifier(Self.turnChangeTitleAccessibilityIdentifier)
+            header.addView(turnChangeTitleField, in: .leading)
         case .file, .diff:
             header.addView(comparisonPopUp, in: .leading)
         }
