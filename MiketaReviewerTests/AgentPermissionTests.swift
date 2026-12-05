@@ -223,6 +223,39 @@ final class AgentPermissionTests {
         #expect(unknownState.model.items.first == AgentControlsState.Item(id: "claude-sonnet-5-5", title: "claude-sonnet-5-5"))
         #expect(unknownState.model.selected == "claude-sonnet-5-5")
         #expect(unknownState.mode.items.last?.title == "Custom")
+
+        // CLI が今の値を報告していなければ、先頭の候補でなく「既定」を選ぶ
+        var unreported = Self.capabilities
+        unreported.currentEffort = nil
+        let unreportedState = AgentControlsState(capabilities: unreported, isTurnActive: false)
+        #expect(unreportedState.effort.items.map(\.title) == [AgentStrings.defaultChoice, "Low", "High"])
+        #expect(unreportedState.effort.selected == AgentControlsState.unknownID)
+        #expect(unreportedState.effort.knownSelection == nil)
+        #expect(unreportedState.effort.isEnabled)
+    }
+
+    /// 推論の強さが分からないとき、Low を選ぶと Low を送る。モデルだけを変えたときは推論の強さを渡さない
+    @Test func unknownEffortIsNotSentAsTheFirstLevel() async throws {
+        defer { closeAll() }
+        var capabilities = Self.capabilities
+        capabilities.currentEffort = nil
+        capabilities.models[1].efforts = ["low"]
+        let (controller, session) = try await startedController(capabilities: capabilities)
+        let panel = controller.agentPanel
+        #expect(panel.effortPopup.titleOfSelectedItem == AgentStrings.defaultChoice)
+
+        panel.modelPopup.selectItem(at: 1)
+        panel.chooseModel(panel.modelPopup)
+        await panel.controlTask?.value
+        #expect(session.modelChanges.withLock { $0.last?.0 } == "haiku")
+        #expect(session.modelChanges.withLock { $0.last?.1 } == nil)
+
+        panel.effortPopup.selectItem(at: 1)
+        panel.chooseEffort(panel.effortPopup)
+        await panel.controlTask?.value
+        #expect(session.modelChanges.withLock { $0.last?.0 } == "haiku")
+        #expect(session.modelChanges.withLock { $0.last?.1 } == "low")
+        await controller.closeAgentArea()?.value
     }
 
     /// 権限確認を省略するモードは、警告で確かめてから切り替える。取りやめたら切り替えない（AG-08、NFR-11）

@@ -13,12 +13,20 @@ struct AgentControlsState: Equatable {
         var needsWarning = false
     }
 
+    /// 今の値が分からない（CLI が報告していない）ときに、先頭に足して選ぶ「既定」の項目の ID。選んでも何も送らない
+    static let unknownID = ""
+
     /// 1 つの選択（ポップアップボタン 1 つ）
     struct Choice: Equatable {
         /// 候補。空なら出さない
         var items: [Item] = []
-        /// 今の値。候補にない値は先頭に足して選ぶ
+        /// 今の値。候補にない値は先頭に足して選ぶ。分からなければ `unknownID`（先頭の「既定」）
         var selected: String?
+
+        /// CLI に渡す今の値。分からなければ nil（候補の先頭を今の値とみなさない）
+        var knownSelection: String? {
+            selected == AgentControlsState.unknownID ? nil : selected
+        }
         /// 今切り替えられるか
         var isEnabled = false
 
@@ -65,7 +73,13 @@ struct AgentControlsState: Equatable {
         if let selected, !items.contains(where: { $0.id == selected }) {
             items.insert(Item(id: selected, title: unknownTitle(selected)), at: 0)
         }
-        return Choice(items: items, selected: selected ?? items.first?.id, isEnabled: isEnabled && items.count > 1)
+        // 今の値が分からなければ、候補の先頭を選んだように見せない（その値を選んでも送らず、モデルを変えるときに
+        // その値を渡してしまうため）。「既定」を先頭に足して選ぶ
+        guard let selected else {
+            items.insert(Item(id: unknownID, title: AgentStrings.defaultChoice), at: 0)
+            return Choice(items: items, selected: unknownID, isEnabled: isEnabled)
+        }
+        return Choice(items: items, selected: selected, isEnabled: isEnabled && items.count > 1)
     }
 
     /// 推論の強さの表示名。CLI の値（`low`、`medium`、`high` など）の先頭を大文字にする

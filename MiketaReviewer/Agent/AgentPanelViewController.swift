@@ -730,7 +730,10 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         let index = sender.indexOfSelectedItem
         guard controls.mode.items.indices.contains(index) else { return }
         let item = controls.mode.items[index]
-        guard item.id != controls.mode.selected else { return }
+        guard item.id != controls.mode.selected, item.id != AgentControlsState.unknownID else {
+            apply(controls)
+            return
+        }
         let model = model
         controlTask = Task { [weak self] in
             if item.needsWarning {
@@ -748,19 +751,25 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         let controls = model.controls
         guard controls.model.items.indices.contains(sender.indexOfSelectedItem) else { return }
         let id = controls.model.items[sender.indexOfSelectedItem].id
-        guard id != controls.model.selected else { return }
+        guard id != controls.model.selected, id != AgentControlsState.unknownID else {
+            apply(controls)
+            return
+        }
         let model = model
         controlTask = Task { [weak self] in
-            await model.setModel(id, effort: controls.effort.selected)
+            await model.setModel(id, effort: controls.effort.knownSelection)
             self?.apply(model.controls)
         }
     }
 
     @objc func chooseEffort(_ sender: NSPopUpButton) {
         let controls = model.controls
-        guard controls.effort.items.indices.contains(sender.indexOfSelectedItem), let modelID = controls.model.selected else { return }
+        guard controls.effort.items.indices.contains(sender.indexOfSelectedItem), let modelID = controls.model.knownSelection else { return }
         let effort = controls.effort.items[sender.indexOfSelectedItem].id
-        guard effort != controls.effort.selected else { return }
+        guard effort != controls.effort.selected, effort != AgentControlsState.unknownID else {
+            apply(controls)
+            return
+        }
         let model = model
         controlTask = Task { [weak self] in
             await model.setModel(modelID, effort: effort)

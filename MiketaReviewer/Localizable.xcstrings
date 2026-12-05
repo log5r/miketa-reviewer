@@ -1152,6 +1152,17 @@
         }
       }
     },
+    "Default" : {
+      "comment" : "Item of the agent's permission mode, model, or reasoning effort pop-up button when the current value is the CLI's default and unknown",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "既定"
+          }
+        }
+      }
+    },
     "Default layout:" : {
       "comment" : "Label of the default diff layout pop-up button in Settings",
       "localizations" : {

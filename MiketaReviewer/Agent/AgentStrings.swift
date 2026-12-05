@@ -268,5 +268,9 @@ enum AgentStrings {
         localized: "In this mode, the agent edits files and runs commands without asking you first. Use it only in a folder you trust and whose changes you can undo.",
         comment: "Message of the warning before switching to an agent permission mode that skips permission prompts"
     )
+    /// 権限モード、モデル、推論の強さの今の値が分からないとき（CLI の既定）
+    static let defaultChoice = String(
+        localized: "Default", comment: "Item of the agent's permission mode, model, or reasoning effort pop-up button when the current value is the CLI's default and unknown"
+    )
     static let skipModeConfirm = String(localized: "Switch", comment: "Button of the warning that switches to an agent permission mode that skips permission prompts")
 }
