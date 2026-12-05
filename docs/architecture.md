@@ -55,7 +55,7 @@ tree-sitter の文法は、別のローカルパッケージ `Packages/MiketaGra
 
 ### 1.2 ターゲットを作る時期
 
-ターゲットは必要になったフェーズ（仕様 9 章）で作り、依存は相手のターゲットを作った時点で足す。例外として、実装に入る前のプロジェクトの骨組みの段階で、`WorkspaceKit`、`ProcessKit`、`LocalHost` の 3 つとそのテストターゲットを空に近い形で作り、依存の配線を先に確かめる。`SyntaxKit` は文法の取り込みが要るので、フェーズ 1 の作業として作る。フェーズ 1 は `WorkspaceKit`、`SyntaxKit`、`ProcessKit` の一部（シェル環境、短命な実行）、`LocalHost` の一部（ファイル、FSEvents）。フェーズ 2 は `DiffCore`、`GitKit`、`GitCLI`、`ProcessKit` の残り（長命な実行を除く）と、スナップショットの記録のうち破棄の前のもの（`pre-discard`。5.4）。フェーズ 3 は `AgentKit`、`AgentClaudeCode`、スナップショットの残り（ターンの記録、比較、復元）、`TurnCoordinator`。フェーズ 4 は `AgentCodex`。
+ターゲットは必要になったフェーズ（仕様 9 章）で作り、依存は相手のターゲットを作った時点で足す。例外として、実装に入る前のプロジェクトの骨組みの段階で、`WorkspaceKit`、`ProcessKit`、`LocalHost` の 3 つとそのテストターゲットを空に近い形で作り、依存の配線を先に確かめる。`SyntaxKit` は文法の取り込みが要るので、フェーズ 1 の作業として作る。フェーズ 1 は `WorkspaceKit`、`SyntaxKit`、`ProcessKit` の一部（シェル環境、短命な実行）、`LocalHost` の一部（ファイル、FSEvents）。フェーズ 2 は `DiffCore`、`GitKit`、`GitCLI`、`ProcessKit` の残り（長命な実行を除く）と、スナップショットの記録のうち破棄の前のもの（`pre-discard`。5.4）。フェーズ 3 は `AgentKit`、`AgentClaudeCode`、スナップショットのターンの記録と比較、進行中の操作の中止の前の記録（`pre-reset`）、`TurnCoordinator`。フェーズ 4 は `AgentCodex` と、スナップショットの復元と掃除（RV-06、RV-13）である（2026-12-05 に決定。フェーズ 3 実装計画の M2、M5）。
 
 ### 1.3 iOS でのビルド可能性の保ち方（7.14）
 
@@ -2168,7 +2168,7 @@ public enum GitIndexError: Error, Sendable, Hashable {
 
 ### 5.4 スナップショット（`SnapshotStore`）
 
-プロトコルは `GitKit`、実装 `GitSnapshotStore` は `GitCLI` に置く。フェーズ 2 では、破棄の前の記録（`pre-discard`。5.3 の手順 6）だけを作る。比較、復元、ターンの種類、`list` などはフェーズ 3 で足す（2026-12-03 に決定）。
+プロトコルは `GitKit`、実装 `GitSnapshotStore` は `GitCLI` に置く。フェーズ 2 では、破棄の前の記録（`pre-discard`。5.3 の手順 6）だけを作る。比較、復元、ターンの種類、`list` などはフェーズ 3 で足す（2026-12-03 に決定）。このうち復元と掃除は、P0 の機能が使わないので、RV-06、RV-13 とともにフェーズ 4 で足す。フェーズ 3 では、ターンの種類、`pre-reset`（進行中の操作の中止の前。仕様 RV-01）、比較、`list` を足す（2026-12-05 に決定。フェーズ 3 実装計画の M2、M5）。
 
 ```swift
 public protocol SnapshotStore: Sendable {
@@ -2190,7 +2190,7 @@ public enum SnapshotKind: String, Sendable { case turnStart = "turn-start", turn
 T36 で決めたこと:
 
 ```swift
-// GitKit。フェーズ 2 は record だけ。changes、restore、prune とほかの種類はフェーズ 3 で足す
+// GitKit。フェーズ 2 は record だけ。changes とほかの種類はフェーズ 3、restore と prune はフェーズ 4 で足す
 public protocol SnapshotStore: Sendable {
     func record(_ kind: SnapshotKind, scope: SnapshotScope) async throws -> Snapshot
 }
@@ -2354,7 +2354,7 @@ public actor JSONLineChannel {
 | `lineStagingOrder`（`IndexEdit.LineOrder`: `paired`、`keptLinesFirst`） | `GitLineStagingOrder`（文字列。`paired`、`keptLinesFirst`） | `paired` | 知らない文字列は既定 | 差分のタブが、選んだ変更の操作を始めるときに読む（8.2） | T52 |
 
 - 設定ウィンドウの最後に選んだペインと位置も `AppServices.userDefaults` に置く（キー `SettingsSelectedPane`、`SettingsWindowFrame`。2.3）。設定の項目ではないので `AppSettings` には入れない。
-- 自動保存の設定（T13。仕様 SET-02、7.11）は、パッケージには `AppSettings.autosavePolicy`（`AutosavePolicy`。2.5）として渡す。エージェント送信前の保存の設定（フェーズ 3）を別の項目にするかは未決（計画 8.3 の G42）。
+- 自動保存の設定（T13。仕様 SET-02、7.11）は、パッケージには `AppSettings.autosavePolicy`（`AutosavePolicy`。2.5）として渡す。エージェント送信前の保存の設定（フェーズ 3）は、別の項目（チェックボックス「エージェントへ送る前」、既定でオン）にする（2026-12-05 に決定。計画 1 の G42、フェーズ 3 実装計画の M7）。
 - リポジトリの中には何も置かない。例外はスナップショットの隠し参照と、記録中の一時インデックスである（7.10）。
 - 状態はパスに結び付くので、フォルダが移動されると、移動先は新しいワークスペースとして扱われる。WS-11 では移動・削除を検知してウィンドウを閉じるよう案内するだけにし、状態の引き継ぎはしない。元のパスに戻せば状態も戻る。
 
