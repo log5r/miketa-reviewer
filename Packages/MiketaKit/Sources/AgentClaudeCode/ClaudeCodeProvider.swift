@@ -33,6 +33,8 @@ public struct ClaudeCodeProvider: AgentProvider {
         public var authStatusTimeout: Duration
         /// `claude auth status` の作業ディレクトリ
         public var utilityDirectory: URL
+        /// CLI がセッションを保存するディレクトリ（外部のセッションの一覧。T69）。nil なら一覧は空
+        public var projectsDirectory: @Sendable () async -> URL?
 
         public init(
             locate: @escaping @Sendable () async throws -> ClaudeCodeExecutable?,
@@ -40,7 +42,8 @@ public struct ClaudeCodeProvider: AgentProvider {
             timing: ClaudeCodeSession.Timing = .init(),
             limits: LaunchLimits = .standard,
             authStatusTimeout: Duration = .seconds(10),
-            utilityDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+            utilityDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+            projectsDirectory: @escaping @Sendable () async -> URL? = { nil }
         ) {
             self.locate = locate
             self.runner = runner
@@ -48,6 +51,7 @@ public struct ClaudeCodeProvider: AgentProvider {
             self.limits = limits
             self.authStatusTimeout = authStatusTimeout
             self.utilityDirectory = utilityDirectory
+            self.projectsDirectory = projectsDirectory
         }
     }
 
@@ -111,9 +115,10 @@ public struct ClaudeCodeProvider: AgentProvider {
         return ClaudeCodeAuthStatus.loginState(exitCode: code, standardOutput: result.standardOutput)
     }
 
-    /// 外部のセッションの一覧は T69 で作る
+    /// 作業ディレクトリのセッションの一覧（CLI の内部ファイルを読む最善努力。T69。設計書 6.7）。新しい順
     public func listSessions(cwd: URL) async throws -> [AgentSessionSummary] {
-        []
+        guard let directory = await configuration.projectsDirectory() else { return [] }
+        return await ClaudeCodeSessionFiles.summaries(projectsDirectory: directory, cwd: cwd)
     }
 
     public func startSession(_ config: AgentSessionConfig) async throws -> any AgentSession {

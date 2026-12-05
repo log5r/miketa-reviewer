@@ -61,6 +61,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     var agentCommandTask: Task<Void, Never>?
     /// 応答を待っている権限要求の購読（T68。片付いた提案のタブを閉じる）
     var proposalObservation: Task<Void, Never>?
+    /// 「セッションを再開…」で一覧から選ばせる（T69）。既定はシート。テストは差し替える
+    var chooseAgentSession: @MainActor (
+        NSWindow?, AgentSessionReference?, @escaping @MainActor () async -> [AgentSessionListItem]
+    ) async -> AgentSessionListItem? = { window, current, load in
+        await AgentSessionListSheet.run(in: window, current: current, load: load)
+    }
 
     /// 新しいウィンドウの中身の大きさ
     static let defaultContentSize = NSSize(width: 1100, height: 720)
@@ -878,7 +884,7 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             canMoveToChangedFile(.next)
         case #selector(showPreviousChangedFile(_:)):
             canMoveToChangedFile(.previous)
-        case #selector(startNewAgentSession(_:)):
+        case #selector(startNewAgentSession(_:)), #selector(resumeAgentSession(_:)):
             canStartNewAgentSession
         case #selector(stopAgentTurn(_:)):
             agentPanel.model.state.canStop

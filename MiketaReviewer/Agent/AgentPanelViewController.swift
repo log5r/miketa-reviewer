@@ -20,6 +20,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     static let effortPopupAccessibilityIdentifier = "agent-effort-popup"
     static let denyReasonFieldAccessibilityIdentifier = "agent-deny-reason-field"
     static let newSessionButtonAccessibilityIdentifier = "agent-new-session-button"
+    static let resumeSessionButtonAccessibilityIdentifier = "agent-resume-session-button"
     static let bannerAccessibilityIdentifier = "agent-banner"
     /// コードブロックを塗るまでの待ち（ストリーミング中に塗り直しを重ねない）
     static let highlightDelay: Duration = .milliseconds(150)
@@ -70,6 +71,8 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     private let notRepositoryLabel = NSTextField(wrappingLabelWithString: AgentStrings.notRepository)
     private let emptyState = NSStackView()
     let newSessionButton = NSButton(title: AgentStrings.newSession, target: nil, action: nil)
+    /// 会話がないときの「セッションを再開…」（T69）。受け手はウィンドウのコントローラ（`resumeAgentSession(_:)`）
+    let resumeSessionButton = NSButton(title: AgentStrings.resumeSession, target: nil, action: #selector(WorkspaceWindowController.resumeAgentSession(_:)))
     let inputView = ChatInputTextView()
     private let inputScrollView = NSScrollView()
     let sendButton = NSButton(title: AgentStrings.send, target: nil, action: nil)
@@ -242,7 +245,9 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         newSessionButton.target = self
         newSessionButton.action = #selector(startNewSession(_:))
         newSessionButton.setAccessibilityIdentifier(Self.newSessionButtonAccessibilityIdentifier)
-        emptyState.setViews([label, newSessionButton], in: .center)
+        resumeSessionButton.bezelStyle = .push
+        resumeSessionButton.setAccessibilityIdentifier(Self.resumeSessionButtonAccessibilityIdentifier)
+        emptyState.setViews([label, newSessionButton, resumeSessionButton], in: .center)
         emptyState.orientation = .vertical
         emptyState.alignment = .centerX
         emptyState.spacing = 10
@@ -390,6 +395,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         notRepositoryLabel.isHidden = !state.showsNotRepositoryNotice
         emptyState.isHidden = !state.showsEmptyState || !rows.isEmpty
         newSessionButton.isEnabled = state.canStartSession
+        resumeSessionButton.isEnabled = state.canStartSession
         inputView.isEditable = state.banner != .restricted && state.banner != .unavailable
         sendButton.isEnabled = state.canSend
         // ターンの最中は、送信のボタンの場所に停止のボタンを出す（入力欄には書ける。AG-04）

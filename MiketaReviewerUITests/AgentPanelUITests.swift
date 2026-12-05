@@ -293,6 +293,71 @@ final class AgentPanelUITests: XCTestCase {
         XCTAssertTrue(app.state == .runningForeground)
     }
 
+    /// 「セッションを再開…」の一覧から前のセッションを選ぶと、以前の会話が出て、続きを送ると同じ ID で CLI を再開する
+    /// （T69。AG-10、WS-05）
+    @MainActor
+    func testResumingASessionFromTheListShowsItsConversation() throws {
+        let launch = try UITestLaunch(for: self)
+        launch.agentScenario = Self.scenario
+        let (app, window) = try startAndSend("First question", launch: launch)
+        let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+
+        // 新しいセッションに切り替えると会話が空になる
+        app.menuBars.menuBarItems["Agent"].click()
+        app.menuItems["New Session"].click()
+        XCTAssertTrue(window.buttons.element(identifiedBy: "agent-resume-session-button").waitForExistence(timeout: 10))
+
+        app.menuBars.menuBarItems["Agent"].click()
+        app.menuItems["Resume Session…"].click()
+        let table = app.tables.element(identifiedBy: "agent-session-list")
+        XCTAssertTrue(table.waitForExistence(timeout: 5))
+        // 今のセッション（空のもの）は一覧に出ない
+        XCTAssertTrue(table.staticTexts["First question"].waitForExistence(timeout: 10))
+        XCTAssertFalse(table.staticTexts["(Untitled)"].exists)
+        table.staticTexts["First question"].click()
+        app.buttons.element(identifiedBy: "agent-session-list-resume").click()
+
+        let user = window.textViews.element(identifiedBy: Self.userRowIdentifier)
+        XCTAssertTrue(user.waitForExistence(timeout: 10))
+        XCTAssertEqual(user.value as? String, "First question")
+        XCTAssertEqual(reply.value as? String, "Hello from the fake agent.")
+
+        let field = window.textViews.element(identifiedBy: Self.messageFieldIdentifier)
+        let send = window.buttons.element(identifiedBy: Self.sendButtonIdentifier)
+        XCTAssertTrue(send.waitForEnabled(timeout: 10))
+        field.click()
+        field.typeText("Second question")
+        send.click()
+        let userRows = window.textViews.matching(identifier: Self.userRowIdentifier)
+        let agentRows = window.textViews.matching(identifier: Self.agentRowIdentifier)
+        XCTAssertTrue(agentRows.element(boundBy: 1).waitForExistence(timeout: 10))
+        XCTAssertEqual(userRows.element(boundBy: 1).value as? String, "Second question")
+
+        // 最後の起動（偽の CLI は起動ごとにログを作り直す）は、新しいセッションでなく再開で、続きの本文を受け取った
+        let arguments = try XCTUnwrap(lastLaunchArguments(in: launch))
+        XCTAssertNotNil(argument(after: "--resume", in: arguments))
+        XCTAssertNil(argument(after: "--session-id", in: arguments))
+        let sentText = launch.receivedAgentLines.filter { $0["type"] as? String == "user" }.map { String(describing: $0["message"] ?? "") }
+        XCTAssertEqual(sentText.count, 1)
+        XCTAssertTrue(sentText.first?.contains("Second question") == true)
+    }
+
+    /// 偽の CLI の最後の起動の引数（ログの 1 行目の `arguments`）
+    @MainActor
+    private func lastLaunchArguments(in launch: UITestLaunch) throws -> [String]? {
+        let text = try String(contentsOf: launch.agentLogFile, encoding: .utf8)
+        return text.split(separator: "\n").lazy.compactMap { entry in
+            let record = (try? JSONSerialization.jsonObject(with: Data(entry.utf8))) as? [String: Any]
+            return record?["arguments"] as? [String]
+        }.first
+    }
+
+    private func argument(after flag: String, in arguments: [String]) -> String? {
+        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
+        return arguments[index + 1]
+    }
+
     /// 新しいセッションを始めて本文を送る
     @MainActor
     private func startAndSend(_ text: String, launch: UITestLaunch) throws -> (XCUIApplication, XCUIElement) {

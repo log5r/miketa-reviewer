@@ -282,8 +282,9 @@ AppDelegate
   - ツリーのコンテキストメニューの「エージェントのコンテキストに追加」（FT-07）: 選んだ項目（右クリックした行が選択の外なら、その行）を入れる。ツリーはウィンドウのコントローラを `AgentReferenceReceiving` として見て送る。
   - メニューの「選択範囲をエージェントに追加」（DF-16）: 選択中のタブがエディタなら選択した行（選択の終わりが行の先頭なら、その行は含めない。選択がなければファイル全体）、差分なら選択した行（行の選択がなければ文字の選択にかかる行。終わりが行の先頭なら、その行は含めない）の新しい側の行番号（新しい側の行がなければファイル全体）の参照を入れる。ワークスペースの外の差分のタブでは無効。
   - どれも、信頼済みで、エージェントがあるときだけ有効。
-- 「エージェント」のメニュー（N7）: 「表示」の後の「ソース管理」と「ウインドウ」の間。項目は「新しいセッション」（⌃⌘N。⌘N は新規ファイル。受け手はワークスペースのウィンドウの `startNewAgentSession(_:)`）。インスペクタを開き、検出を待ってから始め、入力欄にフォーカスを移す。今のセッションは閉じる（記録は残る）。有効なのは、信頼済みで、エージェントがあり、開始・再開の最中でないとき。ほかの項目は「停止」（⌘.。進行中の操作を止める標準のキー。`stopAgentTurn(_:)`。有効なのは止められるとき）、区切り、「今回だけ許可」（⌃⌘Y。`allowAgentPermissionOnce(_:)`）、「常に許可」（⌃⌥⌘Y。`allowAgentPermissionAlways(_:)`）、「拒否…」（⌃⌘⌫。`denyAgentPermission(_:)`）（T67。応答を待っている要求があるときだけ有効。「常に許可」は選択肢にあるときだけ）、区切り、「選択範囲をエージェントに追加」（⌃⌘A。`addSelectionToAgent(_:)`）（T66）。エージェントのコマンドを足すタスク（T68 以降）は、このメニューに項目を足す。
-- 識別子（NFR-09）: パネル `agent-panel`、会話 `agent-conversation`、入力欄 `agent-message-field`、送信 `agent-send-button`、停止 `agent-stop-button`、権限モード `agent-mode-popup`、モデル `agent-model-popup`、推論の強さ `agent-effort-popup`、権限要求のボタン `agent-permission-allow-once` / `agent-permission-allow-always` / `agent-permission-deny`、差分を表示 `agent-permission-show-diff`、拒否の理由の欄 `agent-deny-reason-field`、新しいセッション `agent-new-session-button`、知らせ `agent-banner`、行の本文 `agent-row-user` / `agent-row-agent` / `agent-row-secondary` / `agent-row-notice` / `agent-row-permission`。
+- 「エージェント」のメニュー（N7）: 「表示」の後の「ソース管理」と「ウインドウ」の間。項目は「新しいセッション」（⌃⌘N。⌘N は新規ファイル。受け手はワークスペースのウィンドウの `startNewAgentSession(_:)`）。インスペクタを開き、検出を待ってから始め、入力欄にフォーカスを移す。今のセッションは閉じる（記録は残る）。有効なのは、信頼済みで、エージェントがあり、開始・再開の最中でないとき。その次に「セッションを再開…」（⌃⌘O。`resumeAgentSession(_:)`。T69。有効になる条件は「新しいセッション」と同じ）。ほかの項目は「停止」（⌘.。進行中の操作を止める標準のキー。`stopAgentTurn(_:)`。有効なのは止められるとき）、区切り、「今回だけ許可」（⌃⌘Y。`allowAgentPermissionOnce(_:)`）、「常に許可」（⌃⌥⌘Y。`allowAgentPermissionAlways(_:)`）、「拒否…」（⌃⌘⌫。`denyAgentPermission(_:)`）（T67。応答を待っている要求があるときだけ有効。「常に許可」は選択肢にあるときだけ）、区切り、「選択範囲をエージェントに追加」（⌃⌘A。`addSelectionToAgent(_:)`）（T66）。エージェントのコマンドを足すタスク（T68 以降）は、このメニューに項目を足す。
+- セッションの一覧と再開（T69。AG-10、WS-05、M11）: 「セッションを再開…」と、会話がないときの案内の「セッションを再開…」のボタン（「新しいセッション」の下）は、ウィンドウのシート `AgentSessionListSheet` を出す。シートは題「セッションを再開」、標準の表（`NSTableView`。列は「題名」「更新日時」「作成元」）、「キャンセル」（⎋）と既定のボタン「再開」（Return）を持つ。一覧は `AgentArea.listSessions(provider:)` で、開いている間に読む（読む間は小さい進捗の表示）。今のセッションは一覧から除く。題名がなければ「（題名なし）」、日時は日付と時刻の短い形、作成元はアプリの索引にあれば「このアプリ」、外部の一覧だけにあれば「ほかの場所」（ターミナルなど）。並びは更新日時の新しい順。項目がなければ「再開できるセッションはありません。」を出し、「再開」は無効にする。行を選んで「再開」を押すか、行をダブルクリックすると、シートを閉じ、インスペクタを出して `AgentArea.openSession(_:)` で開き、入力欄にフォーカスを移す。開いたセッションは CLI を起動せず（`suspended`）、アプリの記録があれば会話を出し、次に送るときに再開する（2.5）。外部で作られたセッションは過去の会話を出さない（M11）。開けなければ知らせに「セッションを開けませんでした。」を出す。
+- 識別子（NFR-09）: パネル `agent-panel`、会話 `agent-conversation`、入力欄 `agent-message-field`、送信 `agent-send-button`、停止 `agent-stop-button`、権限モード `agent-mode-popup`、モデル `agent-model-popup`、推論の強さ `agent-effort-popup`、権限要求のボタン `agent-permission-allow-once` / `agent-permission-allow-always` / `agent-permission-deny`、差分を表示 `agent-permission-show-diff`、拒否の理由の欄 `agent-deny-reason-field`、新しいセッション `agent-new-session-button`、セッションを再開 `agent-resume-session-button`、セッションの一覧のシートの表 `agent-session-list`、その「再開」`agent-session-list-resume`、知らせ `agent-banner`、行の本文 `agent-row-user` / `agent-row-agent` / `agent-row-secondary` / `agent-row-notice` / `agent-row-permission`。
 
 ファイル内の検索と行へ移動（T19。仕様 ED-03）:
 
@@ -1362,6 +1363,8 @@ public protocol AgentHosting: Sendable {
     public var state: AgentAreaState { get }                    // ウィンドウの状態に保存するもの（7.2）
     public func restore(_ state: AgentAreaState) async          // 記録を読んで会話を出す。CLI は起動しない
     public func startNewSession(provider: AgentProviderID) async throws(AgentAreaError)
+    public func listSessions(provider: AgentProviderID) async -> [AgentSessionListItem]   // T69。索引と外部の一覧を併せる
+    public func openSession(_ item: AgentSessionListItem) async throws(AgentAreaError)    // T69。CLI は起動しない
     public func send(_ content: [PromptContent], withoutSnapshot: Bool = false) async throws(AgentAreaError) -> TurnID
     public func respond(to request: PermissionRequestID, with decision: PermissionDecision) async throws
     public func interrupt() async throws
@@ -1375,6 +1378,10 @@ public struct AgentAreaEnvironment {
     var store: AgentSessionStore                                 // 索引と記録（6.5、7.2）
     var turnEnvironment: @MainActor () -> TurnEnvironment        // セッションごとにターンの境界の環境を作る
     var now: @Sendable () -> Date
+}
+public struct AgentSessionListItem: Identifiable {   // T69（AG-10）
+    var reference: AgentSessionReference; var title: String?; var updatedAt: Date?
+    var origin: Origin   // app（アプリの索引にある）、external（プロバイダの外部の一覧だけにある）
 }
 public struct AgentAreaSession {
     var id: AgentSessionID; var provider: AgentProviderID
@@ -1396,6 +1403,8 @@ public enum AgentAreaError: Error {
 - ターンの要約: `turnEnvironment()` が返す環境の通知の受け手を `AgentArea` に差し替えて `TurnCoordinator` を作る。`AgentArea` は要約を記録してから元の受け手（アプリ）に渡す。権限要求の通知もそのまま渡す。
 - ホスト: `LocalWorkspaceHost` は `agents: LocalAgentConfiguration?`（6.7）を受け取り、`AgentHosting` を実装する。作業ディレクトリは正規化したルート、プロバイダは `.claudeCode` のときだけ `ClaudeCodeProvider.local(_:)` を返す（Codex はフェーズ 4）。設定がなければどのプロバイダも nil。
 - 索引（AG-10）: セッションを始めたら索引に足し（作成日時、更新日時）、最初の送信の本文から題名を作る（最初の文字列の内容の 1 行目。前後の空白を除き、80 文字までで切る）。ターンが終わるたびに更新日時を進める。
+- 一覧（AG-10。T69）: `listSessions(provider:)` は、索引のそのプロバイダの項目と、プロバイダの `listSessions(cwd: 作業ディレクトリ)`（外部の一覧。最善努力で、失敗したら空として扱い、ログに残す）を併せる（`AgentSessionList.merge`。純粋な関数）。同じ ID は 1 つにまとめ、作成元は `app`、題名は索引のもの（なければ外部のもの）、更新日時は新しいほうにする。外部の題名は、索引の題名と同じ規則（`AgentSessionRecord.title(from:)`）で 1 行にして切る。並びは更新日時の新しい順（日時がないものは最後。同じなら ID の順）。今のセッションも含めて返す（除くのは呼ぶ側）。CLI は起動しないので、信頼は確かめない。
+- 開く（AG-10、WS-05。T69）: `openSession(_:)` は、信頼されていなければ `untrusted`、開始・再開・送信の最中なら `busy` で断る。今のセッションと同じなら何もしない。それ以外は、今のセッションを閉じ（記録は残る）、選んだセッションを `suspended` にして、記録を読んで会話を組み立てる（`restore` と同じ。外部のセッションは記録がないので会話は空）。外部のセッションは、開いたときに索引に足す（題名は外部の一覧のもの、作成日時と更新日時は一覧の日時。なければ今）。次に送るときに `resumeSession` で CLI を起動する。
 - 閉じる: `close()` は出来事の列の Task を止めずにセッションを閉じ（`terminated` まで読む）、記録を書き終えるまで待つ。開始・再開の最中なら、プロバイダの呼び出しが終わるのを待ち、できたセッションを付けずに閉じる（開始・再開の側は `startFailed(CancellationError())` を投げる）。中断の確認（AG-03）は T76 で作る。
 
 ---
@@ -2748,6 +2757,7 @@ public struct ClaudeCodeProvider: AgentProvider {
     public struct Configuration {
         var locate: @Sendable () async throws -> ClaudeCodeExecutable?   // 開始と再開のたびに呼ぶ
         var runner: any ProcessRunning; var timing: ClaudeCodeSession.Timing; var limits: LaunchLimits
+        var projectsDirectory: @Sendable () async -> URL?   // T69。CLI がセッションを保存するディレクトリ。nil なら一覧は空
     }
 }
 public actor ClaudeCodeSession: AgentSession {
@@ -2770,6 +2780,7 @@ extension ClaudeCodeProvider { static func local(_ configuration: LocalAgentConf
 - **中断、モードとモデル**: `interrupt` はターン中だけ `interrupt` の制御要求を送る（ターンは `cancelled` で終わり、セッションは続く）。`setMode` と `setModel` は制御要求が成功してから能力を変えて `capabilitiesChanged` を出す。断られたら `controlFailed` を投げ、能力は変えない。推論の強さは `set_model` の後に `apply_flag_settings` で変える。
 - **終わり**: 標準出力が閉じたら、CLI が自分で終わるのを `terminationGrace` だけ待ち、終わらなければプロセスグループを終える。待っている権限要求を捨て、`terminated`（終了コードかシグナルと、標準エラーの末尾）を出して列を終える。ターン中に終わっても `turnEnded` は出さず、`terminated` がターンの終わりを兼ねる。`close` はプロセスグループに TERM を送り（`terminationGrace` の後に KILL）、子孫のプロセスも終える。`terminated(.closed)` を出し、以後の操作は `closed` を投げる。
 - **アプリが異常終了したとき**（計画 3 の D11）: CLI は標準入力の終わりを受けて、進行中のターンを終えてから終了コード 0 で終わる（実機で 9〜11 秒）。CLI は残らない。ただしターンの終わりまでは動き続け、権限要求には応えられない。
+- **外部のセッションの一覧**（AG-10、M11。T69）: 公式の手段がないので、CLI の内部ファイルを読む最善努力にする（仕様 10 章の機能表）。`projectsDirectory`（`LocalHost` では、解決済みのシェル環境の `CLAUDE_CONFIG_DIR`、なければ `~/.claude` の下の `projects`）の下の、作業ディレクトリのパスの英数字以外を `-` にした名前のディレクトリを見る（200 文字を超える名前は、CLI が切って後ろに識別子を足すので、先頭 200 文字が同じディレクトリを見る。シンボリックリンクを解決したパスでも探す）。その直下の `<UUID>.jsonl` を 1 つのセッションとし（ほかの名前とサブディレクトリは除く）、ID はファイル名、日時はファイルの変更日時、題名は最初の利用者の発言（`type` が `user` で、`isMeta` と `isSidechain` が真でなく、内容が文字列か `text` の要素のもの。`<command-` などの CLI が入れる印で始まるものは除く）にする。読むのは各ファイルの先頭 1 MiB の行だけ。開けないファイル、読める範囲に発言がないファイルは一覧から外す。新しい順に返す。読む処理はメインアクターの外で動く。会話の中身は読まない（M11）。
 - **再開**（D10）: `--resume` で始めても過去のメッセージは流れない。会話の表示はアプリの記録（6.5）から作る。
 - **テスト**: `FakeAgentCLI`（パッケージの実行ターゲット）が筋書きの JSON（`expect`、`send`、`stderr`、`write`、`sleep`、`spawnChild`、`ignoreTerm`、`exit`）を再生し、受け取った行、起動引数、作業ディレクトリをファイルに書き出す。`send` の `"$request_id"` は、最後に受け取った制御要求の ID に置き換える。6.6 の記録をそのまま筋書きにでき、記録の制御要求への応答の ID を、アプリが振った ID に読み替える。テストはリソースのバンドルから上へたどって実行ファイルを探す。実際の CLI のテスト（`MIKETA_LIVE_AGENT_TESTS=1`。`LocalHostTests`）は、一時ディレクトリでの開始、1 ターン、中断、再開と、`LANG` のない環境での日本語を確かめる。
 

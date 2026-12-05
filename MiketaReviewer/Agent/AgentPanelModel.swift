@@ -282,6 +282,28 @@ final class AgentPanelModel {
         }
     }
 
+    // MARK: - セッションの一覧と再開（AG-10。T69）
+
+    /// 再開できるセッションの一覧（索引と外部の一覧）。エージェントがなければ空
+    func listSessions() async -> [AgentSessionListItem] {
+        guard let area else { return [] }
+        return await area.listSessions(provider: providerID)
+    }
+
+    /// 一覧の項目のセッションを開く（CLI は次に送るときに再開する）。開けたら true
+    @discardableResult
+    func openSession(_ item: AgentSessionListItem) async -> Bool {
+        guard let area, state.canStartSession else { return false }
+        failure = nil
+        do {
+            try await area.openSession(item)
+            return true
+        } catch {
+            report(error, fallback: AgentStrings.openSessionFailed)
+            return false
+        }
+    }
+
     /// 送る。セッションがなければ、先に新しいセッションを始める。送れたら true
     @discardableResult
     func send(_ text: String) async -> Bool {
