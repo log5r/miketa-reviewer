@@ -2407,6 +2407,90 @@ public actor JSONLineChannel {
 - Claude Code のセッションは、アプリ側に索引（ID、題名、日時）と、受け取ったイベントの記録（`raw` をそのまま並べた JSON Lines）を持つ（4.6、AG-10）。保存先は 7.1 に従う。
 - Codex は CLI の `thread/list` と `thread/read` を使い、アプリ側には索引だけを持つ。
 
+### 6.6 Claude Code のコーデック（`AgentClaudeCode`）
+
+`ClaudeCodeCodec` は、Claude Code の JSON ストリーム（仕様 10.1）と制御プロトコルを `AgentKit` の型と相互に変換する。状態を持たず、ファイルを読まない。ターンの ID を振ることと、ターンの開始と終了を `turnStarted` / `turnEnded` にすることはセッション（T59）が行う。テストの固定例は、開発機の `claude` 2.1.337（計画 3 の M3 の最低版）で採った記録である（`Tests/AgentClaudeCodeTests/Fixtures`）。
+
+```swift
+public struct ClaudeCodeRouting: MessageRouting                 // 6.3 の経路
+public struct ClaudeCodeLaunchOptions { mode, model, effort, resume, showsThinking }
+public enum ClaudeCodeMessage { case event(AgentEvent.Kind), sessionInitialized(ClaudeCodeSystemInit),
+                                turnResult(ClaudeCodeTurnResult), ignored, unknown }
+public enum ClaudeCodeControlRequest { case permission(ClaudeCodePermissionRequest), unsupported(subtype: String?) }
+public enum ClaudeCodeCodec {
+    static func arguments(_:) -> [String]
+    static func userMessage(_: [PromptContent]) -> Data
+    static func initializeRequest(id:) / interruptRequest(id:) / setPermissionModeRequest(id:mode:)
+           / setModelRequest(id:model:) / setEffortRequest(id:effort:) -> Data
+    static func permissionResponse(requestID:decision:for:) -> Data
+    static func errorResponse(requestID:message:) -> Data
+    static func decodeNotification(_: JSONValue) -> [ClaudeCodeMessage]
+    static func decodeControlRequest(_: JSONValue) -> ClaudeCodeControlRequest
+    static func decodeControlResponse(_: RawMessage) -> Result<JSONValue, ClaudeCodeControlError>
+    static func capabilities(initializeResponse:systemInit:options:) -> AgentCapabilities
+}
+```
+
+**起動引数**: `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio` に、指定があれば `--model`、`--permission-mode`、`--thinking-display summarized`（思考を表示するとき）、`--effort`、`--resume <セッション ID>` をこの順に足す。CLAUDE.md や設定の読み込みを制限する引数（`--setting-sources` など）は付けない（AG-15）。思考のフラグは非公開なので、CLI の版が `thinkingDisplayMinimumVersion`（2.1.325）以上のときだけ付ける（判定は T59、T60）。
+
+**経路**: `control_request`（向きによらず `request_id`）は要求、`control_response`（`response.request_id`）は応答、ほかの `type` を持つ行は通知とする。`type` のない行は `nil`（6.3 の `.unknown`）。
+
+**受け取る通知と出来事の対応**
+
+| 受け取るもの | 読んだ結果 |
+|---|---|
+| `stream_event` の `content_block_delta` / `text_delta` | `messageChunk`（`messageID` は `api_message_id`。空の文字列は捨てる） |
+| `stream_event` の `content_block_delta` / `thinking_delta` | 本文が空でなければ `thoughtChunk`。フラグがないと空で届くので捨てる |
+| `stream_event` のほかの差分（`input_json_delta`、`signature_delta`、`citations_delta`）と区切り（`message_start` など） | `ignored`（ツールの入力は `assistant` で全体を受け取る） |
+| `assistant` の `tool_use` | `toolCall`。`TodoWrite` は `plan` にする（下の表） |
+| `assistant` の `text`、`thinking` | `ignored`（断片で送り済み） |
+| `user` の `tool_result` | `toolCallUpdate`（`is_error` なら `failed`、それ以外は `completed`。本文を `content`、`tool_use_result` を `rawOutput` に入れる） |
+| `user` のほかの内容（中断の知らせなど、利用者の発言の写し） | `ignored` |
+| `result` | `turnResult`（下の表） |
+| `system` / `init` | `sessionInitialized`（セッションの ID、解決したモデル、権限モード、スラッシュコマンド、CLI の版）。ターンごとに届く |
+| `system` のほかの種類（フック、状態など）、`rate_limit_event`、`keep_alive` | `ignored` |
+| `control_cancel_request` | `permissionRequestResolved`（CLI が権限要求を取り下げた） |
+| 知らない種類、知っている種類の知らない形 | `unknown`。読み続ける（AG-28）。知らないフィールドは無視する |
+
+**`result` と終わりの理由**
+
+| `subtype` など | `StopReason` |
+|---|---|
+| `success`（`stop_reason` が `max_tokens` / `refusal` / それ以外） | `maxTokens` / `refusal` / `endTurn` |
+| `error_max_turns` | `maxTurnRequests` |
+| ほかの `error_*` で、`terminal_reason` が `aborted` で始まる（中断） | `cancelled` |
+| ほかの `error_*` | `error(message:)`（`errors` を改行でつなぐ。なければ `result`） |
+
+使用量は `usage` のトークン数と `total_cost_usd` から作る。
+
+**ツール呼び出しの種類と題**
+
+| ツール | `ToolKind` | 題と場所 | 編集の提案 |
+|---|---|---|---|
+| `Read` | `read` | `file_path`（`offset` を行に） | — |
+| `Edit`、`Write`、`MultiEdit`、`NotebookEdit` | `edit` | `file_path`（`notebook_path`） | `Write` は全文、`Edit` は置換の前後の文字列と `replace_all` |
+| `Bash` | `execute` | `command` | — |
+| `Grep`、`Glob` | `search` | `pattern`（`path` を場所に） | — |
+| `WebFetch`、`WebSearch` | `fetch` | `url`、`query` | — |
+| `Task`、`Agent` | `think` | `description` | — |
+| `EnterPlanMode`、`ExitPlanMode` | `switchMode` | ツール名 | — |
+| ほか | `other` | ツール名 | — |
+
+`TodoWrite` の `todos`（`content`、`status`）は `AgentPlan` にする。2.1.337 の `-p` では `TodoWrite` が提供されず記録を採れなかったので、文書の形で確かめる（計画 3 の 8.5 の Q1）。
+
+**権限要求（`can_use_tool`）**: `tool_name`、`input`、`tool_use_id`、`permission_suggestions` を読み、`PermissionRequest` の ID は制御要求の `request_id`、ツール呼び出しは上の表で作る。選択肢は「今回だけ許可」「常に許可」（`permission_suggestions` があるときだけ）「拒否」である。応答は次のとおり。
+
+- 許可: `{"behavior": "allow", "updatedInput": 入力}`。直した編集の提案（M10）があれば、Write は `content`、Edit は `new_string` を差し替える。
+- 常に許可: 許可に `updatedPermissions` を足す。CLI が示した規則の `destination` を `session` に替えて返し、CLI の設定ファイルには書かせない（M9）。
+- 拒否: `{"behavior": "deny", "message": 理由}`。理由が空か空白だけなら、既定の英文（`The user denied this action.`）を返す。
+- 扱わない種類の制御要求（フックの呼び出しなど）には、`subtype: error` の応答を返す。
+
+**送る要求**: 利用者の発言は `{"type": "user", "message": {"role": "user", "content": …}, "parent_tool_use_id": null, "session_id": ""}` で、本文 1 つなら文字列、ほかは本文のブロックの並びにする。ファイルの参照は CLI が展開する `@path` にし、行範囲は `#L開始-終了`、フォルダは末尾に `/` を付け、空白を含むパスは引用符で囲む。制御要求は `{"type": "control_request", "request_id": …, "request": {"subtype": …}}` で、`initialize`、`interrupt`、`set_permission_mode`（`mode`）、`set_model`（`model`）を使う。推論の強さには公開の要求がない（`set_effort` は未対応）ので、`apply_flag_settings` の `settings.effortLevel` を変える。送るバイト列はキーを並べ替えた改行のない JSON で、記録と一致することをテストで確かめる。
+
+**能力**: 初期化の応答の `models`（`overflow` のものを除く）、`commands`、`current_permission_mode` と、`system` / `init` から作る。モードは `default`、`acceptEdits`、`plan`、`auto`、`dontAsk`、`bypassPermissions` で、`auto` と `bypassPermissions` を「権限確認を省略するモード」とする（M9）。モデルを指定しなければ現在のモデルは `default`。推論の強さはセッションの途中でも変えられる。
+
+**確かめたこと（計画 3 の D10）**: 初期化の要求を送らなくても発言を受け付ける（記録 `no-initialize`）。モデルとスラッシュコマンドの一覧が要るので、セッションは最初に送る。推論の強さは `apply_flag_settings` で途中から変えられる。中断した後もセッションは続き、次の発言を受け付ける。
+
 ---
 
 ## 7. 永続化
