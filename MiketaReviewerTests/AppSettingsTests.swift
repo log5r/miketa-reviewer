@@ -1,4 +1,5 @@
 import AppKit
+import DiffCore
 import Foundation
 @testable import MiketaReviewer
 import ProcessKit
@@ -164,5 +165,86 @@ struct AppSettingsTests {
         )
         services.settings.tabWidth = 3
         #expect(defaults.integer(forKey: AppSettings.Key.editorTabWidth) == 3)
+    }
+
+    // MARK: - 差分と Git（T52。SET-04、SET-05）
+
+    /// 既定値は、並列、文脈 3 行、単語、git は探す、破棄は確認する、行ごとに入れ替える（計画 2 の K7、K10）
+    @Test func diffAndGitDefaults() {
+        let settings = EditorTestSupport.makeSettings()
+        #expect(settings.diffLayout == .sideBySide)
+        #expect(settings.diffContextLines == 3)
+        #expect(settings.inlineDiffGranularity == .word)
+        #expect(settings.gitExecutablePath == nil)
+        #expect(settings.confirmsDiscardingChanges == true)
+        #expect(settings.lineStagingOrder == .paired)
+    }
+
+    @Test func diffAndGitValuesRoundTripThroughUserDefaults() {
+        let defaults = EditorTestSupport.makeUserDefaults()
+        let settings = AppSettings(userDefaults: defaults)
+        settings.diffLayout = .inline
+        settings.diffContextLines = 10
+        settings.inlineDiffGranularity = .character
+        settings.gitExecutablePath = URL(filePath: "/bin/sh")
+        settings.confirmsDiscardingChanges = false
+        settings.lineStagingOrder = .keptLinesFirst
+
+        let reloaded = AppSettings(userDefaults: defaults)
+        #expect(reloaded.diffLayout == .inline)
+        #expect(reloaded.diffContextLines == 10)
+        #expect(reloaded.inlineDiffGranularity == .character)
+        #expect(reloaded.gitExecutablePath == URL(filePath: "/bin/sh"))
+        #expect(reloaded.confirmsDiscardingChanges == false)
+        #expect(reloaded.lineStagingOrder == .keptLinesFirst)
+
+        // 保存する文字列は変えない（以前の値が読めなくなるため）
+        #expect(defaults.string(forKey: AppSettings.Key.diffLayout) == "inline")
+        #expect(defaults.string(forKey: AppSettings.Key.inlineDiffGranularity) == "character")
+        #expect(defaults.string(forKey: AppSettings.Key.lineStagingOrder) == "keptLinesFirst")
+        #expect(defaults.string(forKey: AppSettings.Key.gitExecutablePath) == "/bin/sh")
+
+        settings.gitExecutablePath = nil
+        #expect(defaults.object(forKey: AppSettings.Key.gitExecutablePath) == nil)
+    }
+
+    @Test(arguments: [(-1, 0), (0, 0), (21, 20), (500, 20), (5, 5)])
+    func contextLinesAreClampedWhenSet(input: Int, expected: Int) {
+        let defaults = EditorTestSupport.makeUserDefaults()
+        let settings = AppSettings(userDefaults: defaults)
+        settings.diffContextLines = input
+        #expect(settings.diffContextLines == expected)
+        #expect(defaults.integer(forKey: AppSettings.Key.diffContextLines) == expected)
+    }
+
+    /// 不正な値は既定に戻す: 範囲外の文脈行数は範囲に収め、読めない文字列と存在しない git のパスは既定にする
+    @Test func invalidDiffAndGitValuesAreCorrectedWhenLoaded() {
+        let settings = EditorTestSupport.makeSettings { defaults in
+            defaults.set(99, forKey: AppSettings.Key.diffContextLines)
+            defaults.set("diagonal", forKey: AppSettings.Key.diffLayout)
+            defaults.set("sentence", forKey: AppSettings.Key.inlineDiffGranularity)
+            defaults.set("/no/such/git-for-miketa", forKey: AppSettings.Key.gitExecutablePath)
+            defaults.set("not a bool", forKey: AppSettings.Key.confirmsDiscardingChanges)
+            defaults.set("random", forKey: AppSettings.Key.lineStagingOrder)
+        }
+        #expect(settings.diffContextLines == 20)
+        #expect(settings.diffLayout == .sideBySide)
+        #expect(settings.inlineDiffGranularity == .word)
+        #expect(settings.gitExecutablePath == nil)
+        #expect(settings.confirmsDiscardingChanges == true)
+        #expect(settings.lineStagingOrder == .paired)
+    }
+
+    /// 存在しないパス、相対パス、ファイルでない URL の git は入らない（探す）。読み込みでは保存した値を消さない
+    @Test func invalidGitPathIsNotKept() {
+        let defaults = EditorTestSupport.makeUserDefaults { $0.set("/no/such/git-for-miketa", forKey: AppSettings.Key.gitExecutablePath) }
+        let settings = AppSettings(userDefaults: defaults)
+        #expect(settings.gitExecutablePath == nil)
+        #expect(defaults.string(forKey: AppSettings.Key.gitExecutablePath) == "/no/such/git-for-miketa")
+
+        settings.gitExecutablePath = URL(string: "https://example.com/git")
+        #expect(settings.gitExecutablePath == nil)
+        settings.gitExecutablePath = URL(filePath: "/bin/../bin/sh")
+        #expect(settings.gitExecutablePath == URL(filePath: "/bin/sh"))
     }
 }

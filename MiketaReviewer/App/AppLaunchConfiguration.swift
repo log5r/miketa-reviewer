@@ -123,13 +123,17 @@ struct AppLaunchConfiguration {
     /// ワークスペースのホストが git を実行するための設定（T34。設計書 3.5、10.2）。
     ///
     /// - `-MiketaIsolateGitConfig YES`: ユーザーとシステムの git の設定を読ませない（git を実行する UI テスト）
-    /// - 設定の git のパス（SET-05）は T52 で渡す。それまでは探す（設計書 4.3）
-    func makeGitConfiguration(shellEnvironment: ShellEnvironment) -> LocalGitConfiguration {
+    /// - 設定の git のパス（SET-05。T52）は、ホストが開くたびに `settings` から読む（nil なら探す。設計書 3.5、4.3）
+    func makeGitConfiguration(shellEnvironment: ShellEnvironment, settings: AppSettings) -> LocalGitConfiguration {
         var executor = GitRepositoryExecutor.Configuration()
         if debugOptions.isolatesGitConfig {
             executor.environmentOverrides = Self.gitConfigIsolation
         }
-        return LocalGitConfiguration(shellEnvironment: shellEnvironment, executor: executor)
+        return LocalGitConfiguration(
+            shellEnvironment: shellEnvironment,
+            gitOverride: { @MainActor in settings.gitExecutablePath },
+            executor: executor
+        )
     }
 
     /// ユーザーとシステムの git の設定を読ませない変数（設計書 10.1、10.2）

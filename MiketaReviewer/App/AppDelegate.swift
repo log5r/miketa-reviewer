@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             settings: services.settings,
             fileCommands: configuration.makeFileCommandEnvironment(),
             trashDirectory: configuration.trashDirectory,
-            git: configuration.makeGitConfiguration(shellEnvironment: services.shellEnvironment)
+            git: configuration.makeGitConfiguration(shellEnvironment: services.shellEnvironment, settings: services.settings)
         )
         recentFoldersMenuController = RecentFoldersMenuController(store: services.recentFolders)
         appearanceController = AppearanceController(settings: services.settings)
@@ -205,7 +205,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// 設定ウィンドウのコントローラ。初めてなら作り、以後は同じものを返す（前面には出さない）
     func preparedSettingsWindowController() -> SettingsWindowController {
         let controller = settingsWindowController
-            ?? SettingsWindowController(settings: services.settings, userDefaults: services.userDefaults)
+            ?? SettingsWindowController(
+                settings: services.settings,
+                userDefaults: services.userDefaults,
+                gitStatus: GitExecutableStatus(
+                    settings: services.settings,
+                    locate: GitExecutableStatus.live(shellEnvironment: services.shellEnvironment)
+                )
+            )
         settingsWindowController = controller
         return controller
     }

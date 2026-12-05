@@ -51,6 +51,8 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     /// 差分を出したら見せる変更（次・前のファイルへ移ったとき。T45）
     private(set) var pendingLanding: DiffViewController.ChangeLanding?
     private var observationTask: Task<Void, Never>?
+    /// 設定（文脈行数、行内差分の粒度。T52）の購読
+    private var settingsObservationTask: Task<Void, Never>?
     /// 実行中の選んだ変更の操作（T46。同時に 2 つ始めない）
     private(set) var operationTask: Task<Void, Never>?
 
@@ -74,6 +76,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
 
     isolated deinit {
         observationTask?.cancel()
+        settingsObservationTask?.cancel()
     }
 
     private var diff: DiffDocument {
@@ -138,11 +141,33 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         super.viewDidLoad()
         applyModelChanges()
         observe()
+        observeSettings()
     }
 
     func stopBackgroundWork() {
         observationTask?.cancel()
         observationTask = nil
+        settingsObservationTask?.cancel()
+        settingsObservationTask = nil
+    }
+
+    /// 文脈行数と行内差分の粒度の設定を、開いている差分ビューに当てる（T52。SET-04。設計書 8.2）。
+    /// 既定のレイアウトは差分ビューを作るときだけ読む（開いている差分ビューのレイアウトは変えない）
+    private func observeSettings() {
+        let settings = settings
+        settingsObservationTask = Task { [weak self] in
+            for await _ in Observations({ (settings.diffContextLines, settings.inlineDiffGranularity) }) {
+                guard let self else { return }
+                self.applyDiffSettings()
+            }
+        }
+    }
+
+    /// 設定の文脈行数と行内差分の粒度を差分ビューに当てる（購読から。テストからも呼ぶ）
+    func applyDiffSettings() {
+        guard let diffViewController else { return }
+        diffViewController.contextLineCount = settings.diffContextLines
+        diffViewController.inlineGranularity = settings.inlineDiffGranularity
     }
 
     private func observe() {
@@ -285,8 +310,11 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         } else {
             let controller = DiffViewController(
                 content: content,
+                layout: settings.diffLayout,
+                context: settings.diffContextLines,
                 style: EditorTextStyle(settings: settings.editorSnapshot),
-                language: language
+                language: language,
+                inlineOptions: InlineDiffOptions(granularity: settings.inlineDiffGranularity)
             )
             controller.lineOperationDelegate = self
             addChild(controller)
@@ -450,7 +478,9 @@ extension DiffTabViewController: DiffLineOperationDelegate {
         guard canPerform(operation), let lineOperator, let basis = appliedEditBasis, let diff = appliedDiff else { return }
         let window = view.window
         let prompter = prompter
-        let confirmation = operation == .discard
+        let order = settings.lineStagingOrder
+        // 破棄の確認は設定で切れる（SET-05、K7。T52）
+        let confirmation = operation == .discard && settings.confirmsDiscardingChanges
             ? DiffLineOperationPresentation.discardConfirmation(
                 fileName: document.name,
                 hasUnsavedChanges: documents.document(at: document.path)?.hasUnsavedChanges ?? false
@@ -465,7 +495,7 @@ extension DiffTabViewController: DiffLineOperationDelegate {
                 guard let window, await prompter.confirmDiscard(confirmation, on: window) else { return }
             }
             do {
-                let snapshot = try await lineOperator.apply(operation, to: diff, basis: basis, selection: selection, order: .paired)
+                let snapshot = try await lineOperator.apply(operation, to: diff, basis: basis, selection: selection, order: order)
                 if let window, let notice = ChangesPresentation.snapshotExclusionNotice(for: snapshot) {
                     await prompter.inform(notice, on: window)
                 }

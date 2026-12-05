@@ -1,13 +1,17 @@
 import AppKit
+import DiffCore
+import GitCLI
 import SwiftUI
 
-/// 設定ウィンドウのペイン（設計書 2.3。仕様 SET-01〜SET-03）。並びがツールバーの並びになる。
+/// 設定ウィンドウのペイン（設計書 2.3。仕様 SET-01〜SET-05）。並びがツールバーの並びになる。
 ///
 /// 項目のないペインは置かない。後のフェーズでペインを足すときは、場合を足し、SwiftUI のビューを作って
-/// `makeContentView(context:)` に足し、項目を `AppSettings` に足す（差分と Git はフェーズ 2、エージェントはフェーズ 3）。
+/// `makeContentView(context:)` に足し、項目を `AppSettings` に足す（エージェントはフェーズ 3）。
 enum SettingsPane: String, CaseIterable {
     case general
     case editor
+    case diff
+    case git
 
     /// ペインの中身の幅（すべてのペインで同じにし、切り替えで高さだけが変わるようにする）
     static let contentWidth: CGFloat = 520
@@ -17,6 +21,8 @@ enum SettingsPane: String, CaseIterable {
         switch self {
         case .general: SettingsStrings.generalPane
         case .editor: SettingsStrings.editorPane
+        case .diff: SettingsStrings.diffPane
+        case .git: SettingsStrings.gitPane
         }
     }
 
@@ -25,6 +31,8 @@ enum SettingsPane: String, CaseIterable {
         switch self {
         case .general: "gearshape"
         case .editor: "pencil"
+        case .diff: "plusminus"
+        case .git: "arrow.triangle.branch"
         }
     }
 
@@ -34,6 +42,8 @@ enum SettingsPane: String, CaseIterable {
         let content: AnyView = switch self {
         case .general: AnyView(GeneralSettingsView(settings: context.settings))
         case .editor: AnyView(EditorSettingsView(settings: context.settings, chooseFont: context.chooseFont))
+        case .diff: AnyView(DiffSettingsView(settings: context.settings))
+        case .git: AnyView(GitSettingsView(settings: context.settings, status: context.gitStatus, chooseGit: context.chooseGit))
         }
         return AnyView(
             content
@@ -51,6 +61,10 @@ struct SettingsPaneContext {
     let settings: AppSettings
     /// 「変更…」。標準のフォントパネルを出す
     let chooseFont: () -> Void
+    /// 解決した git（「Git」のペイン。T52）
+    let gitStatus: GitExecutableStatus
+    /// 「選択…」。git の実行ファイルを選ぶパネルを出す（T52）
+    let chooseGit: () -> Void
 }
 
 /// 外観の項目の名前
@@ -70,6 +84,36 @@ extension EditorFont {
         let fontName = name.flatMap { NSFont(name: $0, size: size)?.displayName } ?? SettingsStrings.systemMonospacedFont
         let sizeText = Double(size).formatted(.number.precision(.fractionLength(0...1)))
         return String(localized: "\(fontName) \(sizeText)", comment: "Editor font in Settings. The arguments are the font name and the point size")
+    }
+}
+
+/// 差分の既定のレイアウトの項目の名前（T52）
+extension DiffLayout {
+    var settingsTitle: String {
+        switch self {
+        case .sideBySide: String(localized: "Side by Side", comment: "Default diff layout option in Settings")
+        case .inline: String(localized: "Inline", comment: "Default diff layout option in Settings")
+        }
+    }
+}
+
+/// 行内差分の粒度の項目の名前（T52）
+extension InlineGranularity {
+    var settingsTitle: String {
+        switch self {
+        case .word: String(localized: "Word", comment: "Inline diff granularity option in Settings")
+        case .character: String(localized: "Character", comment: "Inline diff granularity option in Settings")
+        }
+    }
+}
+
+/// 行単位のステージの並びの項目の名前（T52。仕様 DF-15）
+extension IndexEdit.LineOrder {
+    var settingsTitle: String {
+        switch self {
+        case .paired: String(localized: "Swap Line by Line", comment: "Line staging order option in Settings (default). Old and new lines are interleaved so a selected row swaps sides")
+        case .keptLinesFirst: String(localized: "Match git gui", comment: "Line staging order option in Settings that puts all kept lines first, like git gui")
+        }
     }
 }
 
@@ -153,6 +197,120 @@ enum SettingsStrings {
         String(
             localized: "View > Wrap Lines changes only the editor you’re using.",
             comment: "Explanation below the line wrapping checkbox in Settings. View > Wrap Lines is the menu item"
+        )
+    }
+
+    // MARK: - 差分（T52。SET-04）
+
+    static var diffPane: String {
+        String(localized: "Diff", comment: "Settings pane and the title of the Settings window while the pane is selected")
+    }
+
+    static var diffLayoutLabel: String {
+        String(localized: "Default layout:", comment: "Label of the default diff layout pop-up button in Settings")
+    }
+
+    static var diffLayoutExplanation: String {
+        String(
+            localized: "View > Show Diff Inline changes only the diff you’re viewing.",
+            comment: "Explanation below the default diff layout in Settings. View > Show Diff Inline is the menu item"
+        )
+    }
+
+    static var diffContextLabel: String {
+        String(localized: "Context:", comment: "Label of the number of context lines in a diff in Settings")
+    }
+
+    static var diffContextLines: String {
+        String(localized: "Context lines", comment: "Accessibility label of the context lines field and stepper in Settings")
+    }
+
+    static var lines: String {
+        String(localized: "lines", comment: "Unit after the context lines field in Settings")
+    }
+
+    static var diffContextExplanation: String {
+        String(
+            localized: "The number of unchanged lines shown around each change.",
+            comment: "Explanation below the context lines field in Settings"
+        )
+    }
+
+    static var inlineGranularityLabel: String {
+        String(localized: "Highlight changes by:", comment: "Label of the inline diff granularity pop-up button in Settings")
+    }
+
+    static var inlineGranularityExplanation: String {
+        String(
+            localized: "How changes within a line are highlighted.",
+            comment: "Explanation below the inline diff granularity in Settings"
+        )
+    }
+
+    // MARK: - Git（T52。SET-05）
+
+    static var gitPane: String {
+        String(localized: "Git", comment: "Settings pane and the title of the Settings window while the pane is selected")
+    }
+
+    static var gitExecutableLabel: String {
+        String(localized: "Git:", comment: "Label of the Git executable in Settings")
+    }
+
+    static var locatingGit: String {
+        String(localized: "Looking for Git…", comment: "Shown in Settings while looking for the Git executable")
+    }
+
+    static var chooseGit: String {
+        String(localized: "Choose…", comment: "Button in Settings that opens a panel to choose the Git executable")
+    }
+
+    static var useDefaultGit: String {
+        String(localized: "Find Automatically", comment: "Button in Settings that stops using the chosen Git executable and looks for Git instead")
+    }
+
+    static var gitExecutableExplanation: String {
+        String(
+            localized: "If you don’t choose one, MiketaReviewer uses the first Git on your login shell’s PATH, then /usr/bin/git. Git \(GitVersion.minimum.description) or later is required.",
+            comment: "Explanation below the Git executable in Settings. The argument is the minimum Git version"
+        )
+    }
+
+    static var chooseGitPanelMessage: String {
+        String(localized: "Choose the Git executable to use.", comment: "Message of the panel that chooses the Git executable from Settings")
+    }
+
+    static var chooseGitPanelPrompt: String {
+        String(localized: "Choose", comment: "Default button of the panel that chooses the Git executable from Settings")
+    }
+
+    static var discardLabel: String {
+        String(localized: "Discarding changes:", comment: "Label of the discard confirmation option in Settings")
+    }
+
+    static var confirmDiscard: String {
+        String(localized: "Ask before discarding changes", comment: "Checkbox in Settings that asks for confirmation before discarding changes to files, hunks, and lines")
+    }
+
+    static var confirmDiscardExplanation: String {
+        String(
+            localized: "Force pushing and aborting a merge, rebase, cherry-pick, or revert always ask first.",
+            comment: "Explanation below the discard confirmation checkbox in Settings"
+        )
+    }
+
+    static var advancedSection: String {
+        String(localized: "Advanced", comment: "Heading of the advanced section at the end of the Git pane in Settings")
+    }
+
+    static var lineStagingOrderLabel: String {
+        String(localized: "Partial line staging:", comment: "Label of the line staging order pop-up button in Settings")
+    }
+
+    static var lineStagingOrderExplanation: String {
+        String(
+            localized: "When you stage, unstage, or discard some of the lines in a change, “Swap Line by Line” replaces each selected line in place, so a row you select side by side swaps sides. “Match git gui” puts all the lines you keep first, then the lines you selected.",
+            comment: "Explanation below the line staging order in Settings. The quoted names are the options"
         )
     }
 }

@@ -90,7 +90,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         self.editorTabs = editorTabs
         splitViewController = WorkspaceSplitViewController(
             navigator: NavigatorViewController(
-                navigators: NavigatorDescriptor.available(for: session, fileCommands: fileCommands)
+                navigators: NavigatorDescriptor.available(for: session, fileCommands: fileCommands, settings: settings)
             ),
             editorArea: editorArea,
             // インスペクタ（エージェントの対話パネル）の中身はフェーズ 3 で作る。中身のない領域と切り替えは出さない

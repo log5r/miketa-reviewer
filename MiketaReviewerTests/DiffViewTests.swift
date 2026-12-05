@@ -230,6 +230,45 @@ struct DiffViewTests {
             == fixture.controller.rows.rows.firstIndex(of: .removed(old: 5)))
     }
 
+    // MARK: - 文脈行数（T52。SET-04）
+
+    /// 文脈行数を変えると組み立て直し、見ていた行を同じ位置に見せたまま、折りたたみの行の数が変わる
+    @Test func changingContextLinesRebuildsAndKeepsTheVisibleLine() async throws {
+        let content = try await Self.longChange()
+        let fixture = Fixture(content, context: 3)
+        defer { fixture.close() }
+        let target = try #require(fixture.controller.rows.rows.firstIndex(of: .context(old: 121, new: 123)))
+        fixture.table.scroll(NSPoint(x: 0, y: fixture.table.rect(ofRow: target).minY))
+        let anchor = try #require(fixture.controller.visibleAnchor())
+        let rowCount = fixture.controller.rows.rows.count
+
+        fixture.controller.contextLineCount = 10
+        fixture.layoutWindow()
+
+        #expect(fixture.controller.rows.rows.count > rowCount)
+        #expect(fixture.table.numberOfRows == fixture.controller.rows.rows.count)
+        let after = try #require(fixture.controller.visibleAnchor())
+        #expect(after.new == anchor.new)
+        #expect(abs(after.offset - anchor.offset) < 1)
+
+        // 0 行では変更の行だけが残る
+        fixture.controller.contextLineCount = 0
+        #expect(!fixture.controller.rows.rows.contains { if case .context = $0 { true } else { false } })
+    }
+
+    /// 文脈行数を変えると、展開の状態は捨てる（折りたたみの区間が変わるため）
+    @Test func changingContextLinesDropsExpansions() async throws {
+        let content = try await Self.singleChange()
+        let fixture = Fixture(content)
+        defer { fixture.close() }
+        fixture.controller.expand(DiffGap(region: 0, old: 0..<17, new: 0..<17), .all)
+        #expect(!fixture.controller.rows.rows.contains { if case .collapsed(let gap) = $0 { gap.region == 0 } else { false } })
+
+        fixture.controller.contextLineCount = 2
+
+        #expect(fixture.controller.rows.rows.contains { if case .collapsed(let gap) = $0 { gap.region == 0 } else { false } })
+    }
+
     /// 展開した状態は切り替えても残る
     @Test func switchingLayoutKeepsExpansions() async throws {
         let content = try await Self.singleChange()

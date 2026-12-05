@@ -263,6 +263,34 @@ final class DiffLineOperationTests {
         #expect(lineOperator.calls.map(\.operation) == [.discard])
     }
 
+    /// 設定で破棄の確認を切ると、確認を出さずに破棄する（SET-05、K7。T52）
+    @Test func discardSkipsTheConfirmationWhenTurnedOff() async throws {
+        defer { tearDown() }
+        let (fixture, controller, diffView) = try await openDiff()
+        fixture.settings.confirmsDiscardingChanges = false
+        let selection = try #require(diffView.selection(forHunkAt: Self.hunkRows(of: diffView)[0]))
+
+        controller.perform(.discard, selection: selection)
+        await controller.operationTask?.value
+        #expect(prompter.confirmations.isEmpty)
+        #expect(lineOperator.calls.map(\.operation) == [.discard])
+    }
+
+    /// 行単位のステージの並びは、操作を始めるときの設定を渡す（SET-05、DF-15。T52）
+    @Test(arguments: IndexEdit.LineOrder.allCases)
+    func lineOperationsPassTheOrderSetting(order: IndexEdit.LineOrder) async throws {
+        defer { tearDown() }
+        let (fixture, controller, diffView) = try await openDiff()
+        fixture.settings.lineStagingOrder = order
+        let selection = try #require(diffView.selection(forHunkAt: Self.hunkRows(of: diffView)[0]))
+
+        controller.perform(.stage, selection: selection)
+        await controller.operationTask?.value
+        controller.perform(.discard, selection: selection)
+        await controller.operationTask?.value
+        #expect(lineOperator.calls.map(\.order) == [order, order])
+    }
+
     /// ステージとアンステージは確認しない
     @Test func stagingDoesNotAsk() async throws {
         defer { tearDown() }

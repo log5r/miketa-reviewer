@@ -41,6 +41,8 @@ final class WorkspaceWindowManager {
     private var cascadePoint = NSPoint.zero
     /// 閉じたウィンドウの、終わっていない状態の保存
     private var closingSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// git の実行ファイルの設定の購読（T52）
+    private var gitPathObservation: Task<Void, Never>?
 
     init(
         stateStorage: StateStorage,
@@ -60,6 +62,35 @@ final class WorkspaceWindowManager {
         self.git = git
         self.unsavedChangesPrompter = unsavedChangesPrompter
         self.presentWindow = presentWindow
+        observeGitExecutablePath()
+    }
+
+    isolated deinit {
+        gitPathObservation?.cancel()
+    }
+
+    /// git の実行ファイルの設定（SET-05）が変わったら、開いているワークスペースのリポジトリを開き直す（T52。設計書 2.3）。
+    /// ホストは開くたびに設定を読むので、開き直すと新しいパスで探す。購読は最初の値も受けるので、それは飛ばす
+    private func observeGitExecutablePath() {
+        let settings = settings
+        gitPathObservation = Task { [weak self] in
+            var isFirst = true
+            for await _ in Observations({ settings.gitExecutablePath }) {
+                guard let self else { return }
+                if isFirst {
+                    isFirst = false
+                    continue
+                }
+                self.gitExecutableDidChange()
+            }
+        }
+    }
+
+    /// 開いているワークスペースのリポジトリを開き直す（購読から。テストからも呼ぶ）
+    func gitExecutableDidChange() {
+        for controller in windowControllers {
+            controller.session.repository.reopen()
+        }
     }
 
     /// `url` のフォルダのウィンドウを返す。開いていなければ作る。どちらの場合もウィンドウを前面に出す。

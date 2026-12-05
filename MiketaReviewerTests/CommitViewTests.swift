@@ -71,7 +71,7 @@ struct CommitViewTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: "commit-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let session = WorkspaceSession(rootURL: folder, host: try LocalWorkspaceHost(folder: folder))
-        let controller = ChangesNavigatorViewController(session: session, commands: .live())
+        let controller = ChangesNavigatorViewController(session: session, commands: .live(), settings: EditorTestSupport.makeSettings())
         controller.loadViewIfNeeded()
         return (controller, folder)
     }

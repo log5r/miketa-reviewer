@@ -143,6 +143,17 @@ public final class RepositoryModel {
         }
     }
 
+    /// 開き直す（git の実行ファイルの設定が変わった。T52、仕様 SET-05）。未確認と制限モードでは何もしない。
+    /// それ以外（読み込み済み、読み込み中、リポジトリでない、使えない）は、実行中の処理を止めて `GitClient` を手放し、開き直す
+    public func reopen() {
+        switch state {
+        case .loaded, .loading, .notRepository, .unavailable:
+            open()
+        case .unchecked, .restricted:
+            break
+        }
+    }
+
     /// 作業ツリーか `.git` の変化（設計 2.5）。`WorkspaceSession` が渡す
     public func workspaceDidChange(_ change: WorkspaceChange) {
         if client != nil {

@@ -29,17 +29,19 @@ struct NavigatorDescriptor {
     ///
     /// 仕様 3.1 の「検索」（NAV-02、P1）は、実装したときにここへ足す。
     /// 2 つ以上になると、ナビゲータの上部に切り替え（`NSSegmentedControl`）が出る。切り替えのメニュー項目は「表示」>「ナビゲータ」（設計書 2.3）
-    static func available(for session: WorkspaceSession, fileCommands: FileCommandEnvironment) -> [NavigatorDescriptor] {
-        [files(session: session, commands: fileCommands), changes(session: session, commands: fileCommands)]
+    static func available(
+        for session: WorkspaceSession, fileCommands: FileCommandEnvironment, settings: AppSettings
+    ) -> [NavigatorDescriptor] {
+        [files(session: session, commands: fileCommands), changes(session: session, commands: fileCommands, settings: settings)]
     }
 
     /// 変更のナビゲータ（`ChangesNavigatorViewController`。T40）
-    static func changes(session: WorkspaceSession, commands: FileCommandEnvironment) -> NavigatorDescriptor {
+    static func changes(session: WorkspaceSession, commands: FileCommandEnvironment, settings: AppSettings) -> NavigatorDescriptor {
         NavigatorDescriptor(
             id: .changes,
             title: ChangesPresentation.navigatorTitle,
             symbolName: "plusminus",
-            makeViewController: { ChangesNavigatorViewController(session: session, commands: commands) }
+            makeViewController: { ChangesNavigatorViewController(session: session, commands: commands, settings: settings) }
         )
     }
 
