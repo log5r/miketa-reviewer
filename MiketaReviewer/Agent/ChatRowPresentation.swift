@@ -5,8 +5,8 @@ import WorkspaceKit
 /// 対話パネルの 1 行の中身（設計書 2.3 の「エージェントの対話パネル」。AG-02）。
 ///
 /// 会話の項目から、行の体裁と本文を作る。純粋な関数で、ビューに依存しない。思考とツール呼び出しは折りたためる行にし
-/// （既定は畳む。T65）、計画は状態の印つきの一覧にする。権限要求（T67）とターンの要約（T70）は、それぞれのタスクで
-/// 仕上げるまで、1 行の控えめな文で出す。
+/// （既定は畳む。T65）、計画は状態の印つきの一覧にする。権限要求（T67）は選択肢のボタンつきの行、ターンの要約（T70）は
+/// 変更されたファイルの一覧（パスはそのターンの差分を開くリンク）にする。
 struct ChatRowContent {
     enum Style: Hashable {
         /// 利用者の発言。背景を付ける
@@ -37,10 +37,12 @@ struct ChatRowContent {
     var permissionChoices: [PermissionChoice] = []
     /// 選択肢の前に「差分を表示」を出すか（応答を待っている編集の提案。T68）
     var showsProposalDiff = false
+    /// 「このセッション全体の変更を表示」を出すか（ターンの要約。T70）
+    var showsSessionChanges = false
 
     /// 本文の下にボタンの列があるか
     var hasButtons: Bool {
-        !permissionChoices.isEmpty || showsProposalDiff
+        !permissionChoices.isEmpty || showsProposalDiff || showsSessionChanges
     }
 }
 
@@ -80,7 +82,7 @@ enum ChatRowPresentation {
         case .permissionRequest(let request, let state):
             return permission(request, state: state, isExpanded: isExpanded, links: links, proposal: proposal)
         case .turnSummary(let summary):
-            return secondary(turnSummaryText(summary))
+            return turnSummary(summary, isExpanded: isExpanded)
         case .notice(let notice):
             return ChatRowContent(style: .notice, text: plain(noticeText(notice), font: ChatMarkdown.bodyFont, color: .systemRed))
         }
@@ -112,15 +114,104 @@ enum ChatRowPresentation {
         }
     }
 
+    // MARK: - ターンの要約（T70）
+
+    /// 畳んでいるときに出すファイルの数。超えた分は「ほか n 個」にし、折りたたみを開くと全部を出す
+    static let turnFileLimit = 10
+    /// 除いたファイルとして名前を出す数
+    static let excludedLimit = 3
+    /// ターンのファイルのリンクのスキーム
+    static let turnFileLinkScheme = "miketa-turn-file"
+
+    /// ターンの要約。変更されたファイルの一覧（パスはそのターンでの変更を開くリンク）、HEAD の変化と除いたファイルの注記、
+    /// 「このセッション全体の変更を表示」。記録しなかった・比べられなかったときは 1 行の文
+    static func turnSummary(_ summary: TurnSummaryRecord, isExpanded: Bool) -> ChatRowContent {
+        guard case .compared(let files) = summary.comparison else {
+            return secondary(turnSummaryText(summary))
+        }
+        let output = NSMutableAttributedString()
+        func appendLine(_ text: NSAttributedString) {
+            if output.length > 0 { output.append(plain("\n", font: secondaryFont, color: .secondaryLabelColor)) }
+            output.append(text)
+        }
+        appendLine(plain(turnSummaryText(summary), font: secondaryFont, color: .secondaryLabelColor))
+        let isCollapsible = files.count > turnFileLimit
+        let shown = isCollapsible && !isExpanded ? Array(files.prefix(turnFileLimit)) : files
+        for (index, file) in shown.enumerated() {
+            appendLine(turnFileLine(file, link: turnFileLink(turn: summary.turn, fileIndex: index)))
+        }
+        if shown.count < files.count {
+            appendLine(plain(AgentStrings.turnMoreFiles(files.count - shown.count), font: secondaryFont, color: .secondaryLabelColor))
+        }
+        if summary.headChanged {
+            appendLine(plain(AgentStrings.turnHeadChanged, font: secondaryFont, color: .secondaryLabelColor))
+        }
+        if !summary.excluded.isEmpty {
+            appendLine(plain(excludedText(summary.excluded), font: secondaryFont, color: .secondaryLabelColor))
+        }
+        return ChatRowContent(
+            style: .secondary,
+            text: output,
+            disclosure: isCollapsible ? (isExpanded ? .expanded : .collapsed) : nil,
+            showsSessionChanges: summary.start != nil && summary.end != nil
+        )
+    }
+
+    /// 要約の 1 行目
     static func turnSummaryText(_ summary: TurnSummaryRecord) -> String {
         switch summary.comparison {
         case .compared(let files):
-            AgentStrings.turnChangedFiles(files.count)
+            files.isEmpty ? AgentStrings.turnNoChanges : AgentStrings.turnChangedFiles(files.count)
         case .notRepository, .notRecorded:
             AgentStrings.turnNotRecorded
         case .failed:
             AgentStrings.turnComparisonFailed
         }
+    }
+
+    /// ファイルの 1 行。状態の語とパス（名前変更・コピーは「元 → 先」）。パスはリンク
+    static func turnFileLine(_ file: TurnSummaryRecord.ChangedFile, link: URL?) -> NSAttributedString {
+        let line = NSMutableAttributedString(attributedString: plain(
+            AgentStrings.turnFileKind(file.kind) + "  ", font: secondaryFont, color: .secondaryLabelColor
+        ))
+        let path = file.oldPath.map { "\($0) → \(file.path)" } ?? file.path
+        var attributes: [NSAttributedString.Key: Any] = [.font: secondaryFont, .foregroundColor: NSColor.secondaryLabelColor]
+        if let link {
+            attributes[.link] = link
+        }
+        line.append(NSAttributedString(string: path, attributes: attributes))
+        return line
+    }
+
+    /// 記録から除いたファイルの注記。名前は 3 個まで、ほかは件数
+    static func excludedText(_ excluded: [String]) -> String {
+        let names = ListFormatter.localizedString(byJoining: Array(excluded.prefix(excludedLimit)))
+        let rest = excluded.count - min(excluded.count, excludedLimit)
+        return AgentStrings.turnExcludedFiles(names, more: rest)
+    }
+
+    /// ターンのファイルのリンク（`miketa-turn-file:<番号>?turn=<ターンの ID>`）
+    static func turnFileLink(turn: TurnID, fileIndex: Int) -> URL? {
+        var components = URLComponents()
+        components.scheme = turnFileLinkScheme
+        components.path = String(fileIndex)
+        components.queryItems = [URLQueryItem(name: "turn", value: turn.rawValue)]
+        return components.url
+    }
+
+    /// リンクの値（URL か文字列）をターンとファイルの番号に戻す。ターンのファイルのリンクでなければ nil
+    static func turnFile(forLink link: Any) -> (turn: TurnID, fileIndex: Int)? {
+        let url: URL? = switch link {
+        case let url as URL: url
+        case let string as String: URL(string: string)
+        default: nil
+        }
+        guard let url, url.scheme == turnFileLinkScheme,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let index = Int(components.path), index >= 0,
+              let turn = components.queryItems?.first(where: { $0.name == "turn" })?.value
+        else { return nil }
+        return (TurnID(rawValue: turn), index)
     }
 
     // MARK: - 思考

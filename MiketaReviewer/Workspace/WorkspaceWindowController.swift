@@ -126,6 +126,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         agentPanel.onShowProposal = { [weak session] proposal in
             session?.documents.openProposal(proposal)
         }
+        // ターンの要約のファイルと「このセッション全体の変更を表示」は、ターンの差分のタブをプレビューで開く（T70）
+        agentPanel.onShowTurnChange = { [weak session] target in
+            if session?.documents.openTurnChange(target, presentation: .preview) == nil {
+                NSSound.beep()
+            }
+        }
         self.agentPanel = agentPanel
         splitViewController = WorkspaceSplitViewController(
             navigator: NavigatorViewController(
@@ -185,6 +191,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         openDocumentsObservation?.cancel()
         editedObservation?.cancel()
         trustObservation?.cancel()
+        turnChangeRestoration?.cancel()
         subtitleObservation?.cancel()
         diffTabObservation?.cancel()
         sourceControlObservation?.cancel()
@@ -645,6 +652,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     /// 確認のシート（初めて開くときか、信頼済みに切り替えるとき）を出している
     private(set) var isPresentingTrustPrompt = false
     private var trustObservation: Task<Void, Never>?
+    /// 保留したターンの差分のタブを戻す（T70。M12）。リポジトリを読み終えるのを待つ
+    private(set) var turnChangeRestoration: Task<Void, Never>?
     /// サブタイトル（現在のブランチ）の購読（T41。`+SourceControl`）
     var subtitleObservation: Task<Void, Never>?
     /// 選択中のタブが差分のタブかの購読（T43。`+Diff`）
@@ -674,6 +683,27 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         observeSourceControl()
         observeSelectedDiffTab()
         observeEditProposals()
+        restorePendingTurnChanges()
+    }
+
+    /// 保留したターンの差分のタブ（T70。設計 2.5、M12）を、リポジトリの状態が定まったら（読み終えた、リポジトリでない、
+    /// 制限モード、使えない）戻す。参照を確かめられないものは捨てる
+    private func restorePendingTurnChanges() {
+        guard turnChangeRestoration == nil, session.documents.hasPendingTurnChanges else { return }
+        let session = session
+        turnChangeRestoration = Task {
+            for await isSettled in Observations({ Self.isSettled(session.repository.state) }) where isSettled {
+                await session.documents.restorePendingTurnChanges()
+                return
+            }
+        }
+    }
+
+    private static func isSettled(_ state: RepositoryState) -> Bool {
+        switch state {
+        case .unchecked, .loading: false
+        case .notRepository, .restricted, .unavailable, .loaded: true
+        }
     }
 
     /// `session.trust` の変化を受けて、制限モードの表示を切り替える（設計書 2.4）。購読はウィンドウを閉じるときに止める
@@ -798,6 +828,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         editorTabs.stopObserving()
         trustObservation?.cancel()
         trustObservation = nil
+        turnChangeRestoration?.cancel()
+        turnChangeRestoration = nil
         subtitleObservation?.cancel()
         subtitleObservation = nil
         diffTabObservation?.cancel()

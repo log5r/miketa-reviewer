@@ -16,6 +16,9 @@ public enum OpenDocumentKind: Sendable, Hashable {
     /// 編集の提案のタブ（T68。仕様 AG-07）。旧側がディスク、新側が提案を当てた内容。提案は `OpenDocument.proposal`、
     /// 中身は `OpenDocument.diff` が持ち、比較対象は nil
     case proposal
+    /// ターンの差分のタブ（T70。仕様 AG-13、DF-19）。旧側と新側はエージェントのターンのスナップショット。比べるものは
+    /// `OpenDocument.turnChange`、中身は `OpenDocument.diff` が持ち、比較対象は nil
+    case turnChange
 
     /// 差分を出すタブ（Git の差分、ディスクとの比較、編集の提案）か
     public var showsDiff: Bool {

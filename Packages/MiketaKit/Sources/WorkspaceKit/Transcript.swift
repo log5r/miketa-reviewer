@@ -139,7 +139,7 @@ public struct TurnSummaryRecord: Sendable, Hashable, Codable {
             self.oldPath = oldPath
         }
 
-        init(_ change: TreeChange) {
+        public init(_ change: TreeChange) {
             switch change.kind {
             case .added: self.init(kind: .added, path: change.newPath.string)
             case .deleted: self.init(kind: .deleted, path: change.oldPath.string)

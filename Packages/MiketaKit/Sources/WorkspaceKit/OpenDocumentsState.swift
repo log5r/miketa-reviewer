@@ -14,6 +14,8 @@ public struct OpenDocumentsState: Codable, Sendable, Equatable {
     public var selectedIsDiff: Bool
     /// 選択中のタブがワークスペースの外の差分のタブ（T55）なら、そのリポジトリのパス
     public var selectedRepositoryPath: RepoPath?
+    /// ターンの差分のタブ（T70）。並びの位置とともに持ち、参照を確かめてから戻す（M12）
+    public var turnChanges: [TurnChangeTabState] = []
 
     private struct TabKey: Hashable {
         var path: WorkspacePath
@@ -66,7 +68,7 @@ public struct OpenDocumentsState: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tabs, selectedPath, selectedIsDiff, selectedRepositoryPath
+        case tabs, selectedPath, selectedIsDiff, selectedRepositoryPath, turnChanges
     }
 
     public init(from decoder: any Decoder) throws {
@@ -81,6 +83,8 @@ public struct OpenDocumentsState: Codable, Sendable, Equatable {
             selectedIsDiff: selectedIsDiff,
             selectedRepositoryPath: selectedRepository.flatMap(OpenDocumentTabState.repositoryPath(from:))
         )
+        turnChanges = container.decodeLeniently([Lenient<TurnChangeTabState>].self, forKey: .turnChanges, default: [])
+            .compactMap(\.value)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -91,6 +95,9 @@ public struct OpenDocumentsState: Codable, Sendable, Equatable {
             try container.encode(selectedIsDiff, forKey: .selectedIsDiff)
         }
         try container.encodeIfPresent(selectedRepositoryPath?.string, forKey: .selectedRepositoryPath)
+        if !turnChanges.isEmpty {
+            try container.encode(turnChanges, forKey: .turnChanges)
+        }
     }
 }
 
@@ -237,5 +244,62 @@ private struct Lenient<Value: Decodable>: Decodable {
 
     init(from decoder: any Decoder) {
         value = try? Value(from: decoder)
+    }
+}
+
+/// ターンの差分のタブ（T70）の保存する状態
+public struct TurnChangeTabState: Codable, Sendable, Hashable {
+    /// タブの並びの位置（保存したときの）
+    public var index: Int
+    public var isPreview: Bool
+    public var isSelected: Bool
+    public var target: TurnChangeTarget
+    /// ワークスペースの外のファイルならリポジトリのパス
+    public var repositoryPath: RepoPath?
+    /// ワークスペースの中のファイルならワークスペースのパス
+    public var path: WorkspacePath?
+
+    public init(index: Int, isPreview: Bool, isSelected: Bool, target: TurnChangeTarget, repositoryPath: RepoPath?, path: WorkspacePath?) {
+        self.index = index
+        self.isPreview = isPreview
+        self.isSelected = isSelected
+        self.target = target
+        self.repositoryPath = repositoryPath
+        self.path = path
+    }
+
+    /// タブが指すファイル
+    public var location: DiffTabLocation {
+        if let path, !path.isRoot { .workspace(path) } else { .outsideWorkspace(repositoryPath ?? RepoPath(target.file.path)) }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case index, isPreview, isSelected, target, repositoryPath, path
+    }
+
+    /// 比べるものが読めなければ投げる（そのタブは捨てられる）。パスは保存の形で確かめる
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        target = try container.decode(TurnChangeTarget.self, forKey: .target)
+        index = container.decodeLeniently(Int.self, forKey: .index, default: 0)
+        isPreview = container.decodeLeniently(Bool.self, forKey: .isPreview, default: false)
+        isSelected = container.decodeLeniently(Bool.self, forKey: .isSelected, default: false)
+        repositoryPath = container.decodeLeniently(String?.self, forKey: .repositoryPath, default: nil)
+            .flatMap(OpenDocumentTabState.repositoryPath(from:))
+        path = container.decodeLeniently(String?.self, forKey: .path, default: nil)
+            .flatMap(WorkspacePath.init).flatMap { $0.isRoot ? nil : $0 }
+        guard path != nil || repositoryPath != nil else {
+            throw DecodingError.dataCorruptedError(forKey: .path, in: container, debugDescription: "パスがない")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(index, forKey: .index)
+        try container.encode(isPreview, forKey: .isPreview)
+        if isSelected { try container.encode(isSelected, forKey: .isSelected) }
+        try container.encode(target, forKey: .target)
+        try container.encodeIfPresent(repositoryPath?.string, forKey: .repositoryPath)
+        try container.encodeIfPresent(path?.description, forKey: .path)
     }
 }

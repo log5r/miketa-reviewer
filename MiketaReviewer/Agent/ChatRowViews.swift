@@ -115,6 +115,8 @@ final class ChatRowCellView: NSTableCellView {
     static let showProposalDiffAccessibilityIdentifier = "agent-permission-show-diff"
     /// 「差分を表示」のボタンの印（選択肢の番号と重ならない値）
     private static let showDiffTag = -1
+    static let sessionChangesAccessibilityIdentifier = "agent-turn-session-changes"
+    private static let sessionChangesTag = -2
 
     let bodyView = ChatTextView()
     /// 折りたためる行の開閉の三角（標準の開閉ボタン）。押すと `onToggleDisclosure` を呼ぶ
@@ -127,6 +129,8 @@ final class ChatRowCellView: NSTableCellView {
     var onPermissionChoice: (@MainActor (PermissionChoice) -> Void)?
     /// 編集の提案の「差分を表示」を押したときに呼ぶ（T68）
     var onShowProposalDiff: (@MainActor () -> Void)?
+    /// ターンの要約の「このセッション全体の変更を表示」（T70）
+    var onShowSessionChanges: (@MainActor () -> Void)?
     /// 権限要求のボタンの列（標準のプッシュボタン）
     let choiceStack = NSStackView()
 
@@ -162,7 +166,9 @@ final class ChatRowCellView: NSTableCellView {
         disclosureButton.state = content.disclosure == .expanded ? .on : .off
         disclosureButton.setAccessibilityLabel(content.disclosure == .expanded ? AgentStrings.hideDetails : AgentStrings.showDetails)
         bodyView.setText(content.text)
-        updateChoiceButtons(content.permissionChoices, showsProposalDiff: content.showsProposalDiff)
+        updateChoiceButtons(
+            content.permissionChoices, showsProposalDiff: content.showsProposalDiff, showsSessionChanges: content.showsSessionChanges
+        )
         bodyView.setAccessibilityIdentifier(Self.accessibilityIdentifier(content.style))
         if content.style == .user {
             bodyView.setAccessibilityLabel(AgentStrings.you)
@@ -178,12 +184,19 @@ final class ChatRowCellView: NSTableCellView {
 
     /// 権限要求のボタンを選択肢に合わせる。編集の提案があれば、先頭に「差分を表示」を置く（T68）。
     /// 同じ並びなら作り直さない
-    private func updateChoiceButtons(_ choices: [PermissionChoice], showsProposalDiff: Bool) {
-        let tags = (showsProposalDiff ? [Self.showDiffTag] : []) + choices.map(Self.tag)
+    private func updateChoiceButtons(_ choices: [PermissionChoice], showsProposalDiff: Bool, showsSessionChanges: Bool) {
+        let tags = (showsSessionChanges ? [Self.sessionChangesTag] : []) + (showsProposalDiff ? [Self.showDiffTag] : [])
+            + choices.map(Self.tag)
         choiceStack.isHidden = tags.isEmpty
         let current = choiceStack.arrangedSubviews.compactMap { ($0 as? NSButton)?.tag }
         guard current != tags else { return }
         choiceStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if showsSessionChanges {
+            let button = makeButton(AgentStrings.showSessionChanges, action: #selector(showSessionChanges(_:)))
+            button.tag = Self.sessionChangesTag
+            button.setAccessibilityIdentifier(Self.sessionChangesAccessibilityIdentifier)
+            choiceStack.addArrangedSubview(button)
+        }
         if showsProposalDiff {
             let button = makeButton(AgentStrings.showDiff, action: #selector(showProposalDiff(_:)))
             button.tag = Self.showDiffTag
@@ -210,6 +223,10 @@ final class ChatRowCellView: NSTableCellView {
         onShowProposalDiff?()
     }
 
+    @objc private func showSessionChanges(_ sender: NSButton) {
+        onShowSessionChanges?()
+    }
+
     private static func tag(_ choice: PermissionChoice) -> Int {
         PermissionChoice.allCases.firstIndex(of: choice) ?? 0
     }
@@ -221,12 +238,17 @@ final class ChatRowCellView: NSTableCellView {
 
     /// 権限要求のボタン（テスト用）
     var choiceButtons: [NSButton] {
-        choiceStack.arrangedSubviews.compactMap { $0 as? NSButton }.filter { $0.tag != Self.showDiffTag }
+        choiceStack.arrangedSubviews.compactMap { $0 as? NSButton }.filter { $0.tag >= 0 }
     }
 
     /// 「差分を表示」のボタン（テスト用）。出していなければ nil
     var showProposalDiffButton: NSButton? {
         choiceStack.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.tag == Self.showDiffTag }
+    }
+
+    /// 「このセッション全体の変更を表示」のボタン（テスト用）。出していなければ nil
+    var sessionChangesButton: NSButton? {
+        choiceStack.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.tag == Self.sessionChangesTag }
     }
 
     override func viewDidChangeEffectiveAppearance() {

@@ -76,6 +76,19 @@ final class AgentPanelUITests: XCTestCase {
     ]
     """
 
+    /// ターンの間にファイルを書き換える筋書き（T70）
+    private static let writingScenario = """
+    [
+      {"expect": "control_request:initialize"},
+      {"send": {"type": "control_response", "response": {"subtype": "success", "request_id": "$request_id", "response": {}}}},
+      {"send": {"type": "system", "subtype": "init", "session_id": "fake-session", "permissionMode": "default", "slash_commands": []}},
+      {"expect": "user"},
+      {"write": {"path": "notes.txt", "content": "changed by the agent\n"}},
+      {"send": {"type": "stream_event", "api_message_id": "msg_1", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Updated the notes."}}}},
+      {"send": {"type": "result", "subtype": "success", "is_error": false, "result": "Updated the notes.", "session_id": "fake-session"}}
+    ]
+    """
+
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
@@ -105,6 +118,33 @@ final class AgentPanelUITests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "edited\n")
         XCTAssertFalse(tab.exists)
         XCTAssertTrue(app.state == .runningForeground)
+    }
+
+    /// ファイルを書き換えるターンの後、要約のファイルのリンクを押すと「このターンでの変更」の差分のタブが開く
+    /// （T70。AG-13、DF-19）。ワークスペースは Git リポジトリにし、ターンの開始時と終了時を記録させる
+    @MainActor
+    func testClickingAFileInTheTurnSummaryOpensTheTurnChange() throws {
+        let launch = try UITestLaunch(for: self)
+        try UITestGit.makeRepository(launch, files: ["notes.txt"])
+        launch.agentScenario = Self.writingScenario
+        let (_, window) = try startAndSend("Update the notes", launch: launch)
+
+        let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        let summaryRow = window.textViews.matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@", "agent-row-secondary", "notes.txt"
+        )).firstMatch
+        XCTAssertTrue(summaryRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(window.buttons.element(identifiedBy: "agent-turn-session-changes").exists)
+        let link = summaryRow.links.firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.click()
+
+        let tab = window.descendants(matching: .any).element(identifiedBy: "editor-turn-tab:notes.txt")
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        let title = window.staticTexts.element(identifiedBy: "diff-turn-title")
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "Changes in This Turn")
     }
 
     /// 新しいセッションを始めて本文を送ると、送った本文と応答（Markdown を整形したもの）がパネルに出る

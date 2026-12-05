@@ -48,6 +48,10 @@ extension WorkspaceWindowController {
             },
             editProposals: EditProposalSource(resolver: FileLocationResolver(rootURL: session.rootURL)) { proposal in
                 try await documents.editProposalContent(proposal)
+            },
+            sessionChanges: { start, end in
+                guard let reader = documents.turnChangeReader else { throw RepositoryError.notAvailable }
+                return try await reader.turnChanges(from: start, to: end)
             }
         )
     }

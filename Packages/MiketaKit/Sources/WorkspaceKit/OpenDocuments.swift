@@ -47,6 +47,12 @@ public final class OpenDocuments: FileOpenRequestHandling {
     @ObservationIgnored var autosaveFailureSerial: UInt64 = 0
     /// ディスクとの比較（T51）と編集の提案（T68）の計算の Task（タブごと）
     @ObservationIgnored var diskComparisonTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// ターンの差分のタブ（T70）を読む口。`WorkspaceSession` が自分を入れる
+    @ObservationIgnored public weak var turnChangeReader: (any TurnChangeReading)?
+    /// 復元を保留しているターンの差分のタブ（T70。M12）。参照を確かめてから戻す
+    @ObservationIgnored var pendingTurnChanges: [TurnChangeTabState] = []
+    /// 戻していないターンの差分のタブがあるか（T70）
+    public var hasPendingTurnChanges: Bool { !pendingTurnChanges.isEmpty }
 
     static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.documents")
 
@@ -175,6 +181,7 @@ public final class OpenDocuments: FileOpenRequestHandling {
         case .diff: diffLoader?.loadDiff(of: document)
         case .diskComparison: loadDiskComparison(document)
         case .proposal: loadProposal(document)
+        case .turnChange: loadTurnChange(document, force: true)
         case .file: break
         }
     }
@@ -183,7 +190,7 @@ public final class OpenDocuments: FileOpenRequestHandling {
     private func cancelDiffContent(of document: OpenDocument) {
         switch document.kind {
         case .diff: diffLoader?.cancelDiff(of: document)
-        case .diskComparison, .proposal: cancelDiskComparison(document)
+        case .diskComparison, .proposal, .turnChange: cancelDiskComparison(document)
         case .file: break
         }
     }
@@ -201,6 +208,11 @@ public final class OpenDocuments: FileOpenRequestHandling {
                 diff.content = .notLoaded
             }
         }
+    }
+
+    /// 復元を保留したタブ（T70）を位置 `index`（今の並びに収める）に戻す
+    func insertRestored(_ document: OpenDocument, at index: Int) {
+        documents.insert(document, at: min(max(index, 0), documents.count))
     }
 
     /// 新しいタブを並びに入れる。プレビューは今のプレビュータブを同じ位置で置き換える（なければ選択中の右に入れる）
@@ -246,6 +258,9 @@ public final class OpenDocuments: FileOpenRequestHandling {
         } else if document.kind == .proposal {
             // ディスクは、このタブが選ばれていない間にも変わるので、選ぶたびに計算する
             loadProposal(document)
+        } else if document.kind == .turnChange {
+            // スナップショットは変わらないので、まだ読んでいなければ計算する
+            loadTurnChange(document)
         } else if let diff = document.diff {
             if diff.isNotLoaded {
                 diffLoader?.loadDiff(of: document)
@@ -375,7 +390,9 @@ public final class OpenDocuments: FileOpenRequestHandling {
     public func relocate(for move: PathMove) -> [OpenDocument] {
         // ワークスペースの外の差分のタブ（T55）はワークスペースのパスを持たないので付け替えない
         // 編集の提案のタブ（T68）は付け替えない（CLI が書くのは要求のパスのため）
-        let moving = documents.filter { $0.outsideWorkspacePath == nil && $0.kind != .proposal && move.relocated($0.path) != nil }
+        let moving = documents.filter {
+            $0.outsideWorkspacePath == nil && $0.kind != .proposal && $0.kind != .turnChange && move.relocated($0.path) != nil
+        }
         guard !moving.isEmpty else { return [] }
         let destinations = Set(moving.compactMap { document in move.relocated(document.path).map { TabKey(path: $0, kind: document.kind) } })
         let stale = documents.filter { document in
@@ -495,11 +512,21 @@ public final class OpenDocuments: FileOpenRequestHandling {
     public var state: OpenDocumentsState {
         let selection: OpenDocument? = switch selected?.kind {
         case .diskComparison: selected.flatMap { document(at: $0.path) }
-        case .proposal: nil
+        case .proposal, .turnChange: nil
         default: selected
         }
-        return OpenDocumentsState(
-            tabs: documents.filter { $0.kind != .diskComparison && $0.kind != .proposal }.map { document in
+        // ターンの差分のタブ（T70）は、並びの位置とともに別に持つ。復元を保留しているものもそのまま含める
+        var turnChanges: [TurnChangeTabState] = []
+        for (index, document) in documents.enumerated() {
+            guard document.kind == .turnChange, let target = document.turnChange else { continue }
+            turnChanges.append(TurnChangeTabState(
+                index: index, isPreview: document.isPreview, isSelected: selected === document, target: target,
+                repositoryPath: document.outsideWorkspacePath, path: document.outsideWorkspacePath == nil ? document.path : nil
+            ))
+        }
+        turnChanges += pendingTurnChanges
+        var state = OpenDocumentsState(
+            tabs: documents.filter { $0.kind != .diskComparison && $0.kind != .proposal && $0.kind != .turnChange }.map { document in
                 if let repositoryPath = document.outsideWorkspacePath, let comparison = document.diff?.comparison {
                     // ワークスペースの外の差分のタブ（T55）
                     OpenDocumentTabState(repositoryPath: repositoryPath, isPreview: document.isPreview, diff: comparison)
@@ -513,6 +540,8 @@ public final class OpenDocuments: FileOpenRequestHandling {
             selectedIsDiff: selection?.kind == .diff,
             selectedRepositoryPath: selection?.outsideWorkspacePath
         )
+        state.turnChanges = turnChanges
+        return state
     }
 
     /// 保存した状態からタブを復元する。一覧が空のときだけ働く。
@@ -522,6 +551,8 @@ public final class OpenDocuments: FileOpenRequestHandling {
     /// タブを、なければ最後のタブを選ぶ。
     public func restore(_ state: OpenDocumentsState) async {
         guard documents.isEmpty else { return }
+        // ターンの差分のタブ（T70）は、リポジトリを読んで参照を確かめてから戻す（`restorePendingTurnChanges()`。M12）
+        pendingTurnChanges = state.turnChanges
         // 存在の確認（保存した並びの位置とともに残す）
         var kept: [(savedIndex: Int, tab: OpenDocumentTabState)] = []
         for (savedIndex, tab) in state.tabs.enumerated() {
@@ -595,6 +626,8 @@ public final class OpenDocument {
     public let diff: DiffDocument?
     /// 編集の提案のタブ（T68）の提案。ほかの文書では nil
     public let proposal: EditProposal?
+    /// ターンの差分のタブ（T70）が比べるもの。ほかの文書では nil
+    public let turnChange: TurnChangeTarget?
     /// ワークスペースの外の差分のタブ（T55）のリポジトリのパス。ほかの文書では nil。
     ///
     /// このタブの `path` は `.root` にする。ルートはどのタブにもならないので、ワークスペースのパスで文書を探す処理
@@ -619,6 +652,7 @@ public final class OpenDocument {
     /// - Parameter comparison: Git の差分のタブ（`.diff`）の比較対象。ほかの種類では nil
     init(path: WorkspacePath, isPreview: Bool, kind: OpenDocumentKind, comparison: DiffComparison? = nil, outsideWorkspacePath: RepoPath? = nil) {
         precondition(outsideWorkspacePath == nil || kind == .diff, "ワークスペースの外に開けるのは差分のタブだけ")
+        turnChange = nil
         self.path = path
         self.isPreview = isPreview
         self.kind = kind
@@ -634,6 +668,24 @@ public final class OpenDocument {
         kind = .proposal
         outsideWorkspacePath = nil
         self.proposal = proposal
+        turnChange = nil
+        diff = DiffDocument(comparison: nil)
+    }
+
+    /// ターンの差分のタブ（T70）。ワークスペースの外のファイルはリポジトリのパスで持つ（`path` は `.root`）
+    init(turnChange: TurnChangeTarget, location: DiffTabLocation, isPreview: Bool) {
+        switch location {
+        case .workspace(let path):
+            self.path = path
+            outsideWorkspacePath = nil
+        case .outsideWorkspace(let repoPath):
+            path = .root
+            outsideWorkspacePath = repoPath
+        }
+        self.isPreview = isPreview
+        kind = .turnChange
+        proposal = nil
+        self.turnChange = turnChange
         diff = DiffDocument(comparison: nil)
     }
 

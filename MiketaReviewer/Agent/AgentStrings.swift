@@ -1,5 +1,6 @@
 import AgentKit
 import Foundation
+import WorkspaceKit
 
 /// エージェントの対話パネルとメニューの文字列（NFR-10）
 enum AgentStrings {
@@ -179,6 +180,60 @@ enum AgentStrings {
     static func turnChangedFiles(_ count: Int) -> String {
         String(localized: "Files changed in this turn: \(count)", comment: "Summary at the end of an agent turn. The argument is a number of files")
     }
+
+    static let turnNoChanges = String(
+        localized: "No files changed in this turn.",
+        comment: "Summary at the end of an agent turn when no files changed"
+    )
+
+    static func turnMoreFiles(_ count: Int) -> String {
+        String(localized: "\(count) more files", comment: "In the summary at the end of an agent turn, after the first files. The argument is the number of files not shown")
+    }
+
+    static let turnHeadChanged = String(
+        localized: "HEAD changed during this turn. The changes include those from commits or checkouts.",
+        comment: "Note in the summary at the end of an agent turn when HEAD moved"
+    )
+
+    static func turnExcludedFiles(_ names: String, more: Int) -> String {
+        if more > 0 {
+            return String(
+                localized: "Files left out of the record: \(names), and \(more) more",
+                comment: "Note in the summary at the end of an agent turn. The first argument is a list of file paths; the second is the number of other files"
+            )
+        }
+        return String(
+            localized: "Files left out of the record: \(names)",
+            comment: "Note in the summary at the end of an agent turn. The argument is a list of file paths"
+        )
+    }
+
+    /// ターンの要約のファイルの状態の語
+    static func turnFileKind(_ kind: TurnSummaryRecord.ChangedFile.Kind) -> String {
+        switch kind {
+        case .added: String(localized: "Added", comment: "Change status of a file")
+        case .modified: String(localized: "Modified", comment: "Change status of a file")
+        case .deleted: String(localized: "Deleted", comment: "Change status of a file")
+        case .renamed: String(localized: "Renamed", comment: "Change status of a file")
+        case .copied: String(localized: "Copied", comment: "Change status of a file")
+        case .typeChanged: String(
+            localized: "Type Changed", comment: "Change status of a file whose type changed, for example from a file to a symbolic link"
+        )
+        }
+    }
+
+    static let showSessionChanges = String(
+        localized: "Show Changes in This Session",
+        comment: "Button under the summary at the end of an agent turn that opens the changes of the whole session"
+    )
+    static let noSessionChanges = String(
+        localized: "No files changed in this session.",
+        comment: "Shown when the user asks for the changes of the whole agent session and nothing changed"
+    )
+    static let sessionChangesFailed = String(
+        localized: "Couldn't compare the changes in this session.",
+        comment: "Shown when the changes of the whole agent session could not be compared"
+    )
 
     static let turnNotRecorded = String(
         localized: "The changes in this turn weren't recorded.",
