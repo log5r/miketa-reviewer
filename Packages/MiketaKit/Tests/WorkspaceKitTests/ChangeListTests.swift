@@ -163,8 +163,8 @@ struct ChangeListTests {
             Self.tracked("b.txt", staged: nil, unstaged: .modified),
             .untracked(RepoPath("c.txt")),
         ])
-        let a = try #require(WorkspacePath("a.txt"))
-        let b = try #require(WorkspacePath("b.txt"))
+        let a = DiffTabLocation.workspace(try #require(WorkspacePath("a.txt")))
+        let b = DiffTabLocation.workspace(try #require(WorkspacePath("b.txt")))
         #expect(list.navigableItems.map(\.id) == [
             ChangeItem.ID(group: .staged, path: RepoPath("a.txt")),
             ChangeItem.ID(group: .unstaged, path: RepoPath("a.txt")),
@@ -183,10 +183,11 @@ struct ChangeListTests {
             == ChangeItem.ID(group: .unstaged, path: RepoPath("a.txt")))
         // 端の先はない
         #expect(list.item(adjacentTo: a, comparison: .indexToHead, direction: .previous) == nil)
-        #expect(list.item(adjacentTo: WorkspacePath("c.txt"), comparison: .workingTreeToIndex, direction: .next) == nil)
+        let c = DiffTabLocation.workspace(try #require(WorkspacePath("c.txt")))
+        #expect(list.item(adjacentTo: c, comparison: .workingTreeToIndex, direction: .next) == nil)
     }
 
-    /// 一覧にないファイル（変更がなくなった）からは、次は先頭、前は末尾。ワークスペースの外の項目は飛ばす
+    /// 一覧にないファイル（変更がなくなった）からは、次は先頭、前は末尾。ワークスペースの外の項目も並びに入る（T55）
     @Test func adjacentItemsFromUnlistedFileAndOutsideItems() throws {
         let mapping = try #require(RepositoryPathMapping(
             workspaceRoot: URL(filePath: "/repo/app", directoryHint: .isDirectory),
@@ -197,12 +198,41 @@ struct ChangeListTests {
             Self.tracked("app/a.swift", staged: nil, unstaged: .modified),
             Self.tracked("app/b.swift", staged: nil, unstaged: .modified),
         ], mapping: mapping)
-        #expect(list.navigableItems.map(\.path) == [RepoPath("app/a.swift"), RepoPath("app/b.swift")])
-        let gone = try #require(WorkspacePath("gone.swift"))
-        #expect(list.item(adjacentTo: gone, comparison: .workingTreeToIndex, direction: .next)?.path == RepoPath("app/a.swift"))
+        #expect(list.navigableItems.map(\.path) == [RepoPath("README.md"), RepoPath("app/a.swift"), RepoPath("app/b.swift")])
+        #expect(list.navigableItems.map(\.diffLocation) == [
+            .outsideWorkspace(RepoPath("README.md")),
+            .workspace(try #require(WorkspacePath("a.swift"))),
+            .workspace(try #require(WorkspacePath("b.swift"))),
+        ])
+        let gone = DiffTabLocation.workspace(try #require(WorkspacePath("gone.swift")))
+        #expect(list.item(adjacentTo: gone, comparison: .workingTreeToIndex, direction: .next)?.path == RepoPath("README.md"))
         #expect(list.item(adjacentTo: gone, comparison: .workingTreeToIndex, direction: .previous)?.path == RepoPath("app/b.swift"))
-        #expect(list.item(adjacentTo: nil, comparison: nil, direction: .next)?.path == RepoPath("app/a.swift"))
-        // a の前（README.md）はワークスペースの外なので、ない
-        #expect(list.item(adjacentTo: WorkspacePath("a.swift"), comparison: .workingTreeToIndex, direction: .previous) == nil)
+        #expect(list.item(adjacentTo: nil, comparison: nil, direction: .next)?.path == RepoPath("README.md"))
+        // a の前はワークスペースの外の README.md、README.md の次は a
+        let a = DiffTabLocation.workspace(try #require(WorkspacePath("a.swift")))
+        #expect(list.item(adjacentTo: a, comparison: .workingTreeToIndex, direction: .previous)?.path == RepoPath("README.md"))
+        let readme = DiffTabLocation.outsideWorkspace(RepoPath("README.md"))
+        #expect(list.item(adjacentTo: readme, comparison: .workingTreeToIndex, direction: .next)?.path == RepoPath("app/a.swift"))
+        #expect(list.item(adjacentTo: readme, comparison: .workingTreeToIndex, direction: .previous) == nil)
+    }
+
+    /// 差分を開く先（T55）。中はワークスペースのパス、外はリポジトリのパス、UTF-8 でないパスは開けない
+    @Test func diffLocationOfItems() throws {
+        let mapping = try #require(RepositoryPathMapping(
+            workspaceRoot: URL(filePath: "/repo/app", directoryHint: .isDirectory),
+            workTree: URL(filePath: "/repo", directoryHint: .isDirectory)
+        ))
+        let invalid = RepoPath(bytes: [0x61, 0xFF, 0x2E, 0x74, 0x78, 0x74])
+        let list = Self.list([
+            Self.tracked("docs/x.md", staged: nil, unstaged: .modified),
+            Self.tracked("app/a.swift", staged: nil, unstaged: .modified),
+            .untracked(invalid),
+        ], mapping: mapping)
+        let items = list.groups.flatMap(\.items)
+        #expect(items.first { $0.path == RepoPath("docs/x.md") }?.diffLocation == .outsideWorkspace(RepoPath("docs/x.md")))
+        #expect(items.first { $0.path == RepoPath("app/a.swift") }?.diffLocation == .workspace(try #require(WorkspacePath("a.swift"))))
+        let invalidItem = try #require(items.first { $0.path == invalid })
+        #expect(invalidItem.diffLocation == nil)
+        #expect(!list.navigableItems.contains { $0.path == invalid })
     }
 }

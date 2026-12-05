@@ -43,6 +43,13 @@ public struct ChangeItem: Sendable, Hashable, Identifiable {
 
     public var id: ID { ID(group: group, path: path) }
 
+    /// 差分のタブで開くときの指す先（T55）。ワークスペースの中ならワークスペースのパス、外ならリポジトリのパス。
+    /// UTF-8 として読めないパス（ワークスペースのパスにも保存の形にもできない）は nil で、差分を開けない
+    public var diffLocation: DiffTabLocation? {
+        if let workspacePath { return .workspace(workspacePath) }
+        return path.isValidUTF8 ? .outsideWorkspace(path) : nil
+    }
+
     public init(group: ChangeGroup, path: RepoPath, originalPath: RepoPath? = nil, kind: ChangeItemKind, workspacePath: WorkspacePath?) {
         self.group = group
         self.path = path
@@ -171,19 +178,20 @@ public enum ChangeAction: Sendable, Hashable, CaseIterable {
 // MARK: - 次・前のファイル（T45。仕様 DF-06。設計 8.2 の「移動、選択、コピー、検索」）
 
 extension ChangeList {
-    /// 差分を開ける項目を、ナビゲータの並び（グループ、項目の順）で。ワークスペースの外の項目は開けないので除く（T55 まで）
+    /// 差分を開ける項目を、ナビゲータの並び（グループ、項目の順）で。ワークスペースの外の項目も含め（T55）、
+    /// UTF-8 でないパスの項目（`diffLocation` が nil）は除く
     public var navigableItems: [ChangeItem] {
-        groups.flatMap(\.items).filter { $0.workspacePath != nil }
+        groups.flatMap(\.items).filter { $0.diffLocation != nil }
     }
 
     /// 今の差分の次・前の項目。
     ///
     /// 今の項目は、パスが同じで比較対象がグループの既定（`DiffComparison.default(for:)`）のもの、なければパスが同じ最初のもの。
     /// どちらもなければ、次は先頭、前は末尾の項目。端の先は nil
-    public func item(adjacentTo path: WorkspacePath?, comparison: DiffComparison?, direction: DiffNavigationDirection) -> ChangeItem? {
+    public func item(adjacentTo location: DiffTabLocation?, comparison: DiffComparison?, direction: DiffNavigationDirection) -> ChangeItem? {
         let items = navigableItems
-        let current = items.firstIndex { $0.workspacePath == path && DiffComparison.default(for: $0.group) == comparison }
-            ?? items.firstIndex { $0.workspacePath == path }
+        let current = items.firstIndex { $0.diffLocation == location && DiffComparison.default(for: $0.group) == comparison }
+            ?? items.firstIndex { $0.diffLocation == location }
         guard let current else {
             return direction == .next ? items.first : items.last
         }

@@ -32,19 +32,26 @@ public struct DiffEditBasis: Sendable, Hashable {
     public var newExists: Bool
     /// 未追跡のファイル
     public var isUntracked: Bool
+    /// ワークスペースの外のファイル（T55）。作業ツリーのファイルをホストで書けないので、破棄を使えない
+    public var isOutsideWorkspace: Bool
 
-    public init(path: RepoPath, comparison: DiffComparison, indexID: ObjectID?, oldExists: Bool, newExists: Bool, isUntracked: Bool) {
+    public init(
+        path: RepoPath, comparison: DiffComparison, indexID: ObjectID?, oldExists: Bool, newExists: Bool, isUntracked: Bool,
+        isOutsideWorkspace: Bool = false
+    ) {
         self.path = path
         self.comparison = comparison
         self.indexID = indexID
         self.oldExists = oldExists
         self.newExists = newExists
         self.isUntracked = isUntracked
+        self.isOutsideWorkspace = isOutsideWorkspace
     }
 
-    /// この差分で使える操作
+    /// この差分で使える操作。ワークスペースの外のファイルでは破棄を除く（T55。ファイル単位の破棄と同じく、外は書けない）
     public var operations: [DiffLineOperation] {
-        DiffLineOperation.available(in: comparison)
+        let available = DiffLineOperation.available(in: comparison)
+        return isOutsideWorkspace ? available.filter { $0 != .discard } : available
     }
 
     /// 状態の項目から前提を作る。競合、無視、項目がない（状態に出ないファイル）なら nil

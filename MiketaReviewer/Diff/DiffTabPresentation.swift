@@ -226,6 +226,22 @@ enum DiffTabPresentation {
         String(localized: "\(name), Diff", comment: "Accessibility label of a diff tab. The argument is the file name")
     }
 
+    /// ワークスペースの外の差分のタブの読み上げのラベル（「README.md、差分、ワークスペースの外」。T55）
+    static func outsideWorkspaceTabAccessibilityLabel(name: String) -> String {
+        String(
+            localized: "\(name), Diff, Outside Workspace",
+            comment: "Accessibility label of a diff tab for a file outside the opened folder (in the same Git repository). The argument is the file name"
+        )
+    }
+
+    /// ワークスペースの外の差分のタブのツールチップ（「docs/README.md — ワークスペースの外」。T55）
+    static func outsideWorkspaceHelp(path: String) -> String {
+        String(
+            localized: "\(path) — Outside Workspace",
+            comment: "Tooltip of a diff tab for a file outside the opened folder (in the same Git repository). The argument is the path from the repository root"
+        )
+    }
+
     /// ディスクとの比較のタブの読み上げのラベル（「a.txt、ディスクとの比較」。T51）
     static func diskComparisonTabAccessibilityLabel(name: String) -> String {
         String(

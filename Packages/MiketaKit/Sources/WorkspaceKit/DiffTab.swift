@@ -20,6 +20,27 @@ public enum OpenDocumentKind: Sendable, Hashable {
     }
 }
 
+/// 差分のタブが指すファイル（T55。設計 2.5 の「差分のタブ」）。差分のタブはこれごとに 1 つ
+public enum DiffTabLocation: Sendable, Hashable {
+    /// ワークスペースの中
+    case workspace(WorkspacePath)
+    /// ワークスペースの外（サブフォルダを開いたとき。計画 2 の K6）。UTF-8 として読めるパスだけ（保存の形で表せるもの）
+    case outsideWorkspace(RepoPath)
+
+    /// ファイルの名前（パスの最後の要素）
+    public var name: String {
+        switch self {
+        case .workspace(let path): path.name
+        case .outsideWorkspace(let path): Self.name(of: path)
+        }
+    }
+
+    /// リポジトリのパスの最後の要素
+    static func name(of path: RepoPath) -> String {
+        path.string.split(separator: "/").last.map(String.init) ?? path.string
+    }
+}
+
 /// 差分の比較対象（仕様 DF-13、設計 2.5）。旧側と新側の組
 public enum DiffComparison: String, Codable, Sendable, Hashable, CaseIterable {
     /// 旧 = インデックス（作業ツリーの形）、新 = ディスク

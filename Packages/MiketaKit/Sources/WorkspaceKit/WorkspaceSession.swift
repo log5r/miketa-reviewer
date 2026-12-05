@@ -295,20 +295,32 @@ extension WorkspaceSession: DiffLoading {
             diff.deliver(.failed(RepositoryError.notAvailable), generation: generation)
             return
         }
-        let repoPath = snapshot.mapping.repoPath(for: document.path)
+        // ワークスペースの外の差分のタブ（T55）はリポジトリのパスを持つ。作業ツリーはリポジトリの口で読む
+        let workingTree: WorkingTreeSource
+        let repoPath: RepoPath
+        if let outside = document.outsideWorkspacePath {
+            repoPath = outside
+            workingTree = .repository(outside)
+        } else {
+            repoPath = snapshot.mapping.repoPath(for: document.path)
+            workingTree = .workspace(document.path)
+        }
         let entry = snapshot.status.entries.first { $0.path == repoPath }
         let allowsLargeFile = diff.allowsLargeFile
-        let path = document.path
         let repository = repository
         let host = host
         diffTasks[key] = Task { [weak self, weak document] in
             let result: Result<DiffTabContent, any Error>
             do {
                 let input = try await Self.readDiffInput(
-                    path: path, repoPath: repoPath, entry: entry, comparison: comparison,
+                    workingTree: workingTree, repoPath: repoPath, entry: entry, comparison: comparison,
                     allowsLargeFile: allowsLargeFile, repository: repository, files: host
                 )
-                result = .success(try await DiffTabComputer.compute(input))
+                var content = try await DiffTabComputer.compute(input)
+                if case .repository = workingTree {
+                    content.editBasis?.isOutsideWorkspace = true
+                }
+                result = .success(content)
             } catch is CancellationError {
                 return
             } catch {
@@ -343,13 +355,21 @@ extension WorkspaceSession: DiffLoading {
         }
     }
 
+    /// 作業ツリーの読み先（T55）
+    private enum WorkingTreeSource: Sendable {
+        /// ワークスペースの中。ホストで読む
+        case workspace(WorkspacePath)
+        /// ワークスペースの外。リポジトリの口（`RepositoryModel.readWorkingTreeFile(_:)`）で読む
+        case repository(RepoPath)
+    }
+
     /// 両側の内容を読む。名前変更（`TrackedChange.originalPath`）は旧側を元のパスで読む。
     ///
     /// 作業ツリーと比べるとき、旧側はまず生の blob を読み、Git LFS のポインタかシンボリックリンクでなければ作業ツリーの形で
     /// 読み直す（`--filters` は smudge のフィルタを通し、LFS の実体を取りに行きうるため）。旧側が LFS のポインタなら、
     /// 新側（作業ツリーの実体）もポインタの形にして比べる（DF-17。実体は比べない）
     private static func readDiffInput(
-        path: WorkspacePath,
+        workingTree: WorkingTreeSource,
         repoPath: RepoPath,
         entry: StatusEntry?,
         comparison: DiffComparison,
@@ -373,7 +393,12 @@ extension WorkspaceSession: DiffLoading {
             stored
         }
         let new: Data? = if comparison.includesWorkingTree {
-            try await readWorkingTree(path, from: files, asLFSPointer: oldIsLFSPointer)
+            switch workingTree {
+            case .workspace(let path):
+                try await readWorkingTree(path, from: files, asLFSPointer: oldIsLFSPointer)
+            case .repository(let path):
+                try await lfsPointerIfNeeded(try await repository.readWorkingTreeFile(path), asLFSPointer: oldIsLFSPointer)
+            }
         } else {
             try await repository.readBlob(.index, path: repoPath, form: .stored)
         }
@@ -395,13 +420,17 @@ extension WorkspaceSession: DiffLoading {
                 return link
             }
             let data = try await files.readFile(at: path, maxSize: OpenDocuments.defaultMaximumFileSize).data
-            if asLFSPointer, GitParser.lfsPointer(data) == nil {
-                try Task.checkCancellation()
-                return DiffTabComputer.lfsPointer(of: data)
-            }
-            return data
+            return try await lfsPointerIfNeeded(data, asLFSPointer: asLFSPointer)
         } catch WorkspaceError.itemNotFound, WorkspaceError.notARegularFile {
             return nil
         }
+    }
+
+    /// `asLFSPointer` なら、ポインタでない内容（smudge した実体）を LFS のポインタの形にする
+    @concurrent
+    private nonisolated static func lfsPointerIfNeeded(_ data: Data?, asLFSPointer: Bool) async throws -> Data? {
+        guard asLFSPointer, let data, GitParser.lfsPointer(data) == nil else { return data }
+        try Task.checkCancellation()
+        return DiffTabComputer.lfsPointer(of: data)
     }
 }

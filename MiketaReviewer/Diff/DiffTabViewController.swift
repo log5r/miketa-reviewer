@@ -180,7 +180,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
                     _ = diff.comparison
                     _ = diff.content
                 }
-                _ = documents.document(at: document.path)?.hasUnsavedChanges
+                _ = Self.editorDocument(of: document, in: documents)?.hasUnsavedChanges
                 return 0
             }) {
                 guard let self else { return }
@@ -217,13 +217,18 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
 
     /// 今の中身から出すもの
     private var currentDisplay: DiffTabPresentation.Display {
-        DiffTabPresentation.display(of: diff.content, title: document.path.description, kind: document.kind)
+        DiffTabPresentation.display(of: diff.content, title: document.displayPath, kind: document.kind)
+    }
+
+    /// 同じファイルのエディタのタブ。ワークスペースの外の差分のタブ（T55）にはない
+    static func editorDocument(of document: OpenDocument, in documents: OpenDocuments) -> OpenDocument? {
+        document.outsideWorkspacePath == nil ? documents.document(at: document.path) : nil
     }
 
     private func updateUnsavedBanner(comparison: DiffComparison?) {
         let shows = DiffTabPresentation.showsUnsavedBanner(
             comparison: comparison,
-            editorHasUnsavedChanges: documents.document(at: document.path)?.hasUnsavedChanges ?? false
+            editorHasUnsavedChanges: Self.editorDocument(of: document, in: documents)?.hasUnsavedChanges ?? false
         )
         if shows, unsavedBanner == nil {
             let banner = EditorBannerView(
@@ -246,7 +251,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
 
     /// 未保存の変更のバナーの「比較する」。同じパスのエディタのタブの、ディスクとの比較のタブを開く（T51）
     func compareWithDisk() {
-        guard let editor = documents.document(at: document.path) else {
+        guard let editor = Self.editorDocument(of: document, in: documents) else {
             NSSound.beep()
             return
         }
@@ -300,7 +305,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         loadingView = nil
         noticeView = nil
         // 名前の変更（`OpenDocuments.relocate(for:)`）で拡張子が変わったら、言語を決め直す
-        let language = LanguageRegistry.language(forFileName: document.path.name)
+        let language = LanguageRegistry.language(forFileName: document.name)
         if let diffViewController {
             diffViewController.language = language
             if appliedDiff != content.diff {
@@ -483,7 +488,7 @@ extension DiffTabViewController: DiffLineOperationDelegate {
         let confirmation = operation == .discard && settings.confirmsDiscardingChanges
             ? DiffLineOperationPresentation.discardConfirmation(
                 fileName: document.name,
-                hasUnsavedChanges: documents.document(at: document.path)?.hasUnsavedChanges ?? false
+                hasUnsavedChanges: Self.editorDocument(of: document, in: documents)?.hasUnsavedChanges ?? false
             )
             : nil
         operationTask = Task { [weak self] in

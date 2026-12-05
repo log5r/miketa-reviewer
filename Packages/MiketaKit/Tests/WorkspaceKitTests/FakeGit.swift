@@ -147,6 +147,9 @@ final class FakeGitClient: GitClient {
         var filteredBlobs: [String: Data] = [:]
         /// `readBlob` を呼んだ引数（T43）
         var blobReads: [FakeBlobRead] = []
+        /// `readWorkingTreeFile` が返す内容と、読んだパス（T55）
+        var workingTreeFiles: [String: Data] = [:]
+        var workingTreeReads: [String] = []
         /// `headCommitMessage()`、`mergeMessage()`、`remotes()` が返す値（T47）
         var headMessage: String? = "head message\n"
         var mergeMessage: String?
@@ -250,6 +253,22 @@ final class FakeGitClient: GitClient {
             return $0.blobs[key]
         }
     }
+
+    func readWorkingTreeFile(_ path: RepoPath, maxSize: Int64) async throws -> Data? {
+        state.withLock {
+            $0.otherCalls += 1
+            $0.workingTreeReads.append(path.string)
+            return $0.workingTreeFiles[path.string]
+        }
+    }
+
+    /// 以後の `readWorkingTreeFile` が返す内容（T55）。nil で消す
+    func setWorkingTreeFile(_ path: String, _ contents: String?) {
+        state.withLock { $0.workingTreeFiles[path] = contents.map { Data($0.utf8) } }
+    }
+
+    /// `readWorkingTreeFile` で読んだパス（T55）
+    var workingTreeReads: [String] { state.withLock { $0.workingTreeReads } }
 
     /// 作業ツリーの形で読んだときだけ返す内容（smudge のフィルタを通した内容の代わり）
     func setFilteredBlob(_ source: BlobSource, _ path: String, _ contents: String) {

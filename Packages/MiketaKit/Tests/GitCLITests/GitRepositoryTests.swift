@@ -287,6 +287,36 @@ struct GitRepositoryTests {
         }
     }
 
+    // MARK: 作業ツリーのファイル（T55）
+
+    /// サブフォルダを開いたときのワークスペースの外のファイルを、作業ツリーの根からのパスで読む
+    @Test func readsWorkingTreeFilesOutsideTheOpenedFolder() async throws {
+        try await TemporaryRepository.with { repository in
+            try repository.write("sub/inner.txt", "inner\n")
+            try repository.write("README.md", "changed\n")
+            try repository.write("docs/empty.txt", "")
+            try FileManager.default.createSymbolicLink(
+                atPath: repository.url.appending(path: "link").path(percentEncoded: false), withDestinationPath: "no/such/target"
+            )
+            let opened = try #require(try await repository.open(repository.url.appending(path: "sub")))
+            #expect(try await opened.readWorkingTreeFile(RepoPath("README.md"), maxSize: 1_024) == Data("changed\n".utf8))
+            #expect(try await opened.readWorkingTreeFile(RepoPath("docs/empty.txt"), maxSize: 1_024) == Data())
+            // リンクはたどらず、リンク先のパスの文字列（壊れたリンクも読める）
+            #expect(try await opened.readWorkingTreeFile(RepoPath("link"), maxSize: 1_024) == Data("no/such/target".utf8))
+            // ない、ディレクトリ、作業ツリーの外を指しうるパスは nil
+            #expect(try await opened.readWorkingTreeFile(RepoPath("gone.txt"), maxSize: 1_024) == nil)
+            #expect(try await opened.readWorkingTreeFile(RepoPath("README.md/x"), maxSize: 1_024) == nil)
+            #expect(try await opened.readWorkingTreeFile(RepoPath("docs"), maxSize: 1_024) == nil)
+            #expect(try await opened.readWorkingTreeFile(RepoPath("../repo/README.md"), maxSize: 1_024) == nil)
+            #expect(try await opened.readWorkingTreeFile(RepoPath("/etc/hosts"), maxSize: 1_024) == nil)
+            #expect(try await opened.readWorkingTreeFile(RepoPath(""), maxSize: 1_024) == nil)
+            // 上限を超えたら投げる
+            await #expect(throws: CocoaError.self) {
+                try await opened.readWorkingTreeFile(RepoPath("README.md"), maxSize: 3)
+            }
+        }
+    }
+
     @Test func emptyFileIsEmptyData() async throws {
         try await TemporaryRepository.with { repository in
             try repository.write("empty.txt", "")

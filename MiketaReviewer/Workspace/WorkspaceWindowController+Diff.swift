@@ -72,17 +72,17 @@ extension WorkspaceWindowController: NSToolbarItemValidation {
         // ディスクとの比較のタブ（T51）は比較対象を持たず、「変更」ナビゲータの並びにない
         guard let document = session.documents.selected, let comparison = document.diff?.comparison,
               case .list(let list, _) = ChangesNavigatorViewController.content(of: session.repository) else { return nil }
-        return list.item(adjacentTo: document.path, comparison: comparison, direction: direction)
+        return list.item(adjacentTo: document.diffLocation, comparison: comparison, direction: direction)
     }
 
     /// 次・前のファイルの差分をプレビューで開き（グループの既定の比較対象）、ナビゲータの行も選ぶ。差分を出したら `landing` の変更を見せる
     func moveToChangedFile(_ direction: DiffNavigationDirection, landing: DiffViewController.ChangeLanding) {
         guard editorTabs.selectedDiffTabViewController != nil, let item = adjacentChangedItem(direction),
-              let path = item.workspacePath else {
+              let location = item.diffLocation else {
             NSSound.beep()
             return
         }
-        let document = session.documents.openDiff(path, comparison: .default(for: item.group), presentation: .preview)
+        let document = session.documents.openDiff(location, comparison: .default(for: item.group), presentation: .preview)
         editorTabs.applyModelChanges()
         editorTabs.diffTabViewController(for: document)?.revealChange(landing)
         splitViewController.navigatorViewController.changesNavigator?.selectItem(item.id)
