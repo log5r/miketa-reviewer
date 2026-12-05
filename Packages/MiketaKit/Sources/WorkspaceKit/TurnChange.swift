@@ -250,8 +250,16 @@ extension OpenDocuments {
                 var input = try await reader.readTurnChange(target)
                 input.allowsLargeFile = allowsLargeFile
                 var content = try await TurnChangeComputer.compute(input)
-                // 採否（T73）の前提。読み替えられず、テキストの変更があれば注記で未ステージの差分へ案内する
-                content.editBasis = try await reader.reviewBasis(for: target, turn: input)
+                // 採否（T73）の前提。読み替えられず、テキストの変更があれば注記で未ステージの差分へ案内する。
+                // 今のファイルを読めない（消えた、大きすぎる）だけなら、スナップショットの差分は出したまま採否を無効にする
+                do {
+                    content.editBasis = try await reader.reviewBasis(for: target, turn: input)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    Self.logger.info("Could not check the turn change for review: \(String(describing: error), privacy: .private)")
+                    content.editBasis = nil
+                }
                 if content.editBasis == nil, case .text(let text) = content.body, !text.diff.lines.changes.isEmpty {
                     content.notes.append(.reviewUnavailable)
                 }

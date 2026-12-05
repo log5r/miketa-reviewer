@@ -149,10 +149,12 @@ final class TurnChangeTabTests {
 
         /// 採否の前提（T73）。返すものと尋ねられた回数
         var basis: DiffEditBasis?
+        var basisError: (any Error)?
         var basisReads = 0
 
         func reviewBasis(for target: TurnChangeTarget, turn: TurnChangeComputer.Input) async throws -> DiffEditBasis? {
             basisReads += 1
+            if let basisError { throw basisError }
             return basis
         }
     }
@@ -217,6 +219,16 @@ final class TurnChangeTabTests {
         await waitForLoad(other)
         #expect(other.diff?.loadedContent?.editBasis == nil)
         #expect(other.diff?.loadedContent?.notes == [.reviewUnavailable])
+
+        // 今のファイルを読めなくても、スナップショットの差分は出し、採否だけを無効にする
+        reader.basisError = WorkspaceError.fileTooLarge(path("a.txt"), size: 1 << 30)
+        let unreadable = documents.openTurnChange(target(0, scope: .turn("turn-2")), location: .workspace(path("a.txt")), presentation: .preview)
+        await waitForLoad(unreadable)
+        guard case .text(let shown)? = unreadable.diff?.loadedContent?.body else { Issue.record("差分が出ない"); return }
+        #expect(shown.newLines == ["two"])
+        #expect(unreadable.diff?.loadedContent?.editBasis == nil)
+        #expect(unreadable.diff?.loadedContent?.notes == [.reviewUnavailable])
+        reader.basisError = nil
 
         // 変更がなければ案内しない
         let same = documents.openTurnChange(target(1), location: .workspace(path("b.txt")), presentation: .preview)
