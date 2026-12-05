@@ -173,7 +173,8 @@ struct TurnChangeIntegrationTests {
         #expect(deleted.0.new == nil)
 
         let renamed = try await content(TurnSummaryRecord.ChangedFile(kind: .renamed, path: "renamed.txt", oldPath: "old.txt"))
-        #expect(renamed.1.notes.first == .renamed(from: RepoPath("old.txt"), similarity: nil))
+        #expect(renamed.0.similarity != nil)
+        #expect(renamed.1.notes.first == .renamed(from: RepoPath("old.txt"), similarity: renamed.0.similarity))
         guard case .identical = renamed.1.body else { Issue.record("\(renamed.1.body)"); return }
 
         // 参照の確認（M12）。消した参照は外す
@@ -188,6 +189,50 @@ struct TurnChangeIntegrationTests {
                                       file: TurnSummaryRecord.ChangedFile(kind: .modified, path: "a.txt"))
         let tab = documents.openTurnChange(target, location: .workspace(WorkspacePath("a.txt")!), presentation: .preview)
         #expect(try await eventually { tab.diff?.loadedContent != nil })
+        await close(session)
+    }
+
+    /// モードだけの変化とサブモジュール（入れ子のリポジトリ）の変化は、ツリーの項目から読む
+    @Test(.timeLimit(.minutes(1)))
+    func modeAndSubmoduleChangesAreRead() async throws {
+        let repository = try makeRepository("repo")
+        dir.write("repo/run.sh", "echo hi\n")
+        // 追跡しているサブモジュール（入れ子のリポジトリを gitlink として記録する）
+        let nested = try makeRepository("repo/sub")
+        let nestedBefore = try git(["rev-parse", "HEAD"], in: nested).trimmingCharacters(in: .whitespacesAndNewlines)
+        try git(["add", "run.sh", "sub"], in: repository)
+        try git(["commit", "-q", "-m", "script and submodule"], in: repository)
+        let session = makeSession(try makeHost(repository))
+        session.start()
+        try await session.decideTrust(.trusted)
+        #expect(try await eventually { Self.snapshot(session) != nil })
+        let store = try #require(session.repository.snapshotStore)
+
+        let start = try await store.record(.turnStart, scope: .session("s1"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: repository + "/run.sh")
+        try git(["commit", "-q", "--allow-empty", "-m", "moved"], in: nested)
+        let nestedAfter = try git(["rev-parse", "HEAD"], in: nested).trimmingCharacters(in: .whitespacesAndNewlines)
+        let end = try await store.record(.turnEnd, scope: .session("s1"))
+        let startRef = TurnSummaryRecord.SnapshotReference(refName: start.refName, commit: start.commit.hex)
+        let endRef = TurnSummaryRecord.SnapshotReference(refName: end.refName, commit: end.commit.hex)
+        let files = try await session.turnChanges(from: startRef, to: endRef)
+
+        func content(_ path: String) async throws -> (TurnChangeComputer.Input, DiffTabContent) {
+            let file = try #require(files.first { $0.path == path }, "\(files)")
+            let target = TurnChangeTarget(scope: .turn("turn-1"), start: startRef, end: endRef, files: files, file: file)
+            let input = try await session.readTurnChange(target)
+            return (input, try await TurnChangeComputer.compute(input))
+        }
+        let script = try await content("run.sh")
+        guard case .identical = script.1.body else { Issue.record("\(script.1.body)"); return }
+        #expect(script.1.notes == [.modeChanged(old: .regular, new: .executable)])
+
+        let submodule = try await content("sub")
+        #expect(submodule.0.oldMode == .submodule)
+        #expect(submodule.0.newMode == .submodule)
+        guard case .submodule(let old?, let new?, false) = submodule.1.body else { Issue.record("\(submodule.1.body)"); return }
+        #expect(old.hex == nestedBefore)
+        #expect(new.hex == nestedAfter)
         await close(session)
     }
 

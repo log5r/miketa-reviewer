@@ -447,19 +447,36 @@ extension WorkspaceSession: TurnChangeReading {
         return target.path.isValidUTF8 ? .outsideWorkspace(target.path) : nil
     }
 
-    /// 両側の内容をスナップショットのコミットから読む。追加は旧側なし、削除は新側なし
+    /// 両側の内容をスナップショットのコミットから読む。追加は旧側なし、削除は新側なし。モードとオブジェクト（サブモジュールの
+    /// コミット）は 2 つのスナップショットのツリーの差分から取る（内容だけでは、モードだけの変化とサブモジュールの変化が分からない）
     public func readTurnChange(_ target: TurnChangeTarget) async throws -> TurnChangeComputer.Input {
         let repository = repository
-        let old: Data? = if let oldPath = target.oldPath {
+        let change = try await treeChange(for: target)
+        let old: Data? = if let oldPath = target.oldPath, change?.oldMode != .submodule {
             try await repository.readBlob(.revision(target.start.commit), path: oldPath, form: .workingTree)
         } else {
             nil
         }
-        let new: Data? = target.hasNewSide
+        let new: Data? = target.hasNewSide && change?.newMode != .submodule
             ? try await repository.readBlob(.revision(target.end.commit), path: target.path, form: .workingTree)
             : nil
         let renamedFrom: RepoPath? = target.file.kind == .renamed ? target.oldPath : nil
-        return TurnChangeComputer.Input(old: old, new: new, renamedFrom: renamedFrom)
+        return TurnChangeComputer.Input(
+            old: old, new: new, renamedFrom: renamedFrom, similarity: renamedFrom == nil ? nil : change?.similarity,
+            oldMode: change?.oldMode ?? .none, newMode: change?.newMode ?? .none,
+            oldID: change?.oldID, newID: change?.newID
+        )
+    }
+
+    /// タブのファイルの、2 つのスナップショットのツリーの差分の項目。記録先を開けていない、見つからないなら nil
+    private func treeChange(for target: TurnChangeTarget) async throws -> TreeChange? {
+        guard let store = repository.snapshotStore, let start = Self.snapshot(target.start, kind: .turnStart),
+              let end = Self.snapshot(target.end, kind: .turnEnd)
+        else { return nil }
+        let path = target.path
+        return try await store.changes(from: start, to: end).first { change in
+            target.hasNewSide ? change.newPath == path : change.oldPath == path
+        }
     }
 
     /// 2 つのスナップショットの間で変わったファイル（`SnapshotStore.changes`）

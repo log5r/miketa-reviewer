@@ -108,35 +108,68 @@ public protocol TurnChangeReading: AnyObject {
 /// 2 つのスナップショットのファイルの内容を比べる。git は使わない
 public enum TurnChangeComputer {
     public struct Input: Sendable {
-        /// 旧側の内容。ないなら nil
+        /// 旧側の内容。ない（追加、サブモジュール）なら nil
         public var old: Data?
-        /// 新側の内容。ないなら nil
+        /// 新側の内容。ない（削除、サブモジュール）なら nil
         public var new: Data?
         /// 名前変更の元
         public var renamedFrom: RepoPath?
+        /// 名前変更の似ている度合い（%）。分からなければ nil
+        public var similarity: Int?
+        /// 両側のツリーの項目のモード。ない側は `.none`
+        public var oldMode: FileMode
+        public var newMode: FileMode
+        /// 両側のツリーの項目のオブジェクト（サブモジュールではコミット）。ない側は nil
+        public var oldID: ObjectID?
+        public var newID: ObjectID?
         /// 閾値を超えても計算する（「差分を表示」）
         public var allowsLargeFile: Bool
 
-        public init(old: Data?, new: Data?, renamedFrom: RepoPath? = nil, allowsLargeFile: Bool = false) {
+        public init(
+            old: Data?,
+            new: Data?,
+            renamedFrom: RepoPath? = nil,
+            similarity: Int? = nil,
+            oldMode: FileMode = .none,
+            newMode: FileMode = .none,
+            oldID: ObjectID? = nil,
+            newID: ObjectID? = nil,
+            allowsLargeFile: Bool = false
+        ) {
             self.old = old
             self.new = new
             self.renamedFrom = renamedFrom
+            self.similarity = similarity
+            self.oldMode = oldMode
+            self.newMode = newMode
+            self.oldID = oldID
+            self.newID = newID
             self.allowsLargeFile = allowsLargeFile
         }
     }
 
-    /// 比べる。内容の比べ方と閾値と注記は Git の差分のタブと同じ。作業ツリーを含まないので行の操作の前提は作らない。
-    /// メインアクターの外で動く
+    /// 比べる。内容の比べ方と閾値と注記は Git の差分のタブと同じ。モードの変化は注記にし、サブモジュールはポインタの
+    /// 変化（コミット）を出す。作業ツリーを含まないので行の操作の前提は作らない。メインアクターの外で動く
     @concurrent
     public static func compute(_ input: Input, options: LineDiffOptions = .init()) async throws -> DiffTabContent {
+        var notes: [DiffNote] = []
+        if let renamedFrom = input.renamedFrom {
+            notes.append(.renamed(from: renamedFrom, similarity: input.similarity))
+        }
+        if input.oldMode != .none, input.newMode != .none, input.oldMode != input.newMode {
+            notes.append(.modeChanged(old: input.oldMode, new: input.newMode))
+        }
+        if input.oldMode == .submodule || input.newMode == .submodule {
+            let old = input.oldMode == .submodule ? input.oldID.flatMap { $0.isZero ? nil : $0 } : nil
+            let new = input.newMode == .submodule ? input.newID.flatMap { $0.isZero ? nil : $0 } : nil
+            return DiffTabContent(body: .submodule(old: old, new: new, workingTreeChanged: false), notes: notes)
+        }
         var content = try await DiffTabComputer.compute(
             DiffTabComputer.Input(old: input.old, new: input.new, entry: nil, comparison: .indexToHead, allowsLargeFile: input.allowsLargeFile),
             options: options
         )
         content.editBasis = nil
-        if let renamedFrom = input.renamedFrom {
-            content.notes.insert(.renamed(from: renamedFrom, similarity: nil), at: 0)
-        }
+        content.notes = notes + content.notes
         return content
     }
 }

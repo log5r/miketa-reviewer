@@ -82,6 +82,40 @@ struct TurnChangeTargetTests {
         let binary = try await TurnChangeComputer.compute(TurnChangeComputer.Input(old: Data([0, 1, 2]), new: nil))
         guard case .binary = binary.body else { Issue.record("\(binary.body)"); return }
     }
+
+    /// モードだけの変化は注記にする（内容は同じ）。名前変更の似ている度合いも出す
+    @Test func computerNotesModeChanges() async throws {
+        let content = try await TurnChangeComputer.compute(TurnChangeComputer.Input(
+            old: Data("run\n".utf8), new: Data("run\n".utf8), renamedFrom: RepoPath("old.sh"), similarity: 100,
+            oldMode: .regular, newMode: .executable
+        ))
+        guard case .identical = content.body else { Issue.record("\(content.body)"); return }
+        #expect(content.notes == [
+            .renamed(from: RepoPath("old.sh"), similarity: 100),
+            .modeChanged(old: .regular, new: .executable),
+        ])
+        // 追加と削除（片側のモードがない）は注記にしない
+        let added = try await TurnChangeComputer.compute(TurnChangeComputer.Input(old: nil, new: Data("x\n".utf8), newMode: .executable))
+        #expect(added.notes.isEmpty)
+    }
+
+    /// サブモジュールは、内容の代わりにポインタ（コミット）の変化を出す
+    @Test func computerShowsSubmodulePointers() async throws {
+        let old = try #require(ObjectID(hex: String(repeating: "a", count: 40)))
+        let new = try #require(ObjectID(hex: String(repeating: "b", count: 40)))
+        let updated = try await TurnChangeComputer.compute(TurnChangeComputer.Input(
+            old: nil, new: nil, oldMode: .submodule, newMode: .submodule, oldID: old, newID: new
+        ))
+        guard case .submodule(old, new, false) = updated.body else { Issue.record("\(updated.body)"); return }
+        #expect(updated.notes.isEmpty)
+
+        // ファイルからサブモジュールへ変わったときは、旧側はファイルのオブジェクトなので出さない
+        let replaced = try await TurnChangeComputer.compute(TurnChangeComputer.Input(
+            old: Data("x\n".utf8), new: nil, oldMode: .regular, newMode: .submodule, oldID: old, newID: new
+        ))
+        guard case .submodule(nil, new, false) = replaced.body else { Issue.record("\(replaced.body)"); return }
+        #expect(replaced.notes == [.modeChanged(old: .regular, new: .submodule)])
+    }
 }
 
 /// ターンの差分のタブの開き方、計算、保存と保留つきの復元

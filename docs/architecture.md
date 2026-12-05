@@ -1266,7 +1266,13 @@ public protocol TurnChangeReading: AnyObject {                                 /
     func turnChangeLocation(for target: TurnChangeTarget) -> DiffTabLocation? // タブの指す先。リポジトリを読んでいなければ nil
 }
 public enum TurnChangeComputer {                                               // 2 つの内容を比べる。git は使わない
-    public struct Input: Sendable { public var old: Data?; public var new: Data?; public var renamedFrom: RepoPath?; public var allowsLargeFile: Bool }
+    public struct Input: Sendable {
+        public var old: Data?; public var new: Data?                          // 内容。ない側（追加、削除、サブモジュール）は nil
+        public var renamedFrom: RepoPath?; public var similarity: Int?
+        public var oldMode: FileMode; public var newMode: FileMode            // ツリーの項目のモード。ない側は .none
+        public var oldID: ObjectID?; public var newID: ObjectID?              // ツリーの項目のオブジェクト（サブモジュールではコミット）
+        public var allowsLargeFile: Bool
+    }
     @concurrent public static func compute(_ input: Input, options: LineDiffOptions = .init()) async throws -> DiffTabContent
 }
 extension OpenDocument {
@@ -1283,7 +1289,7 @@ extension OpenDocuments {
 }
 ```
 
-- 比較: 旧側は開始時のスナップショットのコミットの `path`（名前変更なら `oldPath`）、新側は終了時のスナップショットのコミットの `path` の内容（`readBlob(.revision(コミット), path:, form: .workingTree)`）。追加は旧側なし、削除は新側なし。内容の比べ方、閾値、注記（名前変更は `renamed`、似ている度合いは記録にないので nil）は Git の差分のタブと同じ（`DiffTabComputer.side` と `LineDiffer`）。作業ツリーを含まないので、行の操作（ステージ、取り消し）はない。計算は `OpenDocuments` が `turnChangeReader` で内容を読んで行う（編集の提案のタブと同じく `diskComparisonTasks` を使う）。スナップショットは消えないので、作業ツリーの変化で計算し直さない。
+- 比較: 旧側は開始時のスナップショットのコミットの `path`（名前変更なら `oldPath`）、新側は終了時のスナップショットのコミットの `path` の内容（`readBlob(.revision(コミット), path:, form: .workingTree)`）。追加は旧側なし、削除は新側なし。モード、オブジェクト、名前変更の似ている度合いは、2 つのスナップショットのツリーの差分（`SnapshotStore.changes`）のそのファイルの項目から取る（内容だけでは、モードだけの変化とサブモジュールの変化が「変更なし」に見えるため）。内容の比べ方、閾値、注記（名前変更は `renamed`、両側にモードがあって違えば `modeChanged`）は Git の差分のタブと同じ（`DiffTabComputer.side` と `LineDiffer`）。どちらかの側がサブモジュールなら、内容を読まずにポインタの変化（`DiffTabBody.submodule`。サブモジュールでない側は nil）を出す。作業ツリーを含まないので、行の操作（ステージ、取り消し）はない。計算は `OpenDocuments` が `turnChangeReader` で内容を読んで行う（編集の提案のタブと同じく `diskComparisonTasks` を使う）。スナップショットは消えないので、作業ツリーの変化で計算し直さない。
 - このセッション全体: 会話のターンの要約のうち、開始時の記録がある最初のものの `start` と、終了時の記録がある最後のものの `end` を比べる。ファイルの一覧は `turnChanges(from:to:)`（`SnapshotStore.changes`）で作る。間に人の編集やほかの操作が混ざっても区別しない（6.4 の P0 の範囲）。
 - 一覧と識別: ターン（またはセッション全体）、両端の参照、ファイルのパスが同じタブは 1 つ。ワークスペースの中のファイルはワークスペースのパス、外のファイル（リポジトリのルートがワークスペースより上）はワークスペースの外の差分のタブ（T55）と同じくリポジトリのパスで持つ。開き方は Git の差分のタブと同じ（要約の行のファイル名はプレビュー、ダブルクリックはない）。名前変更・移動の付け替えはしない（スナップショットの中のパスのため）。
 - 次・前のファイル（DF-06）: 選択中のタブがターンの差分なら、`files` の並びで隣のファイルの同じ比較を、プレビューで開く。端では止まる。
