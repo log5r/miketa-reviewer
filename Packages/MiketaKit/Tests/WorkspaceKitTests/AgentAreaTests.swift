@@ -492,6 +492,17 @@ final class AgentAreaTests {
         #expect(entries.last == .terminated(AgentTermination(reason: .closed)))
     }
 
+    /// 記録に応答待ちのまま残った権限要求（アプリが異常終了した）は、戻すと片付いたものにする（CLI は動いていない）
+    @Test func restoredPendingPermissionsAreResolved() async throws {
+        let request = PermissionRequest(id: "perm-1", toolCall: ToolCall(id: "tool-1", name: "Bash", kind: .execute, title: "ls"), options: [.allowOnce])
+        let recorder = try #require(store.recorder(for: Self.reference))
+        recorder.append(TranscriptRecord(date: Self.date, entry: .permissionRequest(request)))
+        await store.flush()
+        let area = makeArea()
+        await area.restore(AgentAreaState(session: Self.reference))
+        #expect(area.conversation.items.map(\.content) == [.permissionRequest(request, .resolved)])
+    }
+
     /// 制限モードでも記録は出すが、再開はしない
     @Test func restoredSessionIsNotResumedWhenUntrusted() async throws {
         trusted = false

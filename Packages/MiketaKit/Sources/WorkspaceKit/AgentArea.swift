@@ -130,6 +130,8 @@ public final class AgentArea {
         let loaded = await environment.store.loadTranscript(reference)
         guard session?.reference == reference else { return }
         conversation = ConversationBuilder(loaded.records.map(\.entry))
+        // CLI は動いていないので、記録に応答待ちのまま残った要求（アプリが異常終了した）には応えられない
+        conversation.resolvePendingPermissions()
         lastConversationChange = .none
         recorder = environment.store.recorder(for: reference)
     }

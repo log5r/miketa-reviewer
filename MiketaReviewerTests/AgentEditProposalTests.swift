@@ -250,4 +250,29 @@ final class AgentEditProposalTests {
         #expect(!panel.presentation(at: index).showsProposalDiff)
         await controller.closeAgentArea()?.value
     }
+
+    /// CLI が終わったら、応答を待っていた提案のタブを閉じ、承認できなくする
+    @Test func endedSessionClosesItsProposals() async throws {
+        defer { closeAll() }
+        let (controller, session) = try await startedController()
+        let panel = controller.agentPanel
+        let documents = controller.session.documents
+        #expect(await panel.model.send("Edit"))
+        session.emit(.permissionRequest(Self.request("perm-1", .write(path: filePath("Sources/a.swift"), content: "x\n"))))
+        await AgentTestSupport.settle()
+        let proposal = try #require(panel.model.pendingPermissionRequest.flatMap(panel.model.proposal(for:)))
+        let tab = documents.openProposal(proposal)
+        await AgentTestSupport.settle()
+        #expect(controller.selectedEditProposal != nil)
+
+        session.emit(.terminated(AgentTermination(reason: .exited(1))))
+        await AgentTestSupport.settle()
+        #expect(tab.isClosed)
+        #expect(panel.model.pendingPermissionRequest == nil)
+        #expect(panel.model.pendingPermissionRequest(withID: PermissionRequestID("perm-1")) == nil)
+        let index = try #require(controller.agentArea?.conversation.items.firstIndex { if case .permissionRequest = $0.content { true } else { false } })
+        #expect(panel.presentation(at: index).permissionChoices.isEmpty)
+        #expect(!panel.presentation(at: index).showsProposalDiff)
+        await controller.closeAgentArea()?.value
+    }
 }

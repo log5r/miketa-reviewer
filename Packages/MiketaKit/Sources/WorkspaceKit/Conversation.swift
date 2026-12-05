@@ -125,11 +125,26 @@ public struct ConversationBuilder: Sendable {
         case .turnSummary(let summary):
             return append(.turnSummary(summary))
         case .terminated(let termination):
-            guard termination.isUnexpected else { return .none }
+            // CLI は終わるときに待っている権限要求を捨てる。もう応えられないので片付いたものにする
+            let resolved = resolvePendingPermissions()
+            guard termination.isUnexpected else { return resolved.first.map(ConversationChange.updated) ?? .none }
             return append(.notice(.sessionTerminated(termination)))
         case .unknown, .other:
             return .none
         }
+    }
+
+    /// 応答を待っている権限要求をすべて片付いたものにする（CLI が終わった、動いていないセッションを戻した）。
+    /// 変えた項目の添字を返す
+    @discardableResult
+    public mutating func resolvePendingPermissions() -> [Int] {
+        var changed: [Int] = []
+        for index in items.indices {
+            guard case .permissionRequest(let request, .pending) = items[index].content else { continue }
+            items[index].content = .permissionRequest(request, .resolved)
+            changed.append(index)
+        }
+        return changed
     }
 
     private mutating func append(_ content: ConversationItem.Content) -> ConversationChange {
