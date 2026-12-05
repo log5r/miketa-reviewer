@@ -38,6 +38,8 @@ final class ChangeMarkerController: TextStorageEditObserving {
     private(set) var comparison: ChangeMarkerComparison?
     /// `comparison` の写しを取ったときの本文の版
     private var comparedRevision: UInt64?
+    /// `comparison` を比べた相手の世代
+    private var comparedGeneration: UInt64?
     /// 印が変わった（ガターを描き直す）
     var onChange: (@MainActor () -> Void)?
 
@@ -89,9 +91,10 @@ final class ChangeMarkerController: TextStorageEditObserving {
         comparison?.markers ?? []
     }
 
-    /// 印が今の本文と合っているか（「元に戻す」はこのときだけできる）
+    /// 印が今の本文と相手に合っているか（「元に戻す」はこのときだけできる）。相手が変わった直後は、
+    /// 読み直して比べ終えるまで前の相手の印を描くが、合っていない扱いにする（古い HEAD の行で戻さない）
     var isUpToDate: Bool {
-        comparison != nil && comparedRevision == document.contentRevision
+        comparison != nil && comparedRevision == document.contentRevision && comparedGeneration == baseGeneration
     }
 
     /// 行 `line` の印（ガターのクリック、メニューの「変更を表示」）
@@ -249,6 +252,7 @@ final class ChangeMarkerController: TextStorageEditObserving {
         let oldMarkers = markers
         self.comparison = comparison
         comparedRevision = revision
+        comparedGeneration = comparison == nil ? nil : baseGeneration
         if oldMarkers != markers || comparison == nil {
             onChange?()
         }

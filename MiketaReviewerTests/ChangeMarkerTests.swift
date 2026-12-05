@@ -219,6 +219,34 @@ struct ChangeMarkerTests {
         controller.stop()
     }
 
+    /// 相手が変わった後、読み直して比べ終えるまでは、前の相手の印で元に戻さない（コミットした内容を戻さない）
+    @Test func revertWaitsForComparisonWithNewBase() async throws {
+        let gate = ComparisonGate()
+        let fixture = try await EditorTestSupport.makeEditor("a\nB\nc\n")
+        let provider = FakeChangeMarkerBaseProvider(base: FakeChangeMarkerBaseProvider.headBase, contents: "a\nb\nc\n")
+        let controller = makeController(fixture, provider: provider, compare: gate.compare)
+        await waitForCondition { gate.enteredCount == 1 }
+        gate.release(1)
+        await controller.waitUntilIdle()
+        let marker = try #require(controller.markers.first)
+        #expect(controller.isUpToDate)
+
+        // 変更をコミットした（相手が変わった）。新しい相手との比較を止めている間
+        provider.contents = Data("a\nB\nc\n".utf8)
+        provider.base = ChangeMarkerBase(commit: ObjectID(hex: String(repeating: "b", count: 40))!, path: RepoPath("a.txt"))
+        await waitForCondition { gate.enteredCount == 2 }
+        #expect(controller.markers == [marker])
+        #expect(!controller.isUpToDate)
+        #expect(!controller.revert(marker))
+        #expect(fixture.text == "a\nB\nc\n")
+
+        gate.release(2)
+        await controller.waitUntilIdle()
+        #expect(controller.isUpToDate)
+        #expect(controller.markers.isEmpty)
+        controller.stop()
+    }
+
     // MARK: - 計算し直し
 
     /// 続けて入力すると、古い本文の比較の結果は当てず、最後の本文の結果だけを当てる
