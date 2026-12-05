@@ -1018,6 +1018,7 @@ public struct AutosaveFailure: Sendable, Equatable { public let result: Document
 public enum OpenDocumentKind: Sendable, Hashable {
     case file                                  // エディタのタブ
     case diff                                  // 差分のタブ。比較対象は OpenDocument.diff が持つ
+    case diskComparison                        // ディスクとの比較のタブ（T51。下の「ディスクとの比較のタブ」）
 }
 public enum DiffComparison: String, Codable, Sendable, Hashable, CaseIterable {
     case workingTreeToIndex                    // 旧 = インデックス（作業ツリーの形）、新 = ディスク
@@ -1039,7 +1040,7 @@ extension OpenDocument {
     public var diff: DiffDocument? { get }                          // kind が .diff のときだけ
 }
 @MainActor @Observable public final class DiffDocument {
-    public private(set) var comparison: DiffComparison
+    public private(set) var comparison: DiffComparison?            // Git の比較対象。ディスクとの比較のタブ（T51）では nil
     public private(set) var content: DiffDocumentContent            // .notLoaded / .loading / .loaded(DiffTabContent) / .failed(any Error)
     public private(set) var allowsLargeFile: Bool                   // 「差分を表示」を押した（K10）
     public func beginLoading() -> UInt64                            // 世代を進める。内容がなければ .loading にする
@@ -1091,9 +1092,41 @@ public enum DiffNote: Sendable, Hashable {
 - 読み込み: 差分のタブを選んだとき（`.notLoaded` のとき）、`OpenDocuments` は内容を読まずに `diffLoader` に渡す。受け手は `WorkspaceSession` で、リポジトリの状態（`.loaded`）から状態の項目（`StatusEntry`）を引き、両側の内容を `@concurrent` の関数で読む。インデックスと HEAD は `readBlob`（作業ツリーと比べるときは `.workingTree` の形、インデックス対 HEAD は `.stored`）、作業ツリーはホストの `readFile`。名前変更（`TrackedChange.originalPath`）は、HEAD 側を元のパスで読む。作業ツリーと比べるときも、旧側はまず `.stored` で読み、Git LFS のポインタか、比べるモードがシンボリックリンク（120000）なら、その内容のまま使う（`.workingTree` で読み直さない）。`--filters` は smudge のフィルタを通すので、LFS のファイルでは `git-lfs` が実体を取りに行き、ポインタを見せられないためである。旧側が LFS のポインタなら、作業ツリーの内容も、ポインタでなければ（smudge した実体）`DiffTabComputer.lfsPointer(of:)` でポインタの形（LFS の仕様の文書の `version`、`oid sha256:`、`size` の 3 行）にして比べる。クリーンのフィルタ（`git-lfs`）は実行しない（LFS の保管場所に書くため）。実体を読むので、`readFile` の上限（256MB）を超える実体は読めず、`.failed` になる（既知の限界）。作業ツリーのシンボリックリンクは、git の blob と同じくリンク先のパスの文字列で比べる（ホストの `readSymbolicLink(at:)`。リンクをたどらないので、壊れたリンクも読める）。リポジトリが読み込み済みでなければ `.failed(RepositoryError.notAvailable)` にし、UI は理由を出す。計算は世代の番号で古い結果を捨て、閉じたタブと比較対象を変えたタブの計算は止める（`OpenDocuments` の読み込みと同じ）。世代は `DiffDocument` が持ち、受け手は `beginLoading()` で得た世代を `deliver(_:generation:)` に渡す（アプリのテストの偽の受け手も同じ口を使う）。
 - 計算し直し: `RepositoryModel.state` が変わるたび（作業ツリーかインデックスの変化で状態を読み直した後）に `invalidateDiffs()` を呼ぶ。選択中の差分のタブはすぐに計算し直し、ほかの差分のタブは `.notLoaded` に戻して選ばれたときに計算する。計算し直す間は前の内容を見せたままにする（`.loading` にしない）ので、画面はちらつかない。差分ビューは、新しい内容が届いたら見ていた行の近くを保って組み立て直す（展開の状態は差分に結び付くので捨てる）。
 - 内容の振り分け（DF-17）: 両側の大きさの合計が閾値（ED-15 の暫定値。約 4MB 超）を超え、`allowsLargeFile` でなければ、読み込んだだけで差分を計算せず `.tooLarge` にする（行の数の閾値 10 万行は、行に分けた後に同じく判定する）。どちらかが `TextFileDecoder` でバイナリか復号できなければ `.binary`。どちらも読めなければ（サブモジュール、ディレクトリ）、状態の項目のモードがサブモジュールなら `.submodule`、そうでなければ両側を空とする。テキストは両側をそれぞれ復号し、行を `DiffText`（改行の単位はエンコーディングから選ぶ。内容がない側は、もう片側の単位にそろえる）と表示用の文字列に分ける。両側が同じバイト列なら `.identical`。注記は、名前変更（元のパスと類似度）、モードの変化（`headMode`／`indexMode`／`worktreeMode` のうち比べる 2 つ）、エンコーディングか BOM の違い、改行コードの違い（`LineEnding` の判定）、LFS のポインタ（`GitParser.lfsPointer`）、打ち切り（`LineDiff.approximation`）を、この順に並べる。末尾の改行の有無は差分ビューが行で示す（T42 の「改行なし」）。
-- 未保存の変更（K8）: 作業ツリー側を含む比較で、同じパスのエディタのタブに未保存の変更があれば、差分のタブにバナーで「このファイルには未保存の変更があります。差分はディスクの内容と比べています。」と出す。バナーの「比較する」（DF-19 の未保存のバッファ対ディスク）は、外部変更のバナーの「比較する」と同じ画面を使うので T51 で足す。
+- 未保存の変更（K8）: 作業ツリー側を含む比較で、同じパスのエディタのタブに未保存の変更があれば、差分のタブにバナーで「このファイルには未保存の変更があります。差分はディスクの内容と比べています。」と出す。バナーの「比較する」（DF-19 の未保存のバッファ対ディスク）は、外部変更のバナーの「比較する」と同じく、ディスクとの比較のタブを開く（T51。下の「ディスクとの比較のタブ」）。
 - 選んだ変更の操作の前提（T46）: `DiffTabComputer.compute` が、テキストの差分（`.text`）で状態の項目（追跡中か未追跡）があるときだけ `editBasis` を作る。競合、無視、状態に出ないファイル（状態を読んだ後に変わったもの）では nil にし、操作を出さない。`indexID` は状態（porcelain v2）の `hI` で、0 なら nil にする。状態を読んだ後で内容を読む前にインデックスが変わっても、照合（設計 5.3 の手順 2）で食い違うので、書き込みは安全側に止まる。比較対象を切り替えた直後は、計算し直す間も前の内容を見せるので、操作は `editBasis.comparison` で決め、タブの比較対象では決めない。
 - 保存（WS-05）: `OpenDocumentTabState` に `diff`（比較対象の rawValue。エディタのタブでは書かない）を足し、選択中のタブは `selectedPath` と `selectedIsDiff` で表す。同じパスでもエディタと差分のタブは別に残す。差分のタブはファイルが存在しなくても復元する（削除した変更も差分になる）。比較対象の値が読めなければ、そのタブは捨てる。
+
+ディスクとの比較のタブ（T51。仕様 ED-04 の「比較する」、DF-19 の未保存のバッファ対ディスク）:
+
+```swift
+extension OpenDocuments {
+    @discardableResult
+    public func openDiskComparison(for editor: OpenDocument) -> OpenDocument?   // editor はエディタのタブ。固定で開いて選ぶ
+    public func diskComparisonDocument(at path: WorkspacePath) -> OpenDocument?
+    public func waitForPendingDiskComparisons() async                         // テスト用
+}
+public enum DiskComparisonComputer {                                          // 旧 = ディスク、新 = エディタのバッファ
+    public struct Input: Sendable {
+        public var disk: Data?                                                // ない（削除された）なら nil
+        public var buffer: String
+        public var bufferFormat: TextFormat                                   // 保存に使う形式（TextDocument.format）
+        public var allowsLargeFile: Bool
+    }
+    @concurrent public static func compute(_ input: Input, options: LineDiffOptions = .init()) async throws -> DiffTabContent
+}
+public enum DiskComparisonError: Error, Sendable, Hashable {
+    case editorUnavailable                                                    // 同じパスのエディタのタブにテキストの文書がない
+}
+```
+
+- 入口: エディタの衝突のバナー（8.1）と、差分のタブの未保存の変更のバナー（K8）の「比較する」。どちらも同じパスのエディタのタブについて `openDiskComparison(for:)` を呼ぶ。エディタのタブでなければ何もせず nil を返す。
+- 一覧と識別: 差分のタブと同じく `OpenDocuments.documents` に入れ、中身は `OpenDocument.diff`（`DiffDocument`。`comparison` は nil）に持つ。パスごとに 1 つで、エディタのタブとも Git の差分のタブとも別。開いていればそのタブを選ぶ。バナーのボタンは閲覧でなく明示の操作なので、プレビューにせず固定で開き、選択中のタブの右に入れる。
+- 計算: Git を使わずに `OpenDocuments` が行う（リポジトリでないフォルダと制限モードでも使える。`diffLoader` を通さない）。メインアクターでエディタのバッファの本文（`TextBuffer.string`）と保存の形式を写し、ディスクの内容をホストの `readFile` で読み、`DiskComparisonComputer.compute` で比べる。ディスク側は `TextFileDecoder` で復号し、両側を UTF-8 の文字列として比べる。そのため、保存で起きる符号化の違いは差分に出さず、エンコーディングと BOM の違い（ディスクの形式とエディタの保存の形式）と改行コードの違いを注記（`DiffNote`）に出す。ディスクにファイルがなければ旧側を空にする。ディスク側がバイナリか復号できなければ `.binary`、閾値（Git の差分と同じ）を超えたら `.tooLarge`（「差分を表示」で計算する）、本文が同じなら `.identical` にする。選んだ変更の操作の前提（T46）は作らない（読み取り専用）。世代は `DiffDocument` の口（`beginLoading()`、`deliver(_:generation:)`）をそのまま使う。
+- 計算し直し: 選ばれるたびに計算する。バッファは、このタブが選ばれていない間（エディタのタブで）に変わるので、未計算かどうかだけを見ると古い内容が残るためである。計算し直す間は前の内容のまま。選択中なら、次の契機ですぐに計算し直す: 同じパスの作業ツリーの変化（`workspaceDidChange(_:)`）、エディタの編集（`documentWasEdited(_:)`）、ディスクの内容での読み直し（自動の読み直しと「ディスクの内容を読み込む」）。選ばれていなければ、進行中の計算を止めるだけにする。リポジトリの状態の読み直し（`invalidateDiffs()`）では計算し直さない（Git に依存しない）。
+- エディタのタブとの関係（計画 2 の 8.4 の H8）: エディタのタブを閉じたら、同じパスのディスクとの比較のタブも閉じる（比べる本文がなくなるため）。エディタのタブがないか、テキストの文書でない（読み込み中、自動の読み直しでバイナリになった）ときは `.failed(DiskComparisonError.editorUnavailable)` にする。名前変更・移動では、エディタのタブと同じく付け替える。
+- 衝突が解けたとき: タブは閉じない（利用者が開いたタブを勝手に閉じない）。「自分の変更を保持」では本文もディスクも変わらないので、内容はそのまま。「ディスクの内容を読み込む」では、読み直しの契機で計算し直して「変更なし」になる。
+- 保存（WS-05。計画 2 の 8.4 の H8）: 保存しない。エディタの未保存の変更は復元しない（ED-16 は P1）ので、復元しても比べる意味がないためである。選択中のタブがこれなら、同じパスのエディタのタブを選択中として保存する。
+- 画面: 差分のタブの画面（`DiffTabViewController`。8.2）を使う。比較対象のポップアップの代わりに「エディタ対ディスク」の見出しを出し、未保存の変更のバナー、選んだ変更の操作、次・前のファイルへの移動（「変更」ナビゲータの並びにないため）は出さない。読めなかったときの案内は「ディスク上のファイルかエディタの内容を読めませんでした。」にする。タブのアイコンは差分のタブと同じで、読み上げは「名前、ディスクとの比較」、UI テストの識別子の接頭辞は `editor-disk-comparison-tab:`。
 
 ファイル名の索引とクイックオープン（T20。仕様 NAV-01、NFR-01）:
 
@@ -2638,7 +2671,7 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 - カーソルとスクロールの位置の復元: 文書を読み終えて `attach` した後、ビューに大きさが付いた最初の `viewDidLayout` で、`viewState` の選択（本文の長さに収める）を当て、`firstVisibleLine` の行の矩形（`TextEngineAdapter.lineFragmentRect(forLine:)`）が上端に来るようにスクロールする。当て終わるまでは記録しない（`attach` が選択を先頭に戻す変化で、保存した位置を上書きしないため）。
 - エディタの上のバナー: `DocumentViewController` はエディタの上に縦の `NSStackView`（`bannerStack`）を置き、`EditorBannerView` を積む。バナーは記号（SF Symbols）、本文、操作のボタン（0 個以上）、閉じるボタンからなり、背景は `NSVisualEffectView`（`.headerView`）と下端の区切り線。T11 は改行コードの混在（下記）で使い、T13 は衝突（「自分の変更を保持」「ディスクの内容を読み込む」）と「ディスク上にない」（「保存して作り直す」「タブを閉じる」）を同じ部品で足す。バナーは種類（`EditorBannerKind`）ごとに 1 つまでにする。バナーの積み場所は、エディタの領域より先にサブビューに入れ、アクセシビリティの子の順（VoiceOver が読む順）を見た目の上から下の順に揃える（T24）。
 - 外部変更のバナー（T13。仕様 ED-04）: `document.diskStatus` と `document.autosaveFailure` を購読して出し入れする。どれも注意の体裁（`.warning`）で、状態が続く間は出し続ける（衝突とディスク上にないは閉じるボタンを置かない。決めるまで残す）。種類ごとに 1 つで、上から衝突かディスク上にない、自動保存の失敗、改行コードの混在の順に積む。
-  - 衝突（`.diskConflict`、識別子 `disk-conflict-banner`）: 「このファイルはディスク上で変更されています。エディタには保存していない変更があります。」、ボタンは「自分の変更を保持」「ディスクの内容を読み込む」（「比較する」はフェーズ 2 で足す）。
+  - 衝突（`.diskConflict`、識別子 `disk-conflict-banner`）: 「このファイルはディスク上で変更されています。エディタには保存していない変更があります。」、ボタンは「自分の変更を保持」「ディスクの内容を読み込む」「比較する」（T51。ディスクとの比較のタブを開く。2.5 の「ディスクとの比較のタブ」）。
   - ディスク上にない（`.missingOnDisk`、識別子 `missing-file-banner`）: 「このファイルはディスク上にありません。移動、名前の変更、または削除された可能性があります。」、ボタンは「保存して作り直す」「タブを閉じる」。
   - 自動保存の失敗（`.autosaveFailed`、識別子 `autosave-failure-banner`）: 「“名前”を自動保存できませんでした。」と理由（`ErrorPresenter.content(forSaving:result:)` と同じ理由の文）、ボタンは「保存」（利用者の保存。表せない文字なら確認を出す）。閉じるボタンで消せ、消した失敗（`serial`）は出し直さない。文書に未保存の変更がなくなったら出さない。
   - バナーが新しく出たら、選択中のタブなら VoiceOver に読み上げを求める（`NSAccessibility.post(… .announcementRequested)`。バナーが出たことは画面を見ないと気づけないため）。ボタンの題はそのまま VoiceOver で読まれ、バナーは本文をラベルにしたグループ（T11 と同じ）。
