@@ -15,6 +15,8 @@ enum EditorBannerKind: Hashable, CaseIterable {
     case mixedLineEndings
     /// 差分のタブで、エディタのタブに未保存の変更がある（T43。計画 2 の K8）
     case unsavedChangesInDiff
+    /// 進行中の操作（T49。仕様 GIT-09）。文書には積まず、ウィンドウの中央の領域の上に 1 つだけ出す（`OperationBannerViewController`）
+    case inProgressOperation
 
     /// UI テストでバナーを探すための識別子（NFR-09）
     var accessibilityIdentifier: String {
@@ -24,6 +26,7 @@ enum EditorBannerKind: Hashable, CaseIterable {
         case .autosaveFailed: "autosave-failure-banner"
         case .mixedLineEndings: "line-ending-banner"
         case .unsavedChangesInDiff: "diff-unsaved-banner"
+        case .inProgressOperation: "operation-banner"
         }
     }
 }

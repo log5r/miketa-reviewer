@@ -196,7 +196,7 @@ extension WorkspaceWindowController {
 
     // MARK: - ツールバー
 
-    /// リポジトリの状態とリモート操作を購読して、ツールバーの Git の項目に当てる。購読はウィンドウを閉じるときに止める
+    /// リポジトリの状態とリモート操作を購読して、ツールバーの Git の項目と進行中の操作のバナー（T49）に当てる。購読はウィンドウを閉じるときに止める
     func observeSourceControl() {
         guard sourceControlObservation == nil else { return }
         let session = session
@@ -209,7 +209,7 @@ extension WorkspaceWindowController {
         }
     }
 
-    /// ツールバーの Git の項目を、いまの状態に合わせる
+    /// ツールバーの Git の項目と進行中の操作のバナーを、いまの状態に合わせる
     func updateSourceControlItems() {
         let state = SourceControlToolbarState.make(
             repository: session.isTrusted ? session.repository.state : .restricted,
@@ -217,6 +217,7 @@ extension WorkspaceWindowController {
             isBusy: sourceControlTask != nil
         )
         toolbar.applySourceControl(state)
+        updateOperationBanner()
         if isBranchMenuOpen, let menu = toolbar.branchPopUp?.menu {
             rebuildBranchMenu(menu)
         }

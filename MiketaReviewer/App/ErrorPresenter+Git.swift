@@ -197,6 +197,16 @@ extension ErrorPresenter {
         return gitContent(message: message, error: error)
     }
 
+    /// 進行中の操作の続行・中止・スキップの失敗の文言（T49。GIT-09）。キャンセルなら nil
+    static func content(forOperation operation: InProgressOperation, action: OperationAction, error: any Error) -> Content? {
+        if error is CancellationError { return nil }
+        let message = OperationBannerPresentation.failureTitle(action, operation: operation)
+        if case RemoteOperationError.busy = error {
+            return Content(message: message, informativeText: SourceControlPresentation.reason(.busy))
+        }
+        return gitContent(message: message, error: error)
+    }
+
     /// プッシュ先を決められなかった理由（何もしていない）
     static func pushDestinationReason(_ destination: PushDestination) -> String {
         switch destination {

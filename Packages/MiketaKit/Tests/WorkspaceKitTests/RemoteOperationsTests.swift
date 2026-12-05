@@ -390,6 +390,105 @@ struct RemoteOperationsTests {
         #expect(try await session.remote.validateNewBranchName("topic") == nil)
         await close(session)
     }
+
+    // MARK: - 進行中の操作（T49。仕様 GIT-09）
+
+    private static func conflict(_ path: String) -> StatusEntry {
+        .conflict(Conflict(path: RepoPath(path), kind: .bothModified, stageModes: [], worktreeMode: .regular, stageIDs: []))
+    }
+
+    private static func status(_ operation: InProgressOperation?, conflicts: Int) -> RepositoryStatus {
+        var status = status()
+        status.entries = (0..<conflicts).map { conflict("c\($0).txt") }
+        status.inProgressOperation = operation
+        return status
+    }
+
+    /// 様子は、進行中の操作と、解決していない競合の数。進行中の操作がなければ nil
+    @Test func inProgressOperationStatus() async throws {
+        let session = try await loadedSession(Self.status(.rebase, conflicts: 2))
+        #expect(session.remote.inProgressOperation == InProgressOperationStatus(operation: .rebase, conflictCount: 2))
+
+        await reload(session, to: Self.status(nil, conflicts: 0))
+        #expect(session.remote.inProgressOperation == nil)
+        await close(session)
+    }
+
+    /// 読み込み済みでない、進行中の操作がないときは、どの指示も出せない
+    @Test func controlNeedsOperationInProgress() async throws {
+        let unloaded = WorkspaceSession(rootURL: root, host: host, clock: clock, makeTextDocument: FakeTextDocumentFactory().make)
+        for action in OperationAction.allCases {
+            #expect(unloaded.remote.blocker(for: action) == .unavailable)
+        }
+        await close(unloaded)
+
+        let session = try await loadedSession(Self.status(nil, conflicts: 0))
+        for action in OperationAction.allCases {
+            #expect(session.remote.blocker(for: action) == .unavailable)
+            await #expect(throws: RepositoryError.self) { try await session.remote.control(action) }
+        }
+        #expect(client.writes.isEmpty)
+        await close(session)
+    }
+
+    /// 競合が残っていると続行できない（中止とスキップはできる）。マージは中止だけ（続行はコミットで行う。K12）
+    @Test func controlBlockers() async throws {
+        let session = try await loadedSession(Self.status(.rebase, conflicts: 1))
+        let remote = session.remote
+        #expect(remote.blocker(for: .continue) == .unresolvedConflicts)
+        #expect(remote.blocker(for: .abort) == nil)
+        #expect(remote.blocker(for: .skip) == nil)
+
+        await reload(session, to: Self.status(.cherryPick, conflicts: 0))
+        #expect(remote.blocker(for: .continue) == nil)
+
+        await reload(session, to: Self.status(.merge, conflicts: 0))
+        #expect(remote.blocker(for: .continue) == .unavailable)
+        #expect(remote.blocker(for: .skip) == .unavailable)
+        #expect(remote.blocker(for: .abort) == nil)
+        await close(session)
+    }
+
+    /// 指示は、いまの進行中の操作に渡す。競合で続行できないときは git を呼ばない
+    @Test func controlPassesCurrentOperation() async throws {
+        let session = try await loadedSession(Self.status(.revert, conflicts: 1))
+        await #expect(throws: RepositoryError.self) { try await session.remote.control(.continue) }
+        #expect(client.writes.isEmpty)
+
+        #expect(try await session.remote.control(.skip) == .finished)
+        await reload(session, to: Self.status(.merge, conflicts: 1))
+        try await session.remote.control(.abort)
+        #expect(client.writes == [.control(.revert, .skip), .control(.merge, .abort)])
+        #expect(session.remote.activity == .idle)
+        await close(session)
+    }
+
+    /// 続行・中止・スキップの最中は、コミットとほかのコマンドと、次の指示を実行できない
+    @Test func controlBlocksCommitAndOtherCommands() async throws {
+        let session = try await loadedSession(Self.status(.rebase, conflicts: 0))
+        let remote = session.remote
+        let composer = CommitComposer(repository: session.repository, remote: remote)
+        composer.subject = "Fix"
+
+        client.holdWrites()
+        let task = Task { try await remote.control(.continue) }
+        await client.waitForWrites(1)
+        #expect(remote.activity == .controllingOperation(.continue))
+        for command in SourceControlCommand.allCases {
+            #expect(remote.blocker(for: command) == .busy)
+        }
+        for action in OperationAction.allCases {
+            #expect(remote.blocker(for: action) == .busy)
+        }
+        await #expect(throws: RemoteOperationError.busy) { try await remote.control(.abort) }
+        #expect(composer.blocker == .unavailable)
+
+        client.releaseWrites()
+        _ = try await task.value
+        #expect(remote.activity == .idle)
+        #expect(client.writes == [.control(.rebase, .continue)])
+        await close(session)
+    }
 }
 
 /// ブランチピッカーの中身（T48。仕様 GIT-05）

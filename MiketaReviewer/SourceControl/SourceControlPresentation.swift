@@ -268,7 +268,7 @@ nonisolated enum SourceControlPresentation {
         let text = switch operation {
         case .rebase:
             String(
-                localized: "Git is rebasing your branch. Resolve the conflicts in the Changes navigator and stage the files, then continue the rebase in Terminal with “git rebase --continue”.",
+                localized: "Git is rebasing your branch. Resolve the conflicts in the Changes navigator and stage the files, then click Continue in the banner at the top of the window.",
                 comment: "Explanation when a pull stopped in a rebase with conflicts"
             )
         default:

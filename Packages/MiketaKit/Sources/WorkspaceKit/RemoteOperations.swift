@@ -85,11 +85,41 @@ public struct RemotePrompts: Sendable {
     }
 }
 
+/// 進行中の操作（マージ、リベース、チェリーピック、revert）の様子（T49。設計 2.3 の「進行中の操作のバナー」。仕様 GIT-09）
+public struct InProgressOperationStatus: Sendable, Hashable {
+    public var operation: InProgressOperation
+    /// 解決していない競合のファイルの数
+    public var conflictCount: Int
+
+    public init(operation: InProgressOperation, conflictCount: Int) {
+        self.operation = operation
+        self.conflictCount = conflictCount
+    }
+
+    /// 状態から作る。進行中の操作がなければ nil
+    public init?(_ status: RepositoryStatus) {
+        guard let operation = status.inProgressOperation else { return nil }
+        self.operation = operation
+        conflictCount = status.entries.count(where: { if case .conflict = $0 { true } else { false } })
+    }
+}
+
+/// 進行中の操作を続行・中止・スキップできない理由（T49）
+public enum OperationControlBlocker: Sendable, Hashable {
+    /// 読み込み済みでない、進行中の操作がない、その操作では使えない指示（マージの続行はコミットで行う。K12）
+    case unavailable
+    /// ほかの Git の操作（リモート操作、ブランチの切り替え、続行・中止・スキップ）の最中
+    case busy
+    /// 解決していない競合が残っている（続行だけ。git が断るため）
+    case unresolvedConflicts
+}
+
 /// fetch・pull・push とブランチの切り替え・作成のモデル（T48。設計 2.3 の「ブランチピッカーとリモート操作」。
 /// 仕様 GIT-05、GIT-06、GIT-07、GIT-08、計画 2 の K11）。
+/// 進行中の操作の続行・中止・スキップ（T49。仕様 GIT-09）も、ほかの操作と重ならないようにこのモデルを通す。
 ///
-/// `WorkspaceSession` が `remote` として持つ。ツールバー、「ソース管理」のメニュー、コミットしてプッシュは、どれもこのモデルを通す。
-/// 同時に走るリモート操作は高々 1 つ
+/// `WorkspaceSession` が `remote` として持つ。ツールバー、「ソース管理」のメニュー、コミットしてプッシュ、進行中の操作のバナーは、
+/// どれもこのモデルを通す。同時に走るリモート操作は高々 1 つ
 @MainActor
 @Observable
 public final class RemoteOperations {
@@ -100,6 +130,8 @@ public final class RemoteOperations {
         case running(RemoteOperationKind, RemoteProgress?)
         /// ブランチの切り替えか作成の最中。コミットとほかの操作を不可にする（コミットが切り替えの後ろに並ばないように）
         case changingBranch
+        /// 進行中の操作の続行・中止・スキップの最中（T49）。コミットとほかの操作を不可にする
+        case controllingOperation(OperationAction)
     }
 
     public private(set) var activity: Activity = .idle
@@ -354,6 +386,39 @@ public final class RemoteOperations {
         defer { activity = .idle }
         try await repository.createBranch(name, switchingTo: true)
         await refreshRefs()
+    }
+
+    // MARK: - 進行中の操作（T49。仕様 GIT-09）
+
+    /// 進行中の操作の様子。読み込み済みでないか、進行中の操作がなければ nil
+    public var inProgressOperation: InProgressOperationStatus? {
+        status.flatMap(InProgressOperationStatus.init)
+    }
+
+    /// 進行中の操作に `action` を指示できない理由。nil なら `control(_:)` を呼べる。
+    /// マージの続行は、コミットの入力欄からコミットして行うので（K12）、ここでは `.unavailable` になる
+    public func blocker(for action: OperationAction) -> OperationControlBlocker? {
+        guard let operation = inProgressOperation, operation.operation.supportedActions.contains(action) else { return .unavailable }
+        guard activity == .idle else { return .busy }
+        if action == .continue, operation.conflictCount > 0 { return .unresolvedConflicts }
+        return nil
+    }
+
+    /// 進行中の操作を続行・中止・スキップする。終わったら状態を読み直す（`RepositoryModel.control`）。
+    /// 最中は `activity` を `.controllingOperation` にし、コミットとほかの操作を不可にする
+    /// - Throws: `blocker(for:)` が nil でなければ、最中なら `RemoteOperationError.busy`、それ以外は `RepositoryError.notAvailable`。
+    ///   git の失敗（解決していない競合など）は `GitError` をそのまま投げる
+    @discardableResult
+    public func control(_ action: OperationAction) async throws -> OperationOutcome {
+        switch blocker(for: action) {
+        case nil: break
+        case .busy: throw RemoteOperationError.busy
+        case .unavailable, .unresolvedConflicts: throw RepositoryError.notAvailable
+        }
+        guard let operation = inProgressOperation?.operation else { throw RepositoryError.notAvailable }
+        activity = .controllingOperation(action)
+        defer { activity = .idle }
+        return try await repository.control(operation, action)
     }
 
     /// 新しいブランチの名前を確かめる。nil なら作れる

@@ -818,6 +818,8 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             validateSourceControlItem(menuItem)
         case #selector(cancelRemoteOperation(_:)):
             canCancelRemoteOperation
+        case #selector(continueInProgressOperation(_:)), #selector(skipInProgressOperation(_:)), #selector(abortInProgressOperation(_:)):
+            validateOperationItem(menuItem)
         case #selector(showFileNavigator(_:)):
             checkNavigatorItem(menuItem, .files)
         case #selector(showChangesNavigator(_:)):

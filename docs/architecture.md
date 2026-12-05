@@ -391,15 +391,42 @@ public struct BranchMenu: Sendable, Equatable {                // ピッカー�
   - ブランチピッカーは、プルダウンの `NSPopUpButton`（ベゼルは `.toolbar`）を view に持つ `NSToolbarItem`。見出しの項目は SF Symbols の `arrow.triangle.branch` と現在のブランチ名（detached は短いハッシュ）。メニューは開くたびに `BranchMenu` から作り直し（`NSMenuDelegate.menuNeedsUpdate(_:)`）、開いたときに `refreshRefs()` を始める。末尾に区切りと「新しいブランチ…」を置く。現在のブランチの項目を選んでも何もしない。
   - フェッチ（`arrow.triangle.2.circlepath`）、プル（`arrow.down`）、プッシュ（`arrow.up`）はボタンの項目で、プルには behind の数、プッシュには ahead の数を文字で添える（0 なら添えない。上流がない、消えたときも添えない）。読み上げのラベルは「プル、取り込んでいないコミット 2 件」のように数を含める（NFR-09）。有効・無効とヘルプタグは `blocker(for:)` に従い、ボタンのビューに当てる（ビューの項目は AppKit が自動で検証しないため、モデルを `Observations` で購読して当てる）。ツールバーからあふれたときのメニューの項目は、メニューと同じセレクタを送る。
   - 進捗の項目は、リモート操作の最中だけ出す。回る印、段階と割合の文字（「プッシュ中: Writing objects 45%」）、中止のボタン（`xmark.circle.fill`。`cancelRemoteOperation(_:)`）からなる。コミットの入力欄の進捗（T47）は残す（入力欄の近くで結果を見られるようにする）。
-- 「ソース管理」のメニューに、「フェッチ」「プル」「プッシュ」（代替の項目 ⌥ が「強制プッシュ…」）、区切り、「新しいブランチ…」を足す。並びは「コミット…」、区切り、「ステージ」「アンステージ」「変更を破棄…」、区切り、「フェッチ」「プル」「プッシュ」、区切り、「新しいブランチ…」、区切り、「Git リポジトリを作成」。キー等価は付けない（Xcode の Integrate のメニューにも既定のキーがなく、G21 と同じ扱い）。受け手はワークスペースのウィンドウ（`fetchFromRemote(_:)`、`pullFromRemote(_:)`、`pushToRemote(_:)`、`forcePushToRemote(_:)`、`createNewBranch(_:)`、`switchToBranch(_:)`、`cancelRemoteOperation(_:)`）で、有効・無効は `blocker(for:)` に従う。
+- 「ソース管理」のメニューに、「フェッチ」「プル」「プッシュ」（代替の項目 ⌥ が「強制プッシュ…」）、区切り、「新しいブランチ…」を足す。並びは「コミット…」、区切り、「ステージ」「アンステージ」「変更を破棄…」、区切り、「フェッチ」「プル」「プッシュ」、区切り、「新しいブランチ…」、区切り、「Git リポジトリを作成」（T49 で「新しいブランチ…」の後に、進行中の操作の 3 つの項目と区切りを足した。下の「進行中の操作のバナー」）。キー等価は付けない（Xcode の Integrate のメニューにも既定のキーがなく、G21 と同じ扱い）。受け手はワークスペースのウィンドウ（`fetchFromRemote(_:)`、`pullFromRemote(_:)`、`pushToRemote(_:)`、`forcePushToRemote(_:)`、`createNewBranch(_:)`、`switchToBranch(_:)`、`cancelRemoteOperation(_:)`）で、有効・無効は `blocker(for:)` に従う。
 - シート（`SourceControlAlert`。どれもウィンドウのシートの `NSAlert`）:
   - 新しいブランチ: 名前の欄（`NSTextField`）を付けたもの。「作成」（既定）と「キャンセル」。名前が正しくなければ、シートを閉じずに理由を欄の下に出す（空のときは「作成」を無効にする）。
   - 強制プッシュの確認: 題に相手（「“main” を “origin” に強制プッシュしますか?」）、説明に、手元にないリモートのコミットが失われること、最後にフェッチした後にリモートが変わっていれば断られること（force-with-lease）を書く。「キャンセル」が既定（Return）で、「強制プッシュ」は破壊的な操作のボタン（既定にしない）。
   - 拒否の知らせ: 題「プッシュが拒否されました」、説明に原因（リモートに手元にないコミットがある）と対処（プルしてからもう一度プッシュする）、「詳細を表示」（9 章）。ボタンは「OK」（既定）と「強制プッシュ…」。「強制プッシュ…」を選ぶと、上の確認を出す。
   - リモートを選ぶシート（T47 の `CommitAlert` から移す）。
-- 失敗の知らせ（9 章）: 題は操作ごと（「フェッチできませんでした」「プルできませんでした」「プッシュできませんでした」「ブランチを切り替えられませんでした」「ブランチを作成できませんでした」）。認証の失敗（GIT-07）は、原因と対処を説明に書く。HTTPS は、このアプリはパスワードを尋ねないこと、ターミナルで一度フェッチして credential helper にキーチェーンへ保存させるか、トークンを使うこと。SSH の鍵は、`ssh-add --apple-use-keychain` で ssh-agent に入れ、公開鍵をリモートに登録すること。ホスト鍵は、ターミナルで一度接続して鍵を確かめること。pull が競合で止まったときは、失敗でなく知らせ（題「プルの途中で競合が起きました」）を出す（続行と中止のバナーは T49）。成功したときは何も出さない。
+- 失敗の知らせ（9 章）: 題は操作ごと（「フェッチできませんでした」「プルできませんでした」「プッシュできませんでした」「ブランチを切り替えられませんでした」「ブランチを作成できませんでした」）。認証の失敗（GIT-07）は、原因と対処を説明に書く。HTTPS は、このアプリはパスワードを尋ねないこと、ターミナルで一度フェッチして credential helper にキーチェーンへ保存させるか、トークンを使うこと。SSH の鍵は、`ssh-add --apple-use-keychain` で ssh-agent に入れ、公開鍵をリモートに登録すること。ホスト鍵は、ターミナルで一度接続して鍵を確かめること。pull が競合で止まったときは、失敗でなく知らせ（題「プルの途中で競合が起きました」）を出す（続行と中止は T49 のバナーから行う）。成功したときは何も出さない。
 - コミットしてプッシュ（T47）は、プッシュ先の決定（`pushRequest(prompts:)`）とプッシュ（`push(_:force:prompts:onProgress:)`）をこのモデルに任せる。拒否の知らせと強制プッシュも同じ流れになる。プッシュの最中はツールバーにも進捗が出て、ツールバーの中止のボタンでも止められる（コミットは残る）。
 - 読み上げ（NFR-09）: ツールバーの項目の読み上げのラベルは、AppKit が項目の名前（`NSToolbarItem.label`。「ブランチ」「プッシュ」など）で置き換え、ビューに付けたラベルは使われない（実機、macOS 27.0.1。UI テストで判明）。そのため、ブランチ名と数は値にする。ブランチピッカーの値は現在のブランチ名（detached は「detached HEAD、aaaaaaa」）、プルとプッシュの値は数（「送っていないコミット 2 件」。0 や上流がないときは値なし）。VoiceOver は「プッシュ、送っていないコミット 2 件、ボタン」のように読む。メニューの現在のブランチは印（`state = .on`）で示す。進捗の項目は段階を値にする。
+
+進行中の操作のバナー（T49。仕様 GIT-09、NFR-06、NFR-08、NFR-09。計画 2 の 8.1 の K7、K12、8.4 の H2、H7）:
+
+- 置き場所: 中央の領域の分割項目の上端の付属（`NSSplitViewItem.addTopAlignedAccessoryViewController(_:)` に `NSSplitViewItemAccessoryViewController` の `OperationBannerViewController` を渡す。macOS 26 の標準の部品）にする。ツールバーのすぐ下、タブバーの上に出るので、タブバーの下に文書ごとに積む文書のバナー（T13。8.1）と位置で見分けられ、どのタブを選んでいても、タブがなくても見える。付属の高さは中央の領域の安全な範囲から除かれ、タブバー（安全な範囲の上端に置く）がその下に下がる。進行中の操作がなければ付属を `isHidden` で畳む（高さ 0）。中身は文書のバナーと同じ `EditorBannerView`（種類 `.inProgressOperation`、閉じるボタンなし）で、競合が残っていれば注意（`.warning`）、なければ知らせ（`.information`）の記号にする。付属の標準の余白（`automaticallyAppliesContentInsets`）は切る（バナーが余白と背景を持つ）。
+- 中身（`OperationBannerContent.make`）は、`RemoteOperations.inProgressOperation`（状態の進行中の操作と、解決していない競合のファイルの数）から作る値で、変わったときだけバナーを作り直す。本文は操作の種類（「リベースの途中です。」）と、競合が残っていれば数と次にすること、なければ次にすること。本文が変わったら（出したとき、競合を解いたとき、続行で次のコミットで止まったときなど）VoiceOver に知らせる（`announcementRequested`）。
+- ボタンは並べる順に、リベース、チェリーピック、revert では「続行」「スキップ」「中止…」、マージでは「マージをコミット…」「中止…」（`InProgressOperation.supportedActions` に従う。計画 2 の 8.4 の H7）。マージの続行はコミットで行う（K12）ので、「マージをコミット…」は「ソース管理」の「コミット…」と同じく、「変更」ナビゲータを出して件名の欄にフォーカスを移す（欄にはマージのメッセージが入っている。T47）。
+- 可否（`RemoteOperations.blocker(for: OperationAction)`。nil なら実行できる）: 読み込み済みでない、進行中の操作がない、その操作で使えない指示（マージの続行とスキップ）は `.unavailable`。リモート操作、ブランチの切り替え・作成、続行・中止・スキップの最中は `.busy`。続行は、解決していない競合があれば `.unresolvedConflicts`（git が断るため）。中止とスキップは競合があってもできる。ウィンドウがほかのブランチ・リモートの操作を進めている（シートの途中を含む。`sourceControlTask`）ときも `.busy` にする。「マージをコミット…」は、競合がなく、コミットの入力欄を出せて（信頼済みで読み込み済み）、ほかの操作の最中でないときだけ押せる。押せないボタンには理由をヘルプタグに出す。
+- 実行（`RemoteOperations.control(_:)`）: いまの進行中の操作に指示を渡し（`RepositoryModel.control`。終わったら状態を読み直す）、最中は `activity` を `.controllingOperation(指示)` にする。`activity` が `.idle` でない間はほかのリモート操作、ブランチの切り替え・作成、コミット（`CommitComposer.blocker` が `.unavailable`）ができないので、続行の後ろにコミットが並ぶことはない。ウィンドウはこれを `sourceControlTask` で実行し、失敗は題を操作と指示ごと（「リベースを続行できませんでした」など）にしたシートで知らせ、git の出力を「詳細を表示」で確かめられるようにする（9 章）。続行やスキップが次のコミットで競合して止まった（`.stopped`）ときは知らせを出さず、バナーの本文が新しい競合の数に変わる。
+- 中止の確認（NFR-06）: ウィンドウのシートの `NSAlert`。題は「リベースを中止しますか？」のように操作ごと、説明に、ブランチとファイルが操作を始める前の状態に戻ること、競合の解決など途中の変更が失われて元に戻せないこと（中止の前にスナップショットを記録しない。計画 2 の 8.4 の H2）を書く。「キャンセル」が既定（Return）で、「中止」は破壊的な操作のボタン（既定にしない）。確認は設定（SET-05）によらず出す（K7 で切れるのは変更の破棄の確認だけ）。続行とスキップは確かめない（計画 2 の T49）。
+- 「ソース管理」のメニューに、「新しいブランチ…」の後の区切りに挟んで、続行、スキップ、中止… の 3 つを足す。並びは「コミット…」、区切り、「ステージ」「アンステージ」「変更を破棄…」、区切り、「フェッチ」「プル」「プッシュ」、区切り、「新しいブランチ…」、区切り、続行、スキップ、中止…、区切り、「Git リポジトリを作成」。受け手はワークスペースのウィンドウ（`continueInProgressOperation(_:)`、`skipInProgressOperation(_:)`、`abortInProgressOperation(_:)`）で、バナーのボタンと同じ処理を通る。名前は検証のときにいまの操作に合わせる（「リベースを続行」「このコミットをスキップ」「リベースを中止…」。マージの続行は「マージをコミット…」。操作がなければ「操作を続行」「操作を中止…」で無効）。有効・無効とヘルプタグはバナーのボタンと同じ。キー等価は付けない（G21 と同じ扱い）。
+- pull が競合で止まったときの知らせ（T48）の説明は、リベースではバナーの「続行」を案内する（ターミナルでの続行の案内をやめた）。
+- 読み上げ（NFR-09）: バナーは文書のバナーと同じく 1 つのグループとして本文を読み、ボタンを順にたどる。ボタンは見えている名前で読まれる。
+
+```swift
+public struct InProgressOperationStatus: Sendable, Hashable {   // WorkspaceKit
+    public var operation: InProgressOperation
+    public var conflictCount: Int                              // 解決していない競合のファイルの数
+    public init?(_ status: RepositoryStatus)                   // 進行中の操作がなければ nil
+}
+public enum OperationControlBlocker: Sendable, Hashable { case unavailable, busy, unresolvedConflicts }
+extension RemoteOperations {
+    // Activity に case controllingOperation(OperationAction) を足す
+    public var inProgressOperation: InProgressOperationStatus? { get }
+    public func blocker(for action: OperationAction) -> OperationControlBlocker?
+    public func control(_ action: OperationAction) async throws -> OperationOutcome   // 不可なら busy か RepositoryError.notAvailable
+}
+```
 
 設定ウィンドウの組み立て（T21。仕様 SET-01〜SET-03、ED-08、NFR-08。アプリターゲットの `MiketaReviewer/Settings/`）:
 

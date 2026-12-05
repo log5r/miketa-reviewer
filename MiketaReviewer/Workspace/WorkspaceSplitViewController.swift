@@ -4,6 +4,7 @@ import WorkspaceKit
 /// ワークスペースのウィンドウの領域の分割（仕様 3.1、設計書 2.3）。
 ///
 /// 左から、ナビゲータ（標準のサイドバーの分割項目）、中央の領域、インスペクタ（標準のインスペクタの分割項目）の順に並べる。
+/// 中央の領域の上端には、進行中の操作のバナーを付属として置く（T49）。
 /// 表示と非表示の切り替えは、`NSSplitViewController` の標準のアクション `toggleSidebar(_:)` と `toggleInspector(_:)` に任せる。
 /// メニューとツールバーの項目はどちらも target を nil にしてこれらのセレクタを送る（設計書 2.1）。
 /// 有効・無効と項目の名前（表示／非表示）は、`NSSplitViewController` の標準の検証が決める。
@@ -25,6 +26,8 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     let editorAreaItem: NSSplitViewItem
     /// インスペクタの分割項目。インスペクタを持たないときは nil
     let inspectorItem: NSSplitViewItem?
+    /// 進行中の操作のバナー（T49）。中央の領域の上端の付属。操作がなければ畳む
+    let operationBanner = OperationBannerViewController()
 
     /// - Parameter inspector: インスペクタの中身。nil ならインスペクタの分割項目を作らない
     init(navigator: NavigatorViewController, editorArea: EditorAreaViewController, inspector: NSViewController? = nil) {
@@ -34,6 +37,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         navigatorItem = NSSplitViewItem(sidebarWithViewController: navigator)
         editorAreaItem = NSSplitViewItem(viewController: editorArea)
         editorAreaItem.minimumThickness = Self.editorAreaMinimumThickness
+        editorAreaItem.addTopAlignedAccessoryViewController(operationBanner)
         inspectorItem = inspector.map { NSSplitViewItem(inspectorWithViewController: $0) }
         super.init(nibName: nil, bundle: nil)
         addSplitViewItem(navigatorItem)

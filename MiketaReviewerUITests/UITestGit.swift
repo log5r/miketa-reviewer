@@ -21,9 +21,12 @@ enum UITestGit {
         return URL(filePath: path)
     }()
 
-    /// `arguments` を `folder` で実行し、標準出力を返す。終了コードが 0 でなければ失敗にする
+    /// `arguments` を `folder` で実行し、標準出力を返す。`expectingSuccess` なら、終了コードが 0 でなければ失敗にする
+    /// （競合するマージのように、0 以外で終わるのが期待どおりのときは false を渡す）
     @discardableResult
-    static func run(_ arguments: [String], in folder: URL, file: StaticString = #filePath, line: UInt = #line) throws -> String {
+    static func run(
+        _ arguments: [String], in folder: URL, expectingSuccess: Bool = true, file: StaticString = #filePath, line: UInt = #line
+    ) throws -> String {
         let process = Process()
         process.executableURL = executableURL
         process.arguments = arguments
@@ -42,6 +45,7 @@ enum UITestGit {
         let data = output.fileHandleForReading.readDataToEndOfFile()
         let errorData = errorOutput.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        guard expectingSuccess else { return String(decoding: data, as: UTF8.self) }
         XCTAssertEqual(
             process.terminationStatus, 0,
             "git \(arguments.joined(separator: " ")) failed: \(String(decoding: errorData, as: UTF8.self))",
