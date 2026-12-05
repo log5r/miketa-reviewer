@@ -149,6 +149,12 @@ final class AgentPanelTests {
         #expect(Self.state(failure: "boom").banner == .failure("boom"))
     }
 
+    /// 送れなかった本文は入力欄に戻す。送っている間に書いた下書きは消さず、空行を挟んで後に続ける
+    @Test func failedMessageIsRestoredBeforeTheNewDraft() {
+        #expect(AgentPanelViewController.restoredDraft(failed: "Fix it", current: "") == "Fix it")
+        #expect(AgentPanelViewController.restoredDraft(failed: "Fix it", current: "Next") == "Fix it\n\nNext")
+    }
+
     // MARK: - 会話の行
 
     private func makePanel() -> AgentPanelViewController {
@@ -280,6 +286,26 @@ final class AgentPanelTests {
         await AgentTestSupport.settle()
         await controller.closeAgentArea()?.value
         #expect(session.isClosed)
+    }
+
+    /// CLI を探している間に新しいセッションのコマンドを取り消したら（ウィンドウを閉じたら）、探し終えても始めない
+    @Test func cancellingTheNewSessionCommandDuringDetectionDoesNotStart() async throws {
+        defer { closeAll() }
+        let provider = FakeProvider()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        provider.beforeDetect.withLock { $0 = { for await _ in released { return } } }
+        let controller = try makeWindowController(provider: provider)
+        await controller.prepare()
+        #expect(controller.agentPanel.model.detection == .detecting)
+
+        controller.startNewAgentSession(nil)
+        let command = try #require(controller.agentCommandTask)
+        command.cancel()
+        release.yield()
+        await command.value
+        await controller.agentPanel.model.waitForDetection()
+        #expect(provider.lastSession == nil)
+        #expect(controller.agentArea?.session == nil)
     }
 
     /// インスペクタを畳んでいる間は CLI を探さない（ウィンドウを開くたびに CLI を起動しない）。開いたら探す

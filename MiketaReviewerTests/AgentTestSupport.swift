@@ -57,6 +57,8 @@ enum AgentTestSupport {
         let detection: Mutex<AgentDetection>
         let sessions = Mutex<[FakeSession]>([])
         let detectCount = Mutex(0)
+        /// 探す前に呼ぶ（探している間の操作を試すために待たせる）
+        let beforeDetect = Mutex<(@Sendable () async -> Void)?>(nil)
 
         init(detection: AgentDetection = FakeProvider.usable) {
             self.detection = Mutex(detection)
@@ -71,6 +73,9 @@ enum AgentTestSupport {
 
         func detect() async -> AgentDetection {
             detectCount.withLock { $0 += 1 }
+            if let hook = beforeDetect.withLock({ $0 }) {
+                await hook()
+            }
             return detection.withLock { $0 }
         }
 

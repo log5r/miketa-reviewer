@@ -91,6 +91,8 @@ extension WorkspaceWindowController {
         agentCommandTask = Task { [weak self] in
             model.detectIfNeeded()
             await model.waitForDetection()
+            // 探している間にウィンドウを閉じたら（Task を取り消したら）、閉じた後にセッションを始めない
+            guard !Task.isCancelled else { return }
             await model.startNewSession()
             self?.agentPanel.focusInput()
         }

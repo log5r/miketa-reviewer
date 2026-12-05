@@ -473,11 +473,17 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         inputView.needsDisplay = true
         sendTask = Task { [weak self] in
             guard let self else { return }
-            if !(await self.model.send(text)), self.inputView.string.isEmpty {
-                // 送れなかったら本文を戻す
-                self.inputView.string = text
+            if !(await self.model.send(text)) {
+                // 送れなかったら本文を戻す。送っている間に書いた下書きは消さず、その前に置く
+                self.inputView.string = Self.restoredDraft(failed: text, current: self.inputView.string)
+                self.inputView.needsDisplay = true
             }
         }
+    }
+
+    /// 送れなかった本文を戻した後の入力欄の本文。今の下書きがあれば、送れなかった本文の後に空行を挟んで続ける
+    static func restoredDraft(failed: String, current: String) -> String {
+        current.isEmpty ? failed : failed + "\n\n" + current
     }
 
     /// 動いている送信（テストで終わりを待つ）
