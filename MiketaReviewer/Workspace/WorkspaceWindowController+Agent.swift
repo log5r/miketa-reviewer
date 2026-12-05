@@ -2,18 +2,14 @@ import AgentKit
 import AppKit
 import WorkspaceKit
 
-/// ターンの終わりと権限要求の通知の受け手（設計書 6.4）。通知センターとツールバーへの知らせは T74 で足す
-final class AgentTurnNotifier: TurnNotifying {
-    func turnDidEnd(_ summary: TurnSummary) {}
-    func permissionRequested(_ request: PermissionRequest) {}
-}
-
 /// エージェントの領域とインスペクタの対話パネル（T64。仕様 4.6、AG-01、WS-05、WS-07。設計書 2.2、2.3）
 extension WorkspaceWindowController {
     /// ウィンドウのエージェントの領域を作る。ホストがエージェントを持たなければ nil
-    static func makeAgentArea(session: WorkspaceSession, hosting: (any AgentHosting)?, stateDirectory: URL) -> AgentArea? {
+    /// - Parameter notifier: ターンの終わりと権限要求の通知の受け手（T74）
+    static func makeAgentArea(
+        session: WorkspaceSession, hosting: (any AgentHosting)?, stateDirectory: URL, notifier: AgentTurnNotifier
+    ) -> AgentArea? {
         guard let hosting else { return nil }
-        let notifier = AgentTurnNotifier()
         return AgentArea(environment: AgentAreaEnvironment(
             hosting: hosting,
             isTrusted: { session.isTrusted },
@@ -238,6 +234,32 @@ extension WorkspaceWindowController {
             return mentions.reference(for: path, lines: AgentSelectionLines.lines(ofNewSideOf: rows))
         }
         return nil
+    }
+
+    // MARK: - ツールバーの項目（T74）
+
+    /// ツールバーのエージェントの項目に、パネルの状態を当て続ける。購読はウィンドウを閉じるときに止める
+    func observeAgentToolbarStatus() {
+        guard agentToolbarObservation == nil else { return }
+        let model = agentPanel.model
+        let toolbar = toolbar
+        agentToolbarObservation = Task {
+            for await status in Observations({
+                AgentToolbarStatus.make(
+                    state: model.state, hasSession: model.area?.session != nil,
+                    hasPendingPermission: model.pendingPermissionRequest != nil
+                )
+            }) {
+                toolbar.applyAgentStatus(status)
+            }
+        }
+    }
+
+    /// ツールバーのエージェントの項目を押した。インスペクタを出し、入力欄にフォーカスを移す
+    @objc func showAgentPanelFromToolbar(_ sender: Any?) {
+        showAgentPanel()
+        updateAgentDetection()
+        agentPanel.focusInput()
     }
 
     /// インスペクタを畳んでいれば開く

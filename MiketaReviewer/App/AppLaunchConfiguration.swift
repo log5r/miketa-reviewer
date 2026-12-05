@@ -34,6 +34,15 @@ struct AppLaunchConfiguration {
         isUnitTestHost ? [] : debugOptions.foldersToOpen
     }
 
+    /// エージェントの通知の口（T74。設計書 2.2）。ユニットテストのホストと、状態の保存先を差し替えた起動（UI テスト）は
+    /// 通知センターを使わない（許可のダイアログを出さない）
+    func makeNotificationPoster() -> any AgentNotificationPosting {
+        if isUnitTestHost || debugOptions.stateDirectory != nil {
+            return DisabledNotificationPoster()
+        }
+        return UserNotificationPoster()
+    }
+
     /// 設定の保存先。
     ///
     /// - テストのホスト: 一時ディレクトリの使い捨てのファイル
