@@ -27,14 +27,24 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
     /// クエリの結果を何件ごとにキャンセルを確かめるか
     static let matchesPerCancellationCheck = 512
 
-    public init() {}
+    /// キャンセルを確かめる直前に呼ぶ（テスト用。処理が途中まで進んでからキャンセルするため）
+    let cancellationCheckpoint: (@Sendable () -> Void)?
+
+    public init() {
+        cancellationCheckpoint = nil
+    }
+
+    /// `cancellationCheckpoint` は、パースの区切りごとと、クエリの結果を一定の件数ごとにキャンセルを確かめる直前に呼ぶ
+    init(cancellationCheckpoint: @escaping @Sendable () -> Void) {
+        self.cancellationCheckpoint = cancellationCheckpoint
+    }
 
     @concurrent public func parse(_ text: String, language: LanguageID) async throws -> SyntaxTree {
         let loaded = try LanguageRegistry.load(language)
         try Task.checkCancellation()
         let units = Array(text.utf16)
         let newlines = NewlineIndex(units: units)
-        let tree = try Self.runParser(loaded, units: units, oldTree: nil)
+        let tree = try Self.runParser(loaded, units: units, oldTree: nil, checkpoint: cancellationCheckpoint)
         return SyntaxTree(
             language: language, text: text, utf16Length: units.count, tree: tree, newlines: newlines,
             changedRanges: units.isEmpty ? [] : [0..<units.count]
@@ -67,7 +77,7 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
         guard let editedTree = try tree.workingCopy().edit(inputEdit) else {
             throw SyntaxError.grammarUnavailable(tree.language)
         }
-        let newTree = try Self.runParser(loaded, units: units, oldTree: editedTree)
+        let newTree = try Self.runParser(loaded, units: units, oldTree: editedTree, checkpoint: cancellationCheckpoint)
         return SyntaxTree(
             language: tree.language, text: newText, utf16Length: units.count, tree: newTree, newlines: newlines,
             changedRanges: Self.changedRanges(from: editedTree, to: newTree, length: units.count)
@@ -87,7 +97,10 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
         var matchCount = 0
         while let match = cursor.next() {
             matchCount += 1
-            if matchCount % Self.matchesPerCancellationCheck == 0 { try Task.checkCancellation() }
+            if matchCount % Self.matchesPerCancellationCheck == 0 {
+                cancellationCheckpoint?()
+                try Task.checkCancellation()
+            }
             if !match.predicates.isEmpty, !match.allowed(in: context) { continue }
             for capture in match.captures {
                 guard capture.index < loaded.captureKinds.count,
@@ -130,8 +143,10 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
     // MARK: - パーサ
 
     /// `units`（UTF-16）をパースする。`oldTree` は編集を反映済みの前の木（増分パース）。
+    /// `checkpoint` は区切りごとにキャンセルを確かめる直前に呼ぶ（テスト用）。
     private static func runParser(
-        _ loaded: LanguageRegistry.LoadedLanguage, units: [UInt16], oldTree: Tree?
+        _ loaded: LanguageRegistry.LoadedLanguage, units: [UInt16], oldTree: Tree?,
+        checkpoint: (@Sendable () -> Void)?
     ) throws -> Tree {
         let parser = Parser()
         do {
@@ -148,6 +163,7 @@ public struct SyntaxHighlighter: SyntaxHighlighting {
         }
         // タイムアウトで止まったら（nil）、同じ引数で呼ぶと続きから再開する
         while true {
+            checkpoint?()
             if Task.isCancelled {
                 parser.reset()
                 throw CancellationError()

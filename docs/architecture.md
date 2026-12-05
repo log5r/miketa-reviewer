@@ -3111,7 +3111,7 @@ public enum SyntaxError: Error { case unsupportedLanguage(LanguageID), grammarUn
 - tree-sitter の木は同時に複数のスレッドから使えない。`SyntaxTree` の中の木は作った後に変えず、クエリと増分パースのたびに `ts_tree_copy`（参照の数を増やすだけ）で複製し、複製はその 1 回の処理の中だけで使う。編集（`ts_tree_edit`）も複製に対して行う。
 - 言語の文法とコンパイル済みのクエリは、最初に使うときに読み込み、`Mutex` で守った表に入れてプロセスの中で共有する。tree-sitter のクエリは実行中に変わらないので、複数のクエリのカーソルから同時に使ってよい。
 - swift-tree-sitter の `Tree`、`Query`、`Language` は、ライブラリの側で `Sendable` と宣言されている。`SyntaxKit` には `@unchecked Sendable` を置かない。
-- キャンセル: パースは tree-sitter のタイムアウトで 5 ミリ秒ごとに止め、キャンセルを確かめてから同じ引数で再開する（tree-sitter 0.25 で、止めたパースは同じ引数で呼ぶと続きから進む）。tree-sitter 0.25 ではタイムアウトは非推奨で、0.26 で進捗のコールバックに置き換わるので、tree-sitter を上げるときに書き換える。クエリは一定の件数ごとに `Task.checkCancellation()` を呼ぶ。
+- キャンセル: パースは tree-sitter のタイムアウトで 5 ミリ秒ごとに止め、キャンセルを確かめてから同じ引数で再開する（tree-sitter 0.25 で、止めたパースは同じ引数で呼ぶと続きから進む）。tree-sitter 0.25 ではタイムアウトは非推奨で、0.26 で進捗のコールバックに置き換わるので、tree-sitter を上げるときに書き換える。クエリは一定の件数ごとに `Task.checkCancellation()` を呼ぶ。テストは、キャンセルを確かめる箇所ごとに呼ばれる内部のフック（`SyntaxHighlighter(cancellationCheckpoint:)`。`internal`）で、処理が途中まで進んだことを確かめてからキャンセルする（時間で待ってキャンセルすると、遅い機械では処理が先に終わってしまう）。
 
 トークン種別とキャプチャ名の対応表:
 
