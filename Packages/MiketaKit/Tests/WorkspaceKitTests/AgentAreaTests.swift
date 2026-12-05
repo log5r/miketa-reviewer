@@ -19,6 +19,9 @@ final class AgentAreaTests {
             (0, [], [], false)
         )
 
+        /// `turnStarted` を流した後、`prompt` が戻る前に呼ぶ
+        let afterTurnStarted = Mutex<(@Sendable () async -> Void)?>(nil)
+
         init(id: AgentSessionID) {
             self.id = id
             (events, continuation) = AsyncStream.makeStream()
@@ -41,6 +44,7 @@ final class AgentAreaTests {
                 return TurnID("turn-\(state.turns)")
             }
             emit(.turnStarted(turn))
+            if let afterTurnStarted = afterTurnStarted.withLock({ $0 }) { await afterTurnStarted() }
             return turn
         }
 
@@ -81,6 +85,8 @@ final class AgentAreaTests {
         /// 再開で返す ID（nil なら頼まれた ID）
         let resumedID = Mutex<AgentSessionID?>(nil)
         let failure = Mutex<(any Error)?>(nil)
+        /// 開始の途中で待つ（開始の最中に閉じる場合を作る）
+        let beforeStart = Mutex<(@Sendable () async -> Void)?>(nil)
         private let counter = Mutex(0)
 
         var lastSession: FakeSession? { sessions.withLock { $0.last } }
@@ -93,6 +99,7 @@ final class AgentAreaTests {
 
         func startSession(_ config: AgentSessionConfig) async throws -> any AgentSession {
             calls.withLock { $0.started.append(config) }
+            if let beforeStart = beforeStart.withLock({ $0 }) { await beforeStart() }
             if let error = failure.withLock({ $0 }) { throw error }
             let number = counter.withLock { value in
                 value += 1
@@ -123,7 +130,33 @@ final class AgentAreaTests {
 
     final class Documents: TurnDocumentSaving {
         var unsavedDocumentPaths: [WorkspacePath] = []
-        func saveBeforeAgentMessage() async -> [TurnSaveFailure] { [] }
+        /// 保存の途中で呼ぶ（送信の最中に次の送信が来る場合を作る）
+        var duringSave: (@MainActor () async -> Void)?
+        func saveBeforeAgentMessage() async -> [TurnSaveFailure] {
+            if let duringSave {
+                self.duringSave = nil
+                await duringSave()
+            }
+            return []
+        }
+    }
+
+    /// 開けるまで待たせる
+    final class Gate: Sendable {
+        private let stream: AsyncStream<Void>
+        private let continuation: AsyncStream<Void>.Continuation
+
+        init() {
+            (stream, continuation) = AsyncStream.makeStream()
+        }
+
+        func wait() async {
+            for await _ in stream { return }
+        }
+
+        func open() {
+            continuation.finish()
+        }
     }
 
     final class Notifier: TurnNotifying {
@@ -291,6 +324,69 @@ final class AgentAreaTests {
         await area.close()
         let entries = await store.loadTranscript(Self.reference).records.map(\.entry)
         #expect(entries.contains(.permissionDecision("request-1", .allowOnce)))
+    }
+
+    /// 送信の最中（保存を待っている間）の送信は断り、先の送信の本文を記録に残す
+    @Test func overlappingSendIsRejectedWithoutLosingThePrompt() async throws {
+        let area = makeArea()
+        try await area.startNewSession(provider: .claudeCode)
+        // `prompt` が戻る前に `turnStarted` を記録させる（送信中の本文が使われる）
+        provider.lastSession?.afterTurnStarted.withLock { hook in
+            hook = {
+                for _ in 0..<10_000 {
+                    if await MainActor.run(body: { !area.conversation.items.isEmpty }) { return }
+                    await Task.yield()
+                }
+            }
+        }
+        var overlapping: AgentAreaError?
+        documents.duringSave = {
+            do {
+                try await area.send([.text("二つ目")])
+            } catch {
+                overlapping = error as? AgentAreaError
+            }
+        }
+
+        let turn = try await area.send([.text("一つ目")])
+        await settle { !area.conversation.items.isEmpty }
+
+        guard case .send(.turnInProgress)? = overlapping else {
+            Issue.record("expected turnInProgress, got \(String(describing: overlapping))")
+            return
+        }
+        #expect(provider.lastSession?.prompts == [[.text("一つ目")]])
+        #expect(area.conversation.items.first?.content == .userMessage(turn, [.text("一つ目")]))
+        await area.close()
+    }
+
+    /// 開始の最中に閉じたら、開始が終わるのを待ち、できたセッションを付けずに閉じる
+    @Test func closingDuringStartupClosesTheNewSession() async throws {
+        let gate = Gate()
+        provider.beforeStart.withLock { $0 = { await gate.wait() } }
+        let area = makeArea()
+        let start = Task { () -> AgentAreaError? in
+            do {
+                try await area.startNewSession(provider: .claudeCode)
+                return nil
+            } catch {
+                return error as? AgentAreaError
+            }
+        }
+        await settle { provider.calls.withLock { !$0.started.isEmpty } }
+        let close = Task { await area.close() }
+        for _ in 0..<100 { await Task.yield() }
+        gate.open()
+        await close.value
+
+        let session = try #require(provider.lastSession)
+        #expect(session.isClosed)
+        #expect(area.session == nil)
+        #expect(area.coordinator == nil)
+        guard case .startFailed(let underlying)? = await start.value, underlying is CancellationError else {
+            Issue.record("expected the start to fail")
+            return
+        }
     }
 
     /// 2 つ目の送信は題名を変えない

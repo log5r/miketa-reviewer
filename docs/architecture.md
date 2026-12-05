@@ -1308,11 +1308,11 @@ public enum AgentAreaError: Error {
 
 - 信頼（WS-07、NFR-11）: `startNewSession` と、保存したセッションの再開は、`isTrusted()` が偽なら `untrusted` で断り、プロバイダを呼ばない（CLI を起動しない）。`restore` は CLI を起動しないので、制限モードでも記録を読んで会話を出す。
 - 再開（WS-05、AG-03）: `restore` は保存した ID のセッションを `suspended` にし、記録を読んで会話を組み立てる。CLI は、次に送るときに `resumeSession(保存した ID)` で起動する（開くたびに CLI を起動しない）。起動の後のセッションの ID がプロバイダの返すものと違えば、それを今のセッションにする。セッションが終わった（`ended`）後に送るときも、同じ ID で再開する。
-- 出来事の列: セッションを得たら 1 つの Task で `events` を読み、各出来事を記録し（6.5）、会話に当て、`TurnCoordinator.handle` に渡す。`turnStarted` は、送った本文と組にして記録する（送信の前に本文を覚えて `turnStarted` で使う。送信が戻ってもまだ届いていなければ、ターンの ID と組にして残す）。権限要求への応答（`respond`）も記録する。`terminated` を受けたら `ended` にして、`TurnCoordinator` を手放す。
+- 出来事の列: セッションを得たら 1 つの Task で `events` を読み、各出来事を記録し（6.5）、会話に当て、`TurnCoordinator.handle` に渡す。`turnStarted` は、送った本文と組にして記録する（送信の前に本文を覚えて `turnStarted` で使う。送信が戻ってもまだ届いていなければ、ターンの ID と組にして残す）。送信（再開を含む）の最中の送信は、覚えた本文に触れる前に `send(.turnInProgress)` で断る。権限要求への応答（`respond`）も記録する。`terminated` を受けたら `ended` にして、`TurnCoordinator` を手放す。
 - ターンの要約: `turnEnvironment()` が返す環境の通知の受け手を `AgentArea` に差し替えて `TurnCoordinator` を作る。`AgentArea` は要約を記録してから元の受け手（アプリ）に渡す。権限要求の通知もそのまま渡す。
 - ホスト: `LocalWorkspaceHost` は `agents: LocalAgentConfiguration?`（6.7）を受け取り、`AgentHosting` を実装する。作業ディレクトリは正規化したルート、プロバイダは `.claudeCode` のときだけ `ClaudeCodeProvider.local(_:)` を返す（Codex はフェーズ 4）。設定がなければどのプロバイダも nil。
 - 索引（AG-10）: セッションを始めたら索引に足し（作成日時、更新日時）、最初の送信の本文から題名を作る（最初の文字列の内容の 1 行目。前後の空白を除き、80 文字までで切る）。ターンが終わるたびに更新日時を進める。
-- 閉じる: `close()` は出来事の列の Task を止めずにセッションを閉じ（`terminated` まで読む）、記録を書き終えるまで待つ。中断の確認（AG-03）は T76 で作る。
+- 閉じる: `close()` は出来事の列の Task を止めずにセッションを閉じ（`terminated` まで読む）、記録を書き終えるまで待つ。開始・再開の最中なら、プロバイダの呼び出しが終わるのを待ち、できたセッションを付けずに閉じる（開始・再開の側は `startFailed(CancellationError())` を投げる）。中断の確認（AG-03）は T76 で作る。
 
 ---
 

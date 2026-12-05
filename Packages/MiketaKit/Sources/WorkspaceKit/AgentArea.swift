@@ -100,6 +100,12 @@ public final class AgentArea {
     @ObservationIgnored private var recorder: TranscriptRecorder?
     /// 送信の最中の本文。`turnStarted` で記録に使う
     @ObservationIgnored private var pendingPrompt: [PromptContent]?
+    /// 送信（再開を含む）の最中。重ねた送信は、共有の状態に触れる前に断る
+    @ObservationIgnored private var isSending = false
+    /// 動いているセッションの開始・再開。閉じるときに終わりを待つ
+    @ObservationIgnored private var startup: Task<Result<any AgentSession, any Error>, Never>?
+    /// `close()` のたびに進める。開始・再開の間に閉じられたかを知る
+    @ObservationIgnored private var closeGeneration = 0
     /// 送信が戻った後、まだ `turnStarted` が届いていないターンの本文
     @ObservationIgnored private var promptsAwaitingStart: [TurnID: [PromptContent]] = [:]
     @ObservationIgnored private var startedTurns: Set<TurnID> = []
@@ -133,12 +139,8 @@ public final class AgentArea {
         isStarting = true
         defer { isStarting = false }
         await closeSession()
-        let started: any AgentSession
-        do {
-            started = try await provider.startSession(AgentSessionConfig(workingDirectory: environment.hosting.agentWorkingDirectory))
-        } catch {
-            throw .startFailed(error)
-        }
+        let config = AgentSessionConfig(workingDirectory: environment.hosting.agentWorkingDirectory)
+        let started = try await runStartup { try await provider.startSession(config) }
         let reference = AgentSessionReference(provider: id, id: started.id)
         session = AgentAreaSession(reference: reference, status: .running)
         conversation = ConversationBuilder()
@@ -161,14 +163,13 @@ public final class AgentArea {
         }
         session?.status = .resuming
         let resumed: any AgentSession
+        let id = current.reference.id
+        let config = AgentSessionConfig(workingDirectory: environment.hosting.agentWorkingDirectory)
         do {
-            resumed = try await provider.resumeSession(
-                current.reference.id,
-                config: AgentSessionConfig(workingDirectory: environment.hosting.agentWorkingDirectory)
-            )
+            resumed = try await runStartup { try await provider.resumeSession(id, config: config) }
         } catch {
             session?.status = current.status
-            throw .startFailed(error)
+            throw error
         }
         var reference = current.reference
         if resumed.id != reference.id {
@@ -187,6 +188,31 @@ public final class AgentArea {
         }
         session = AgentAreaSession(reference: reference, status: .running)
         attach(resumed)
+    }
+
+    /// セッションの開始・再開を、閉じるときに待てる形で行う。待つ間に閉じられたら、できたセッションは
+    /// `close()` が閉じ、ここは `startFailed(CancellationError())` を投げる（付けない）
+    private func runStartup(_ operation: @escaping @Sendable () async throws -> any AgentSession) async throws(AgentAreaError) -> any AgentSession {
+        let generation = closeGeneration
+        let task = Task { () -> Result<any AgentSession, any Error> in
+            do {
+                return .success(try await operation())
+            } catch {
+                return .failure(error)
+            }
+        }
+        startup = task
+        let result = await task.value
+        if startup == task {
+            startup = nil
+        }
+        switch result {
+        case .success(let started):
+            guard generation == closeGeneration else { throw .startFailed(CancellationError()) }
+            return started
+        case .failure(let error):
+            throw .startFailed(error)
+        }
     }
 
     /// セッションの出来事を読み始め、ターンの境界を作る
@@ -211,6 +237,10 @@ public final class AgentArea {
     @discardableResult
     public func send(_ content: [PromptContent], withoutSnapshot: Bool = false) async throws(AgentAreaError) -> TurnID {
         guard let current = session else { throw .noSession }
+        // 送信の最中（保存や開始時の記録を待っている間）の送信は、送っている本文を上書きする前に断る
+        guard !isSending else { throw .send(.turnInProgress) }
+        isSending = true
+        defer { isSending = false }
         switch current.status {
         case .resuming:
             throw .busy
@@ -255,8 +285,13 @@ public final class AgentArea {
         try await agentSession.interrupt()
     }
 
-    /// CLI を終え、出来事を読み終えて、記録を書き終えるまで待つ
+    /// CLI を終え、出来事を読み終えて、記録を書き終えるまで待つ。開始・再開の最中なら、それが終わるのを待ち、
+    /// できたセッションを付けずに閉じる
     public func close() async {
+        closeGeneration += 1
+        if let startup, case .success(let started) = await startup.value {
+            await started.close()
+        }
         await closeSession()
         await environment.store.flush()
     }
