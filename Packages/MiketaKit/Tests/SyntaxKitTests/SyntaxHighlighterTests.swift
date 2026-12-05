@@ -1,5 +1,6 @@
 import Foundation
 @testable import SyntaxKit
+import Synchronization
 import Testing
 
 struct SyntaxHighlighterTests {
@@ -168,33 +169,34 @@ struct SyntaxHighlighterTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
-    /// 大きな文書のパースとクエリが、途中でキャンセルされて止まる。
+    /// 大きな文書のパースとクエリが、途中まで進んだところでキャンセルされると、次に確かめる箇所で止まる。
+    ///
+    /// 時間で待ってからキャンセルすると、遅い機械では待つ間に処理が終わってしまう。キャンセルを確かめる箇所の
+    /// フックで、処理が途中まで進んだことを確かめてからキャンセルする。
     @Test func cancelsLongParseAndQuery() async throws {
-        let highlighter = highlighter
         let text = String(repeating: Self.swiftSource + "\n", count: 8_000)  // 約 10 万行
+        // 2 回目の確かめでキャンセルする。パースは区切りを 1 つ進めて、まだ終わっていないところ（終わっていれば
+        // 2 回目の確かめに来ない）。クエリは結果を `matchesPerCancellationCheck` の 2 倍まで読んだところ
+        let cancelAt = 2
 
-        let clock = ContinuousClock()
-        let parseStart = clock.now
-        let parseTask = Task { try await highlighter.parse(text, language: .swift) }
-        try await Task.sleep(for: .milliseconds(20))
-        parseTask.cancel()
+        let parseCheckpoints = CheckpointCounter(cancelAt: cancelAt)
+        let parsing = SyntaxHighlighter(cancellationCheckpoint: parseCheckpoints.reach)
+        let parseTask = Task { try await parsing.parse(text, language: .swift) }
         await #expect(throws: CancellationError.self) { try await parseTask.value }
-        let parseElapsed = clock.now - parseStart
+        #expect(parseCheckpoints.count == cancelAt)  // キャンセルの後は区切りを進めていない
 
         let tree = try await highlighter.parse(text, language: .swift)
-        let queryStart = clock.now
-        let queryTask = Task { try await highlighter.highlights(tree, in: 0..<tree.utf16Length) }
-        try await Task.sleep(for: .milliseconds(20))
-        queryTask.cancel()
+        let queryCheckpoints = CheckpointCounter(cancelAt: cancelAt)
+        let querying = SyntaxHighlighter(cancellationCheckpoint: queryCheckpoints.reach)
+        let queryTask = Task { try await querying.highlights(tree, in: 0..<tree.utf16Length) }
         await #expect(throws: CancellationError.self) { try await queryTask.value }
-        let queryElapsed = clock.now - queryStart
+        #expect(queryCheckpoints.count == cancelAt)  // キャンセルの後は結果を読み進めていない
 
-        // 最後まで進めずに止まっている（全体の処理は数百ミリ秒〜数秒かかる）
-        let fullStart = clock.now
-        _ = try await highlighter.highlights(tree, in: 0..<tree.utf16Length)
-        let fullQuery = clock.now - fullStart
-        #expect(queryElapsed < fullQuery)
-        #expect(parseElapsed < .seconds(5))
+        // キャンセルしなければ、クエリはもっと先まで進む（途中で止まっていた）
+        let fullCheckpoints = CheckpointCounter(cancelAt: nil)
+        let full = SyntaxHighlighter(cancellationCheckpoint: fullCheckpoints.reach)
+        _ = try await full.highlights(tree, in: 0..<tree.utf16Length)
+        #expect(fullCheckpoints.count > cancelAt)
     }
 
     // MARK: - 補助（HighlightTestSupport）
@@ -223,5 +225,24 @@ struct SyntaxHighlighterTests {
 
     private func characterBoundaries(of text: String) -> [Int] {
         HighlightTestSupport.characterBoundaries(of: text)
+    }
+}
+
+/// キャンセルを確かめる箇所に来た回数を数え、`cancelAt` 回目でそのときの Task をキャンセルする
+private final class CheckpointCounter: Sendable {
+    private let reached = Atomic<Int>(0)
+    private let cancelAt: Int?
+
+    init(cancelAt: Int?) {
+        self.cancelAt = cancelAt
+    }
+
+    var count: Int { reached.load(ordering: .relaxed) }
+
+    @Sendable func reach() {
+        let count = reached.add(1, ordering: .relaxed).newValue
+        if count == cancelAt {
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
     }
 }
