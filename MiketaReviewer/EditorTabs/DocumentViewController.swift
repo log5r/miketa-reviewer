@@ -1,4 +1,5 @@
 import AppKit
+import DiffCore
 import os
 import QuickLookUI
 import SyntaxKit
@@ -15,6 +16,8 @@ import WorkspaceKit
 ///   T13 のバナーは文書の `diskStatus` と `autosaveFailure` を購読して出し入れする（設計書 8.1）
 /// - 文書を `attach` したときに、シンタックスハイライト（`SyntaxHighlightController`。T17）を作って持つ。言語は文書の
 ///   名前から決め、名前が変わったら決め直す。タブを閉じたら `stopBackgroundWork()` で止める
+/// - 相手の口（`changeMarkerBaseProvider`）があれば、`attach` したときにガターの変更マーカー（`ChangeMarkerController`。T50）を
+///   作って持つ。印のクリックとメニューの「現在の行の変更を表示」でポップオーバーを出す
 final class DocumentViewController: NSViewController {
     let document: OpenDocument
     let documents: OpenDocuments
@@ -22,6 +25,8 @@ final class DocumentViewController: NSViewController {
     let locator: WorkspaceFileLocator
     let commands: FileCommandEnvironment
     private let iconProvider: FileTreeIconProvider
+    /// ガターの変更マーカーの相手の口（T50。`RepositoryModel`）。nil なら印を出さない
+    let changeMarkerBaseProvider: (any ChangeMarkerBaseProviding)?
 
     /// 読み込み中の印を出すまでの時間
     var loadingIndicatorDelay = DocumentLoadingView.defaultDelay
@@ -51,6 +56,12 @@ final class DocumentViewController: NSViewController {
     private var attachedDocument: TextDocument?
     /// 載せている文書のシンタックスハイライト（T17）。T13 は再読み込みの後に `rehighlightAll()` を呼べる
     private(set) var highlightController: SyntaxHighlightController?
+    /// 載せている文書のガターの変更マーカー（T50）
+    private(set) var changeMarkerController: ChangeMarkerController?
+    /// 出している変更マーカーのポップオーバー
+    private(set) var changeMarkerPopover: NSPopover?
+    /// VoiceOver のローター「変更」の受け手（T50）
+    private var changeMarkerRotor: ChangeMarkerRotor?
     /// 記録したカーソルとスクロールの位置を、まだ当てていない
     private(set) var needsViewStateRestore = false
     /// カーソルとスクロールの位置を記録するか。当て終わるまでは記録しない（attach が選択を先頭に戻す変化で上書きしない）
@@ -88,7 +99,8 @@ final class DocumentViewController: NSViewController {
         settings: AppSettings,
         locator: WorkspaceFileLocator,
         commands: FileCommandEnvironment,
-        iconProvider: FileTreeIconProvider
+        iconProvider: FileTreeIconProvider,
+        changeMarkerBaseProvider: (any ChangeMarkerBaseProviding)? = nil
     ) {
         self.document = document
         self.documents = documents
@@ -96,6 +108,7 @@ final class DocumentViewController: NSViewController {
         self.locator = locator
         self.commands = commands
         self.iconProvider = iconProvider
+        self.changeMarkerBaseProvider = changeMarkerBaseProvider
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -108,12 +121,15 @@ final class DocumentViewController: NSViewController {
         observationTask?.cancel()
         diskObservationTask?.cancel()
         highlightController?.stop()
+        changeMarkerController?.stop()
         NotificationCenter.default.removeObserver(self)
     }
 
-    /// タブを閉じた。後ろで動いている作業（シンタックスハイライト）を止める
+    /// タブを閉じた。後ろで動いている作業（シンタックスハイライト、変更マーカー）を止める
     func stopBackgroundWork() {
         highlightController?.stop()
+        changeMarkerController?.stop()
+        changeMarkerPopover?.close()
     }
 
     // MARK: - ビュー
@@ -274,6 +290,7 @@ final class DocumentViewController: NSViewController {
             document: textDocument,
             language: LanguageRegistry.language(forFileName: document.name)
         )
+        startChangeMarkers(for: textDocument, in: editor)
         needsViewStateRestore = true
         lastDiskFingerprint = textDocument.diskFingerprint
         updateLineEndingBanner(for: textDocument)
@@ -290,6 +307,88 @@ final class DocumentViewController: NSViewController {
         )
         self.editor = editor
         return editor
+    }
+
+    // MARK: - ガターの変更マーカー（T50。仕様 ED-07）
+
+    /// 文書を載せたときに、変更マーカーを作り直す。相手の口がなければ何もしない
+    private func startChangeMarkers(for textDocument: TextDocument, in editor: CodeEditorView) {
+        changeMarkerPopover?.close()
+        changeMarkerController?.stop()
+        changeMarkerController = nil
+        editor.gutter.changeMarkers = []
+        guard let provider = changeMarkerBaseProvider else { return }
+        let document = document
+        let controller = ChangeMarkerController(
+            document: textDocument, textView: editor.textView, provider: provider, path: { document.path }
+        )
+        controller.onChange = { [weak self] in
+            guard let self, let editor = self.editor else { return }
+            editor.gutter.changeMarkers = self.changeMarkerController?.markers ?? []
+        }
+        changeMarkerController = controller
+        editor.gutter.onMarkerClick = { [weak self] marker, rect in
+            self?.showChangePopover(for: marker, at: rect)
+        }
+        let rotor = ChangeMarkerRotor(textView: editor.textView) { [weak self] in
+            self?.changeMarkerController?.markers ?? []
+        }
+        changeMarkerRotor = rotor
+        editor.textView.setAccessibilityCustomRotors([rotor.makeRotor()])
+    }
+
+    /// 印のポップオーバーを出す（`rect` はガターの座標の印の矩形）。差分はいまの比較から作る
+    func showChangePopover(for marker: ChangeMarker, at rect: NSRect) {
+        guard let controller = changeMarkerController, let comparison = controller.comparison, let editor,
+              comparison.markers.contains(marker)
+        else { return }
+        changeMarkerPopover?.close()
+        let content = ChangeMarkerPopoverController(
+            comparison: comparison,
+            marker: marker,
+            title: document.name,
+            style: editor.textView.textStyle,
+            language: LanguageRegistry.language(forFileName: document.name),
+            canRevert: controller.isUpToDate && editor.textView.isEditable,
+            onRevert: { [weak self] marker in self?.revertChange(marker) }
+        )
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = content
+        popover.show(relativeTo: rect, of: editor.gutter, preferredEdge: .maxX)
+        changeMarkerPopover = popover
+        let description = ChangeMarkerPresentation.description(of: marker, lineCount: attachedDocument?.lineIndex.lineCount ?? 0)
+        content.view.setAccessibilityLabel("\(ChangeMarkerPresentation.popoverTitle), \(description)")
+    }
+
+    /// ポップオーバーの「元に戻す」。バッファを HEAD の行に戻し（アンドゥできる）、エディタにフォーカスを戻す
+    func revertChange(_ marker: ChangeMarker) {
+        changeMarkerController?.revert(marker)
+        changeMarkerPopover?.close()
+        changeMarkerPopover = nil
+        if let textView = editor?.textView {
+            view.window?.makeFirstResponder(textView)
+        }
+    }
+
+    /// 挿入位置の行の印（メニューの「現在の行の変更を表示」の対象）
+    var changeMarkerAtInsertionPoint: ChangeMarker? {
+        guard let controller = changeMarkerController, controller.comparison != nil,
+              let line = editor?.textView.insertionPointLine
+        else { return nil }
+        return controller.marker(atLine: line)
+    }
+
+    /// ソース管理 > 現在の行の変更を表示（キーボードと VoiceOver から開く入口）
+    @objc func showChangeForCurrentLine(_ sender: Any?) {
+        guard let marker = changeMarkerAtInsertionPoint, let editor, let lineIndex = attachedDocument?.lineIndex else {
+            NSSound.beep()
+            return
+        }
+        editor.textView.scrollRangeToVisible(ChangeMarkerRotor.targetRange(of: marker, in: lineIndex))
+        let lines = GutterLines.lines(in: editor.textView.engine.visibleCharacterRange(), lineIndex: lineIndex)
+        guard let rect = editor.gutter.markerRect(for: marker, visibleLines: lines) else { return }
+        showChangePopover(for: marker, at: rect)
     }
 
     // MARK: - カーソルとスクロールの位置（WS-05、設計書 7.2）
@@ -606,6 +705,9 @@ extension DocumentViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleQuickLook(_:)) {
             return offersQuickLook
+        }
+        if menuItem.action == #selector(showChangeForCurrentLine(_:)) {
+            return changeMarkerAtInsertionPoint != nil
         }
         return true
     }

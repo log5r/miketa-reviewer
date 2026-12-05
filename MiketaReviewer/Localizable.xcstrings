@@ -327,6 +327,28 @@
         }
       }
     },
+    "Added line %lld" : {
+      "comment" : "Description of a change marker for one added line. The argument is the line number",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 行目を追加"
+          }
+        }
+      }
+    },
+    "Added lines %lld–%lld" : {
+      "comment" : "Description of a change marker for added lines. The arguments are the first and last line numbers",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld〜%2$lld 行目を追加"
+          }
+        }
+      }
+    },
     "Added, line %@: %@" : {
       "comment" : "VoiceOver label of an added line in a diff. The arguments are the line number and the text",
       "localizations" : {
@@ -411,6 +433,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更 %1$lld/%2$lld"
+          }
+        }
+      }
+    },
+    "Changed line %lld" : {
+      "comment" : "Description of a change marker for one changed line. The argument is the line number",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 行目を変更"
+          }
+        }
+      }
+    },
+    "Changed lines %lld–%lld" : {
+      "comment" : "Description of a change marker for changed lines. The arguments are the first and last line numbers",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld〜%2$lld 行目を変更"
+          }
+        }
+      }
+    },
+    "Changes from HEAD" : {
+      "comment" : "Title of the popover that shows the diff of a change marker in the editor gutter",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HEAD との差分"
           }
         }
       }
@@ -1130,6 +1185,28 @@
         }
       }
     },
+    "Lines deleted after line %lld" : {
+      "comment" : "Description of a change marker for lines deleted at the end of the file. The argument is the line number above the deletion",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 行目の後で削除"
+          }
+        }
+      }
+    },
+    "Lines deleted before line %lld" : {
+      "comment" : "Description of a change marker for deleted lines. The argument is the line number below the deletion",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 行目の前で削除"
+          }
+        }
+      }
+    },
     "Load Disk Version" : {
       "comment" : "Banner button that replaces the editor's contents with the file on disk. It can be undone",
       "localizations" : {
@@ -1433,6 +1510,28 @@
         }
       }
     },
+    "Revert" : {
+      "comment" : "Button in the popover of an editor gutter change marker that reverts the change to the HEAD version",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元に戻す"
+          }
+        }
+      }
+    },
+    "Revert Change" : {
+      "comment" : "Undo action name for reverting a change from the editor gutter",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更を元に戻す"
+          }
+        }
+      }
+    },
     "Revoke Folder Trust…" : {
       "comment" : "File menu item that revokes trust in the folder and returns to Restricted Mode",
       "localizations" : {
@@ -1517,6 +1616,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SF Mono"
+          }
+        }
+      }
+    },
+    "Show Change for Current Line" : {
+      "comment" : "Source Control menu item that shows the diff popover of the change marker at the insertion point",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の行の変更を表示"
           }
         }
       }

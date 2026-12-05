@@ -2683,6 +2683,62 @@ public struct TextSaveSnapshot: Sendable {                      // メインア�
 - 選択とスクロールの位置を保つ置き換え（T13。`TextStorageBuffer.replaceCharactersKeepingView`）: textStorage を表示しているテキストビューごとに、置き換えの前に選択の範囲と、表示の上端にある文字とその行の上端からのずれを覚え、置き換えの後に位置を差の分だけずらして当て直す（置き換えた範囲より前はそのまま、後ろは長さの増減の分ずらし、範囲の中は置き換えた後の範囲に収める）。見ている位置より上で行が増減しても、見ている行が動かない。ずらし方は純粋な関数（`EditorViewAnchor.adjustedLocation`）にしてテストする。
 - 後続のつなぎ口: 再読み込み（T13）でバッファを書き換えると、文字の変化として通常の経路で増分パースされる。全体を置き換えたときなど、木を作り直したいときは `DocumentViewController.highlightController?.rehighlightAll()` を呼ぶ。名前変更（T14）は上の「言語」のとおり、購読している名前の変化で付け替わる。差分ビューア（フェーズ 2）は `SyntaxTheme` をそのまま使う。同じファイルをエディタで開いていれば `tree` を共有できるが、T44 では共有しないことにした（8.2 の「行の飾り」）。
 
+ガターの変更マーカー（T50。アプリターゲットの `MiketaReviewer/Editor/`。仕様 ED-07、計画 2 の K9）:
+
+```swift
+// DiffCore
+public struct ChangeMarker: Sendable, Hashable {
+    public enum Kind { case added, modified, deleted }
+    public var kind: Kind
+    public var lines: Range<Int>     // 新側の行。削除は空の範囲で、lowerBound の行の上端が境界
+    public var change: Int           // LineDiff.changes の番号
+}
+public enum ChangeMarkers {
+    public static func markers(for diff: LineDiff) -> [ChangeMarker]
+    public static func marker(atLine line: Int, in markers: [ChangeMarker]) -> ChangeMarker?
+    public static func markers(in lines: ClosedRange<Int>, of markers: [ChangeMarker]) -> ArraySlice<ChangeMarker>
+}
+extension DiffRowBuilder {
+    public static func rows(forChange index: Int, in diff: FileDiff, layout: DiffLayout, context: Int) -> DiffRows
+}
+// WorkspaceKit
+public struct ChangeMarkerBase: Sendable, Hashable { commit: ObjectID?, path: RepoPath }   // HEAD のコミットとパス
+@MainActor public protocol ChangeMarkerBaseProviding: AnyObject {                        // RepositoryModel が実装する
+    func changeMarkerBase(for path: WorkspacePath) -> ChangeMarkerBase?
+    func readChangeMarkerBase(_ base: ChangeMarkerBase) async throws -> Data?
+}
+public struct ChangeMarkerBaseText: Sendable { text, lineIndex, diffText; @concurrent static func decode(_:) }
+public struct ChangeMarkerComparison: Sendable {
+    base, current: DiffText, lines: LineDiff, markers: [ChangeMarker]
+    @concurrent public static func compare(base:current:options:) async throws -> ChangeMarkerComparison
+    public func revertEdit(forChange:lineIndex:) -> (range: Range<Int>, replacement: String)
+}
+// アプリ
+@MainActor final class ChangeMarkerController: TextStorageEditObserving {
+    var markers: [ChangeMarker] { get }
+    var isUpToDate: Bool { get }
+    func marker(atLine:) -> ChangeMarker?
+    func revert(_ marker: ChangeMarker) -> Bool
+    func markedTextDidEnd()
+    func stop()
+}
+```
+
+- 比べる相手は HEAD のファイル（作業ツリーの形）、新側はエディタのバッファ（未保存の編集を含む）。相手は `ChangeMarkerBase`（HEAD のコミットとパス）で決まり、同じ値なら内容も同じなので読み直さない。コミットを指定して読む（`BlobSource.revision`）ので、読む間に HEAD が動いても、決めたコミットの内容になる。
+- 相手を決めるのは `RepositoryModel` の状態だけで、git を呼ばない。読み込み済み（`.loaded`）でなければ nil なので、制限モード、リポジトリでないフォルダ、読み込みの前は印を出さず、git も実行しない（WS-07）。未追跡と無視したファイル（無視・未追跡のディレクトリの配下を含む）も nil（K9）。ステージした名前変更は元のパスと比べる。HEAD にないパス（ステージした新しいファイル）と最初のコミットの前は相手が空で、全行が追加になる。
+- 印は行差分（`LineDiffer`。差分のタブと同じ既定）の変更ごとに 1 つ。片側だけの変更は追加か削除、両側の変更は変更。時間切れの近似（全体が 1 つの変更）は全行の変更になる。行は `DiffText`（LF、CRLF、CR で分ける）の行で、エディタの `LineIndex` の行と同じ。バッファは UTF-8 にして比べる（`DiffText(String)`）。
+- 削除の印は、新側の行の間の境界に付ける。境界の下の行があればその上端、なければ（ファイルの末尾）上の行の下端。行から引く（クリック、メニュー）ときは、境界の下の行と上の行の両方に属する。
+- 持ち主と寿命: `DocumentViewController` が、文書を `attach` したときに作って持つ（ハイライトと同じ）。相手の口（`changeMarkerBaseProvider`）はウィンドウ（`WorkspaceWindowController`）が `EditorTabsViewController` 経由で `session.repository` を渡す。口がなければ作らない。タブを閉じたら `stopBackgroundWork()` から `stop()` を呼ぶ。
+- 文字の変化は `TextStorageBuffer` の受け手（`addEditObserver`。ハイライトの `editObserver` とは別に足せる）で受ける。受けるたびに、待ち時間（300 ミリ秒。暫定。11 章）の後に比べ直す。待っている間と比べている間に次の変化が来たら、その作業をキャンセルして予約し直す（まとめる）。比べる処理（復号、`DiffText` の作成、行差分）は `@concurrent` でメインアクターの外で動き、メインアクターでは本文の写しを取るだけにする。結果は、写しを取ったときの版（`TextDocument.contentRevision`）と相手の世代が今と同じときだけ当てる（連続入力で古い結果を当てない）。当てるまでは前の印を描く。印が今の本文と合っている（`isUpToDate`）のは、当てた比較の版と相手の世代の両方が今と同じときに限る（相手が変わった直後、読み直して比べ終えるまでは、前の相手の印を描くが合っていない扱いにし、古い HEAD の行で元に戻さない）。
+- 相手は `RepositoryModel.changeMarkerBase(for:)` を `Observations` で購読する（文書の名前変更でパスが変わったときも届く）。値が変わったら読み直し、nil になったら印を消す。読めない、バイナリ、閾値を超える相手には印を出さない。
+- IME の変換中（`hasMarkedText()`）は比べず、`CodeTextView.unmarkText` からの `markedTextDidEnd()` で比べ直す。
+- 巨大ファイル（ED-15）: 相手かバッファが差分のタブの閾値（`DiffTabComputer` の約 4 MB、10 万行）を超えたら印を出さない。バッファの大きさは UTF-16 の長さで見積もる。
+- ガターの描画: 行番号の右に印の列（7 ポイント）を足す（`ruleThickness` に含める）。表示中の行（`GutterLines`）に掛かる印だけを、表示範囲の行の矩形（`TextKit1EngineAdapter.lineRect(forLine:)`。表示範囲の外はレイアウトしない）から描く。追加は塗った帯（緑）、変更は枠の帯（青、中を淡く塗る）、削除は境界を右に指す三角（赤）で、色だけでなく形でも区別する（NFR-09）。色はシステムの色で、外観と「コントラストを上げる」に従う。
+- クリック: ガターの `mouseDown` で、印の列（と左の 4 ポイント）の点から印を引き、`onMarkerClick` で知らせる。帯と削除の三角が重なるときは小さいほう（削除）を選ぶ。
+- ポップオーバー（`ChangeMarkerPopoverController`）: `NSPopover`（`.transient`）に、差分ビューの部品（`DiffViewController`）をインラインで、その変更だけ（`focusedChange`。`DiffRowBuilder.rows(forChange:…)`。見出しと折りたたみの行を作らず、前後 3 行の文脈を隣の変更の手前で止める）を入れ、下に「元に戻す」のボタンを置く。行番号はファイル全体のもの（旧側が HEAD、新側がエディタ）。差分の高さは行の数に合わせ、320 ポイントで止める。ボタンは、印が今の本文と合っていて（`isUpToDate`）編集できるときだけ押せる。
+- 元に戻す（`ChangeMarkerComparison.revertEdit`、`ChangeMarkerController.revert`）: バッファの変更の行（改行を含む）を、HEAD の行（改行を含む）に置き換える。改行コードと末尾の改行の有無は HEAD の行のまま入れ、正規化しない（ED-05）。エンコーディングは文書の形式のまま（保存のときに表せない文字の確認を通る）。NSTextView の `shouldChangeText`、置き換え、`didChangeText` で行うので、文書のアンドゥに積まれ（操作の名前は「変更を元に戻す」）、プレビューは固定になり、保存はしない（K9）。前後で `breakUndoCoalescing()` を呼び、ほかの入力と 1 つのアンドゥにまとめない。印が古い（本文か相手が変わって比べ直す前）ときは何もしない。
+- キーボードと VoiceOver（NFR-08、NFR-09）: 印はガターの飾りで VoiceOver の要素にしない。代わりに、(1) テキストビューにローター「変更」（`NSAccessibilityCustomRotor`、`ChangeMarkerRotor`）を置き、印を本文の範囲（追加と変更はその行、削除は境界の長さ 0 の位置）として順に移れるようにする。項目のラベルは「3〜5 行目を追加」「4 行目の前で削除」のように種類と行番号を読む。(2) 「ソース管理」のメニューに「現在の行の変更を表示」（受け手は `DocumentViewController`。挿入位置の行に印があるときだけ有効。キー等価なし）を置き、マウスを使わずにポップオーバーを出せるようにする。ポップオーバーの読み上げのラベルは「HEAD との差分」と印の説明。
+
 ### 8.2 差分ビューア
 
 行モデルは `DiffCore` で組み立て、アプリは描画と操作だけを持つ。
@@ -3287,6 +3343,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 の「`LANG` などを補う」の値と範囲 | フェーズ 2 では補わない（2026-12-03 に決定。仕様 10.8 も直した）。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する。エージェントの CLI に要るかはフェーズ 3 で確かめる |
 | 状態の読み直しの飢餓（2.5 の `RepositoryModel`） | 変化が状態の読み取りより短い間隔で続くと、読み直しがキャンセルされ続け、状態が古いままになる | 既知の限界とする（T34）。案は、一定の時間を超えたらキャンセルせずに読み終えてから次を読む |
 | サブフォルダを開いたときの作業ツリーの変化（3.4） | ワークスペースの外（リポジトリの中）の作業ツリーの変化は監視に届かず、状態を読み直さない | 既知の限界とする（T34）。インデックスと参照の変化は届く |
+| 変更マーカーの比べ直しの待ち時間（8.1） | 入力が止まってから比べ直すまでの時間（仕様 ED-07 は計算し直しの契機だけを定める） | 暫定で 300 ミリ秒（`ChangeMarkerController.defaultDelay`） |
 
 ---
 
