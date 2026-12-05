@@ -1541,13 +1541,17 @@ public struct CommandSpec: Sendable {   // 実行ファイル、引数、環境�
 public protocol ProcessRunning: Sendable {
     /// 短命な実行。出力の上限とタイムアウトを持ち、キャンセルでプロセスグループを終了する。timeout が nil なら時間では止めない
     func run(_ spec: CommandSpec, limits: OutputLimits, timeout: Duration?) async throws -> CommandResult
-    /// 長命な実行。標準入力への書き込みと、行単位の読み取り（フェーズ 3 で足す）
-    func launch(_ spec: CommandSpec) async throws -> any LongRunningProcess
+    /// 長命な実行。標準入力への書き込みと、行単位の読み取り（T56。下記）
+    func launch(_ spec: CommandSpec, limits: LaunchLimits) async throws -> any LongRunningProcess
 }
-public protocol LongRunningProcess: Sendable {   // フェーズ 3 で足す
+public protocol LongRunningProcess: AnyObject, Sendable {   // T56
+    var processIdentifier: Int32 { get }                          // プロセスグループ ID と同じ
     var stdoutLines: AsyncThrowingStream<Data, any Error> { get }
     var stderrLines: AsyncThrowingStream<Data, any Error> { get }
     func write(_ data: Data) async throws
+    func closeStandardInput() async
+    func waitUntilExit() async -> TerminationStatus
+    func standardErrorTail() async -> StandardErrorTail           // 末尾のバイト列と、切り詰めたか
     func terminate(grace: Duration) async -> TerminationStatus
 }
 ```
@@ -1595,7 +1599,7 @@ extension ProcessRunning {
 
 - 実装は swift-subprocess 1.0.2 を使う。どちらの実行でも、`PlatformOptions` で `createSession = true`（端末から切り離す）にし、`teardownSequence` に `.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep:)` を指定する。
 - 短命な実行の既定値は、出力の上限が 64 MiB、タイムアウトが 60 秒にする。fetch / pull / push だけは、タイムアウトの代わりにユーザーのキャンセルで止める（`timeout` に nil を渡す）。
-- フェーズ 1 の `ProcessRunning` は `run` だけを持つ。フェーズ 2（T32）で進捗を受け取りながらの `run`（下記）を足す。`launch` と `LongRunningProcess` はフェーズ 3 で足す。
+- フェーズ 1 の `ProcessRunning` は `run` だけを持つ。フェーズ 2（T32）で進捗を受け取りながらの `run`（下記）を、フェーズ 3（T56）で `launch` と `LongRunningProcess`（下記）を足した。
 - 環境: `CommandSpec.environment` が子プロセスの環境の全体で、アプリの環境は継承しない（swift-subprocess の `.custom` で渡す）。`ProcessEnvironment` は解決済みのシェル環境（4.2）から作り、git の共通の環境変数（4.4）は `removeValues(where:)` と添字で足し引きする。アプリの環境（`ProcessInfo`）から作るのは、シェル環境の取得とその退避（4.2）に限る。`description` は変数の数だけを返し、値をログやエラーに出さない。
 - 終了の表し方: 終了コードが 0 以外でも投げずに `CommandResult` で返す（git には 0 以外を正常な結果として返すコマンドがある）。0 以外をエラーにするかは呼び出し側が決める（`GitCLI` の `GitError.commandFailed`）。シグナルで終わったときも `.signaled` で返す。こちらが止めたときは投げる: タイムアウトは `ProcessError.timedOut`、Task のキャンセルは `CancellationError`、出力の上限は `ProcessError.outputLimitExceeded`。
 - 出力の上限: 標準出力は解析に使うので、切り詰めた結果を返さない。上限を超えたらプロセスグループを終了して投げる。標準エラーは人が読む診断なので終わりまで読み、末尾だけを残して `isStandardErrorTruncated` を立てる（4.5 の末尾 64 KiB の記録と GIT-08 の表示は、この末尾を使う）。読むのを止めると、子プロセスが書き込みで止まるか SIGPIPE で終わり、たとえば出力の多いフックでコミットが途中で止まるためである。
@@ -1626,6 +1630,30 @@ extension ProcessRunning {
 - 標準エラーは行に分けて渡したうえで、`run` と同じく末尾を `CommandResult.standardError` に残す。出力の上限、タイムアウト、キャンセル、投げるエラーも `run` と同じである。
 - `onStandardErrorLine` は、標準エラーを読む Task から 1 行ずつ順に呼ぶ。メインアクターには移らないので、UI に渡すのは呼び出し側が行う。すべての呼び出しは `run` が戻る（または投げる）前に終わる。
 - フェーズ 3 の `launch` は、別に作る（長命な実行は標準入力に書き、標準出力も行で読むので、形が違う）。
+
+長命な実行（T56。エージェントの CLI に使う。3.6）:
+
+```swift
+public struct LaunchLimits: Sendable, Hashable {
+    public var maximumLineLength: Int    // 標準出力の 1 行の上限
+    public var standardErrorTail: Int    // 標準エラーの末尾を残す長さ
+    public static let standard: LaunchLimits   // 1 行 64 MiB、末尾 64 KiB
+}
+extension ProcessError { case lineLengthExceeded(limit: Int) }   // 標準出力の 1 行が上限を超えた
+extension ProcessRunning {
+    func launch(_ spec: CommandSpec) async throws -> any LongRunningProcess   // LaunchLimits.standard
+    func launch(_ spec: CommandSpec, limits: LaunchLimits) async throws -> any LongRunningProcess
+        // 既定の実装は ProcessError.launchFailed を投げる（短命な実行だけを使うテストの偽物用）
+}
+```
+
+- 起動: 子プロセスが起動したら戻る。起動の失敗は短命な実行と同じ `ProcessError` に分ける。呼ぶ前に Task がキャンセルされていたら `CancellationError` を投げて起動しない。`createSession` と `teardownSequence` は短命な実行と同じにする。子プロセスは、`launch` を呼んだ Task が終わっても動き続ける。swift-subprocess の `run` の本体は切り離した Task で動かし、本体の中で出力を読み、終了の要求を待つ。
+- 標準入力: パイプを自分で作り、読み取り側を `.fileDescriptor` で渡す。書き込み側には `F_SETNOSIGPIPE` と close-on-exec を付ける。子プロセスが標準入力を閉じた後や終わった後の書き込みは、アプリの終了（SIGPIPE）でなく `ProcessError.ioFailed(errno: EPIPE)` になる。起動の後、親の読み取り側はすぐ閉じる（閉じないと、子プロセスが読み取り側を閉じても EPIPE にならない）。書き込みはブロックするので、プロセスごとの直列の `DispatchQueue` の上で行い、呼んだ順に書く。`closeStandardInput()` の後と、子プロセスが終わった後の書き込みも `ioFailed(errno: EPIPE)` にする。
+- 標準出力の行: 改行区切り JSON のため、区切りは `\n` だけにする。区切りの文字と行末の `\r` は含めず、空の行は渡さない。区切りのない最後の行も渡す。1 行が `maximumLineLength` を超えたら、行を分けずに（JSON の行を途中で切ると、別の行として読めてしまう）列を `ProcessError.lineLengthExceeded` で終え、プロセスグループを終了する。読まれない行はすべて残す（失うと応答を待つ要求が終わらない）。
+- 標準エラーの行: 進捗を受け取りながらの実行と同じく `\n` と `\r` で区切り、64 KiB を超えた行は分ける。読まれない行は新しい 1,000 行だけを残す（読まないと、たまり続けるため）。行とは別に、末尾 `standardErrorTail` バイトを残し、`standardErrorTail()` で返す。エージェントの異常終了の理由に使う（T59）。
+- 終了: `terminate(grace:)` は要求を本体へ渡し、本体がプロセスグループへ TERM を送り、猶予のうちにグループのすべてのプロセスが終わらなければ KILL を送る（短命な実行の「終了の手順」と同じ `ProcessGroup.terminate`）。シグナルは本体の中、つまり子プロセスを回収する前にだけ送るので、グループ ID の再利用の心配がない。もう終わっていれば何も送らずに終了の状態を返す。標準出力の列を読む Task がキャンセルされたとき（`AsyncThrowingStream` の `onTermination` の `.cancelled`）も、猶予を `terminationGracePeriod` として同じく終了する。子プロセスが自分で終わったときは、短命な実行と同じく残った子孫に触れない。参照を捨てても子プロセスは終わらないので、使う側（T59 のセッション）が `terminate` を呼ぶ。
+- 終わったとき: 標準出力と標準エラーが閉じた後に子プロセスの終了を待ち（短命な実行と同じ）、標準入力を閉じ、列を終え、`waitUntilExit()` を待つ側へ終了の状態を渡す。監視が起動の後に失敗したとき（swift-subprocess が終了の状態を得られないとき）は `.exited(-1)` を返す。
+- 1 行の上限を 64 MiB にするのは、Claude Code がツールの結果（読んだファイルの全文など）を 1 行の JSON で書くためである。
 
 - ログのカテゴリは `ProcessKit.exec` にする。起動、終了の状態、所要時間、タイムアウト、キャンセルを記録する。実行ファイルのパスは既定の private のままにし、引数、環境変数、標準入力、出力は記録しない。
 

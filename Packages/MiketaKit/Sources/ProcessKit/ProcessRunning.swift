@@ -2,8 +2,7 @@ import Foundation
 
 /// 子プロセスの実行（設計書 4.1）。
 ///
-/// - Note: 短命な実行（`run`）と、進捗を受け取りながらの短命な実行（T32）を持つ。長命な実行（`launch` と
-///   `LongRunningProcess`）はフェーズ 3 で足す。
+/// - Note: 短命な実行（`run`）と、進捗を受け取りながらの短命な実行（T32）と、長命な実行（`launch`。T56）を持つ。
 public protocol ProcessRunning: Sendable {
     /// 短命な実行。終了を待って、終了の状態と出力を返す。
     ///
@@ -29,9 +28,27 @@ public protocol ProcessRunning: Sendable {
         timeout: Duration?,
         onStandardErrorLine: @escaping @Sendable (Data) -> Void
     ) async throws -> CommandResult
+
+    /// 長命な実行（設計書 4.1）。子プロセスが起動したら戻る。標準入力はパイプで、`LongRunningProcess.write` で書く。
+    ///
+    /// - 起動の失敗は短命な実行と同じ `ProcessError` で投げる。呼ぶ前に Task がキャンセルされていたら
+    ///   `CancellationError` を投げる。
+    /// - 子プロセスは呼び出した Task が終わっても動き続ける。終えるのは `LongRunningProcess.terminate(grace:)`、
+    ///   または標準出力の行を読む Task のキャンセル。
+    func launch(_ spec: CommandSpec, limits: LaunchLimits) async throws -> any LongRunningProcess
 }
 
 extension ProcessRunning {
+    /// 既定の上限（`LaunchLimits.standard`）で長命な実行を起動する
+    public func launch(_ spec: CommandSpec) async throws -> any LongRunningProcess {
+        try await launch(spec, limits: .standard)
+    }
+
+    /// 既定の実装。起動できない（短命な実行だけを使うテストの偽物用）
+    public func launch(_ spec: CommandSpec, limits: LaunchLimits) async throws -> any LongRunningProcess {
+        throw ProcessError.launchFailed(errno: ENOTSUP)
+    }
+
     /// 既定の出力の上限（`OutputLimits.standard`）とタイムアウト（60 秒）で実行する
     public func run(_ spec: CommandSpec) async throws -> CommandResult {
         try await run(spec, limits: .standard, timeout: ProcessRunner.defaultTimeout)
