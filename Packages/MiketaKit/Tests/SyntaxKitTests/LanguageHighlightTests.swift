@@ -540,15 +540,55 @@ struct LanguageHighlightTests {
     }
 
     /// 編集を重ねた増分パースの結果が、全体からパースした結果と一致する（外部スキャナの状態の保存と復元を含む）。
+    ///
+    /// パースを区切らない（止めない）パーサで比べる。止めて再開したパースは、構文エラーを含む文書でエラー回復の
+    /// 形が変わりうるため（設計書 8.3）、区切ると遅い機械でだけ結果が食い違う。
     @Test(arguments: samples)
     func incrementalParseMatchesFullParse(sample: Sample) async throws {
-        let highlighter = SyntaxHighlighter()
+        let highlighter = SyntaxHighlighter(parseSlice: 0)
+        var tree = try await highlighter.parse(sample.text, language: sample.language)
+
+        for (edit, text) in Self.randomEdits(of: sample) {
+            tree = try await highlighter.reparse(tree, edit: edit, newText: text)
+            let full = try await highlighter.parse(text, language: sample.language)
+            #expect(tree.sExpression == full.sExpression)
+            let incrementalRuns = try await highlighter.highlights(tree, in: 0..<tree.utf16Length)
+            let fullRuns = try await highlighter.highlights(full, in: 0..<full.utf16Length)
+            #expect(incrementalRuns == fullRuns)
+        }
+    }
+
+    /// 区切りごとに止めて再開したパース（増分と全体）が、構文エラーを含まない文書では、止めずにパースした結果と一致する。
+    @Test(arguments: samples)
+    func slicedParseMatchesUnslicedParseWithoutErrors(sample: Sample) async throws {
+        let halts = CheckpointCounter(cancelAt: nil)
+        // tree-sitter はタイムアウトを 100 回の操作ごとに確かめるので、1 マイクロ秒ならほぼ毎回止まる
+        let sliced = SyntaxHighlighter(parseSlice: 0.000_001, cancellationCheckpoint: halts.reach)
+        let unsliced = SyntaxHighlighter(parseSlice: 0)
+        var tree = try await sliced.parse(sample.text, language: sample.language)
+        var parses = 1
+        #expect(tree.sExpression == (try await unsliced.parse(sample.text, language: sample.language)).sExpression)
+
+        for (edit, text) in Self.randomEdits(of: sample) {
+            tree = try await sliced.reparse(tree, edit: edit, newText: text)
+            parses += 1
+            let expected = try await unsliced.parse(text, language: sample.language)
+            guard !expected.hasError else { continue }
+            #expect(tree.sExpression == expected.sExpression)
+            #expect((try await sliced.parse(text, language: sample.language)).sExpression == expected.sExpression)
+            parses += 1
+        }
+        // フックは区切りごとに 1 回呼ばれる。パースの回数より多ければ、途中で止めて再開している
+        #expect(halts.count > parses, "\(halts.count) \(parses)")
+    }
+
+    /// 固定例に、種で決まる 20 回の編集を順に加えたもの（編集と、編集後の文書）
+    private static func randomEdits(of sample: Sample) -> [(edit: TextEdit, text: String)] {
         // 固定例の語と、構文を崩しやすい文字を挿し込む（順序を固定するため Set は使わない）
         let pieces = sample.text.split(whereSeparator: \.isWhitespace).map(String.init) + ["\n", " ", "\"", "😀"]
         var generator = SeededGenerator(seed: UInt64(sample.language.rawValue.utf8.reduce(0) { $0 &* 31 &+ UInt64($1) }))
         var text = sample.text
-        var tree = try await highlighter.parse(text, language: sample.language)
-
+        var edits: [(edit: TextEdit, text: String)] = []
         for _ in 0..<20 {
             var units = Array(text.utf16)
             let boundaries = HighlightTestSupport.characterBoundaries(of: text)
@@ -557,17 +597,10 @@ struct LanguageHighlightTests {
             let replacement = (0..<Int.random(in: 0...2, using: &generator))
                 .map { _ in pieces.randomElement(using: &generator)! }.joined()
             units.replaceSubrange(start..<end, with: Array(replacement.utf16))
-            let newText = String(decoding: units, as: UTF16.self)
-            let edit = TextEdit(range: start..<end, replacementLength: replacement.utf16.count)
-
-            tree = try await highlighter.reparse(tree, edit: edit, newText: newText)
-            text = newText
-            let full = try await highlighter.parse(text, language: sample.language)
-            #expect(tree.sExpression == full.sExpression)
-            let incrementalRuns = try await highlighter.highlights(tree, in: 0..<tree.utf16Length)
-            let fullRuns = try await highlighter.highlights(full, in: 0..<full.utf16Length)
-            #expect(incrementalRuns == fullRuns)
+            text = String(decoding: units, as: UTF16.self)
+            edits.append((TextEdit(range: start..<end, replacementLength: replacement.utf16.count), text))
         }
+        return edits
     }
 
     /// 対応する言語のすべてに固定例がある
