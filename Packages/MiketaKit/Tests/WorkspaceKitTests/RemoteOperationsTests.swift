@@ -463,6 +463,29 @@ struct RemoteOperationsTests {
         await close(session)
     }
 
+    /// 続行が次のコミットで止まったとき、新しい状態を読み終えるまで最中のままにする。
+    /// 古い状態（競合なし）のままスキップなどを許さない
+    @Test func controlStaysBusyUntilStatusIsReloaded() async throws {
+        let session = try await loadedSession(Self.status(.rebase, conflicts: 0))
+        let remote = session.remote
+        let stopped = Self.status(.rebase, conflicts: 1)
+        client.setStatus(stopped)
+        let reads = client.statusCount
+        client.hold()
+
+        let task = Task { try await remote.control(.continue) }
+        await client.waitForStatusCalls(reads + 1)
+        #expect(remote.activity == .controllingOperation(.continue))
+        #expect(remote.blocker(for: .skip) == .busy)
+
+        client.release(call: reads + 1)
+        _ = try await task.value
+        #expect(remote.activity == .idle)
+        #expect(remote.inProgressOperation == InProgressOperationStatus(operation: .rebase, conflictCount: 1))
+        #expect(remote.blocker(for: .continue) == .unresolvedConflicts)
+        await close(session)
+    }
+
     /// 続行・中止・スキップの最中は、コミットとほかのコマンドと、次の指示を実行できない
     @Test func controlBlocksCommitAndOtherCommands() async throws {
         let session = try await loadedSession(Self.status(.rebase, conflicts: 0))
