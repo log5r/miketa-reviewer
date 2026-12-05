@@ -13,10 +13,14 @@ extension CodeTextView {
     ///
     /// スクロールは `TextEngineAdapter.scrollToLine(_:)` に任せ、表示範囲の外のレイアウトを強制しない（設計書 8.1）。
     /// フォーカスは変えない（呼ぶ側がエディタを最初の応答者にする）。
-    func moveInsertionPoint(toLine line: Int) {
+    ///
+    /// - Parameter column: 行の中の位置（0 始まり。UTF-16 の単位）。行の長さに収める。nil なら行の先頭（会話のファイルの参照。T65）
+    func moveInsertionPoint(toLine line: Int, column: Int? = nil) {
         guard let lineIndex = document?.lineIndex else { return }
         let clamped = min(max(line, 0), lineIndex.lineCount - 1)
-        setSelectedRange(NSRange(location: lineIndex.lineStart(clamped), length: 0))
+        let range = lineIndex.range(ofLine: clamped)
+        let offset = min(max(column ?? 0, 0), range.count)
+        setSelectedRange(NSRange(location: range.lowerBound + offset, length: 0))
         engine.scrollToLine(clamped)
     }
 }

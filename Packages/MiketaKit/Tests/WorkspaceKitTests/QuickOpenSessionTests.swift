@@ -58,6 +58,22 @@ struct QuickOpenSessionTests {
         #expect(second.serial == first.serial + 1)
         #expect(documents.documents.count == 2)
     }
+
+    /// 行を指定して開くと、フォーカスと行を求める。行のない桁は渡さない（会話のファイルの参照。T65）
+    @Test func openRequestsCanAskForALine() throws {
+        let documents = OpenDocuments(content: FakeFileContents(), makeTextDocument: FakeTextDocumentFactory().make)
+        documents.handleOpenRequest(FileOpenRequest(path: path("a.txt"), presentation: .preview, line: 12, column: 3))
+        let request = try #require(documents.editorFocusRequest)
+        #expect(request.document.path == path("a.txt"))
+        #expect(request.document.isPreview)
+        #expect(request.line == 12)
+        #expect(request.column == 3)
+
+        documents.handleOpenRequest(FileOpenRequest(path: path("b.txt"), presentation: .pinned, movesFocusToEditor: true, column: 3))
+        let withoutLine = try #require(documents.editorFocusRequest)
+        #expect(withoutLine.line == nil)
+        #expect(withoutLine.column == nil)
+    }
 }
 
 /// 条件が満たされるまで、メインアクターを譲りながら待つ（上限 5 秒）

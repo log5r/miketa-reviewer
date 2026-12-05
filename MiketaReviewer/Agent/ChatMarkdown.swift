@@ -143,8 +143,8 @@ nonisolated enum ChatMarkdown {
 
     // MARK: - 整形
 
-    /// Markdown を整形する
-    static func render(_ markdown: String) -> Rendered {
+    /// Markdown を整形する。`links` があれば、ファイルの参照をリンクにする（コードブロックの中は除く。T65）
+    static func render(_ markdown: String, links: ChatFileLinks? = nil) -> Rendered {
         let output = NSMutableAttributedString()
         var codeBlocks: [CodeBlock] = []
         for (index, block) in blocks(markdown).enumerated() {
@@ -188,6 +188,7 @@ nonisolated enum ChatMarkdown {
                 output.append(inline(text, baseFont: bodyFont, paragraph: paragraphStyle(spacingBefore: 0, spacingAfter: 4)))
             }
         }
+        links?.apply(to: output, excluding: codeBlocks.map(\.range))
         return Rendered(text: output, codeBlocks: codeBlocks)
     }
 

@@ -223,18 +223,40 @@ final class DocumentViewController: NSViewController {
     // MARK: - フォーカス（T20）
 
     /// 中身を出したら、それを最初の応答者にする。もう出ていれば、すぐに移す
-    func focusContentWhenReady() {
+    ///
+    /// - Parameters:
+    ///   - line: 挿入位置を置く行（1 始まり）。読み込みと表示の状態の復元を待ってから置く（T65）
+    ///   - column: 桁（1 始まり。UTF-16 の単位）。行の長さに収める
+    func focusContentWhenReady(line: Int? = nil, column: Int? = nil) {
         wantsContentFocus = true
+        pendingLocation = line.map { (line: $0, column: column) }
         applyContentFocusIfNeeded()
     }
 
     /// 求めがあり、ウィンドウに載っていて、エディタか案内を出していれば、フォーカスを移す（読み込み中は待つ）
     private func applyContentFocusIfNeeded() {
+        applyPendingLocationIfPossible()
         guard wantsContentFocus, isViewLoaded, let window = view.window else { return }
         let target: NSView? = editor?.superview != nil ? editor?.textView : noticeView
         guard let target else { return }
+        // 行を待っている間（表示の状態の復元の前）は、フォーカスも待つ
+        if pendingLocation != nil, target === editor?.textView { return }
         wantsContentFocus = false
         window.makeFirstResponder(target)
+    }
+
+    /// 求められた行（T65）。エディタを出して、表示の状態を復元した後に置く。案内（バイナリなど）を出したら捨てる
+    private(set) var pendingLocation: (line: Int, column: Int?)?
+
+    private func applyPendingLocationIfPossible() {
+        guard let location = pendingLocation, isViewLoaded else { return }
+        if editor?.superview == nil {
+            if noticeView?.superview != nil { pendingLocation = nil }
+            return
+        }
+        guard let textView = editor?.textView, !needsViewStateRestore, textView.document != nil else { return }
+        pendingLocation = nil
+        textView.moveInsertionPoint(toLine: location.line - 1, column: location.column.map { $0 - 1 })
     }
 
     /// 入れる所の中身を `content` だけにする
@@ -399,7 +421,11 @@ final class DocumentViewController: NSViewController {
               let lineIndex = attachedDocument?.lineIndex
         else { return }
         needsViewStateRestore = false
-        defer { recordsViewState = true }
+        defer {
+            recordsViewState = true
+            // 求められた行は、復元した位置より優先する（T65）
+            applyContentFocusIfNeeded()
+        }
         guard let state = document.viewState else { return }
         let textView = editor.textView
         let length = lineIndex.utf16Length

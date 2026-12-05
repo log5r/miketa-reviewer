@@ -221,8 +221,13 @@ public final class OpenDocuments: FileOpenRequestHandling {
 
     public func handleOpenRequest(_ request: FileOpenRequest) {
         let document = open(request.path, presentation: request.presentation)
-        if request.movesFocusToEditor {
-            editorFocusRequest = EditorFocusRequest(document: document, serial: (editorFocusRequest?.serial ?? 0) &+ 1)
+        if request.movesFocusToEditor || request.line != nil {
+            editorFocusRequest = EditorFocusRequest(
+                document: document,
+                serial: (editorFocusRequest?.serial ?? 0) &+ 1,
+                line: request.line,
+                column: request.line == nil ? nil : request.column
+            )
         }
     }
 
@@ -667,4 +672,15 @@ public struct EditorFocusRequest {
     public let document: OpenDocument
     /// 求めるたびに増える番号。UI は前に処理した番号と比べる
     public let serial: UInt64
+    /// 挿入位置を置く行（1 始まり）。nil なら挿入位置を変えない（T65）
+    public let line: Int?
+    /// 挿入位置を置く桁（1 始まり。UTF-16 の単位）
+    public let column: Int?
+
+    public init(document: OpenDocument, serial: UInt64, line: Int? = nil, column: Int? = nil) {
+        self.document = document
+        self.serial = serial
+        self.line = line
+        self.column = column
+    }
 }

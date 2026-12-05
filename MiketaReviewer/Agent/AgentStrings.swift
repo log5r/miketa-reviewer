@@ -94,8 +94,48 @@ enum AgentStrings {
 
     // MARK: - 会話の行
 
-    static func toolCall(name: String, title: String) -> String {
-        String(localized: "\(name): \(title)", comment: "A tool call in the agent conversation. The arguments are the tool name and a short description")
+    /// ツール呼び出しの要約（T65）。`subject` はパス、コマンド、検索の語など。`name` はツールの名前
+    static func toolSummary(_ kind: ToolKind, name: String, subject: String) -> String {
+        if subject == name || subject.isEmpty {
+            return String(localized: "Used \(name)", comment: "A tool call in the agent conversation. The argument is the tool name")
+        }
+        return switch kind {
+        case .read:
+            String(localized: "Read \(subject)", comment: "A tool call in the agent conversation. The argument is a file path")
+        case .edit:
+            String(localized: "Edited \(subject)", comment: "A tool call in the agent conversation. The argument is a file path")
+        case .delete:
+            String(localized: "Deleted \(subject)", comment: "A tool call in the agent conversation. The argument is a file path")
+        case .move:
+            String(localized: "Moved \(subject)", comment: "A tool call in the agent conversation. The argument is a file path")
+        case .search:
+            String(localized: "Searched for \(subject)", comment: "A tool call in the agent conversation. The argument is a search pattern")
+        case .execute:
+            String(localized: "Ran \(subject)", comment: "A tool call in the agent conversation. The argument is a shell command")
+        case .think:
+            String(localized: "Subtask: \(subject)", comment: "A tool call that runs a subagent in the agent conversation. The argument is its description")
+        case .fetch:
+            String(localized: "Fetched \(subject)", comment: "A tool call in the agent conversation. The argument is a URL or a search query")
+        case .switchMode:
+            String(localized: "Changed the mode (\(name))", comment: "A tool call in the agent conversation that changes the mode. The argument is the tool name")
+        case .other:
+            String(localized: "\(name): \(subject)", comment: "A tool call in the agent conversation. The arguments are the tool name and a short description")
+        }
+    }
+
+    static let toolFailed = String(localized: "Failed", comment: "Appended to a tool call in the agent conversation when it failed")
+    static let thought = String(localized: "Thinking", comment: "Title of a collapsed thinking row in the agent conversation")
+    static let plan = String(localized: "Plan", comment: "Title of the plan (to-do list) in the agent conversation")
+    static let showDetails = String(localized: "Show Details", comment: "Disclosure button that shows more details (Git's output in an error alert, a row in the agent conversation)")
+    static let hideDetails = String(localized: "Hide Details", comment: "Accessibility label of the disclosure button of an expanded row in the agent conversation")
+    static let truncated = String(localized: "(truncated)", comment: "Shown at the end of a long tool output in the agent conversation")
+
+    static func planStatus(_ status: AgentPlan.Status) -> String {
+        switch status {
+        case .pending: String(localized: "Pending", comment: "Accessibility description of a plan item that hasn't started")
+        case .inProgress: String(localized: "In Progress", comment: "Accessibility description of a plan item in progress")
+        case .completed: String(localized: "Completed", comment: "Accessibility description of a completed plan item")
+        }
     }
 
     static func permissionRequested(title: String) -> String {

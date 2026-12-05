@@ -245,7 +245,7 @@ final class ErrorDetailsView: NSStackView {
 
         toggle.setButtonType(.pushOnPushOff)
         toggle.bezelStyle = .pushDisclosure
-        toggle.title = String(localized: "Show Details", comment: "Disclosure button in an error alert that shows Git's output")
+        toggle.title = String(localized: "Show Details", comment: "Disclosure button that shows more details (Git's output in an error alert, a row in the agent conversation)")
         toggle.state = .off
         toggle.target = self
         toggle.action = #selector(toggleDetails(_:))

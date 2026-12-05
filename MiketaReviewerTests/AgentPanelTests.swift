@@ -216,7 +216,7 @@ final class AgentPanelTests {
 
         let tool = ChatRowPresentation.content(for: .toolCall(ToolCall(id: "1", name: "Read", kind: .read, title: "a.swift")))
         #expect(tool.style == .secondary)
-        #expect(tool.text.string == AgentStrings.toolCall(name: "Read", title: "a.swift"))
+        #expect(tool.text.string == AgentStrings.toolSummary(.read, name: "Read", subject: "a.swift") + "…")
     }
 
     // MARK: - ウィンドウ

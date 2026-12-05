@@ -194,12 +194,12 @@ final class EditorTabsViewController: NSViewController {
         applyFocusRequest()
     }
 
-    /// クイックオープンから開いたタブのエディタへフォーカスを移す（T20、設計書 2.5）。
+    /// クイックオープンと会話のファイルの参照（T65。行を指定する）から開いたタブのエディタへフォーカスを移す（T20、設計書 2.5）。
     /// エディタがまだなければ（読み込み中、ビューを作る前）、出したときに移す
     private func applyFocusRequest() {
         guard let request = documents.editorFocusRequest, request.serial != handledFocusSerial else { return }
         handledFocusSerial = request.serial
-        documentViewController(for: request.document)?.focusContentWhenReady()
+        documentViewController(for: request.document)?.focusContentWhenReady(line: request.line, column: request.column)
     }
 
     private func makeTabContent(for document: OpenDocument) -> any EditorTabContent {
