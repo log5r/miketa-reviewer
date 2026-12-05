@@ -3378,9 +3378,10 @@ xcodebuild build -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -desti
 xcodebuild test -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS' -only-testing:MiketaReviewerTests
 xcodebuild build-for-testing -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS'
 xcodebuild test -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS' -only-testing:MiketaReviewerUITests   # 画面上でアプリが操作される
-MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter PerformanceTests   # PerformanceTests を作った後
+MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter PerformanceTests --no-parallel   # PerformanceTests を作った後
 ```
 
+- 性能テストは `--no-parallel` で 1 つずつ実行する。並列に実行すると、10 万ファイルを作るテストなどと CPU を取り合い、計測が上限を超えることがある（計画 2 の T54 で、11 本のうち差分の計算と構文の 2 つのスイートが上限を超え、単独では余裕をもって収まった）。
 - アプリのテストは、共有スキーム（`MiketaReviewer.xcodeproj/xcshareddata/xcschemes/MiketaReviewer.xcscheme`）を使う。Xcode が自動生成するスキームには UI テストのターゲットが入らないためである。
 - 共有スキームの `xcodebuild test` は UI テストも実行する。UI テストは画面上でアプリを操作し、初回は権限の確認が出うるので、普段はユニットテストだけを実行する（`-only-testing:MiketaReviewerTests`）。UI テストのターゲットは、常に `build-for-testing` が通る状態に保つ。
 

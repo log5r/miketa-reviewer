@@ -31,8 +31,8 @@ final class JapaneseLocalizationUITests: XCTestCase {
     private static let gitStatusIdentifier = "settings-git-status"
     /// アプリの `ChangesNavigatorViewController.outlineAccessibilityIdentifier`
     private static let changesListIdentifier = "changes-list"
-    /// アプリの `CommitViewController.Identifier.panel`
-    private static let commitPanelIdentifier = "commit-panel"
+    /// アプリの `CommitViewController.Identifier.subject`（入力欄の入れ物は読み上げの要素にならないので、件名の欄で探す）
+    private static let commitSubjectIdentifier = "commit-subject"
     /// アプリの `WorkspaceToolbar.SourceControlIdentifier.branchPicker`
     private static let branchPickerIdentifier = "toolbar-branch-picker"
     /// アプリの `DiffTabViewController.comparisonAccessibilityIdentifier` と `DiffViewController.tableAccessibilityIdentifier`
@@ -384,7 +384,7 @@ final class JapaneseLocalizationUITests: XCTestCase {
         let row = list.descendant(identifiedBy: "change-unstaged-alpha.txt")
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(list.descendant(identifiedBy: "change-untracked-gamma.txt").waitForExistence(timeout: 10))
-        XCTAssertTrue(window.descendant(identifiedBy: Self.commitPanelIdentifier).waitForExistence(timeout: 10))
+        XCTAssertTrue(window.textFields.element(identifiedBy: Self.commitSubjectIdentifier).waitForExistence(timeout: 10))
         assertTranslated(try texts(in: window), screen: "「変更」ナビゲータとコミットの入力欄", allowing: allowed)
 
         // 一覧のコンテキストメニュー
