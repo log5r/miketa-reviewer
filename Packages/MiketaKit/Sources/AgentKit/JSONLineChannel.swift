@@ -111,7 +111,8 @@ public actor JSONLineChannel {
     /// 応答を待たずに送る（通知、相手の要求への応答）
     public func send(_ message: Data) async throws {
         guard !message.contains(0x0A) else { throw JSONLineChannelError.messageContainsNewline }
-        try await enqueueSend(message)
+        guard !isClosed else { throw JSONLineChannelError.closed }
+        try await enqueueSend(message).value.get()
     }
 
     /// 要求を送り、応答を待つ。応答のバイト列を返す（読み方は呼び出し側が決める）。
@@ -120,18 +121,14 @@ public actor JSONLineChannel {
         guard !message.contains(0x0A) else { throw JSONLineChannelError.messageContainsNewline }
         guard !isClosed else { throw JSONLineChannelError.closed }
         guard pending[id] == nil else { throw JSONLineChannelError.duplicateRequestID(id) }
+        try Task.checkCancellation()
+        // 中断する前に送信の列へ入れる。後から呼んだ send に追い越されないようにする
+        let sending = enqueueSend(message)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                // 入る前にキャンセルされていたら、onCancel は登録より先に走っている
-                guard !Task.isCancelled else {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
                 pending[id] = continuation
                 Task {
-                    do {
-                        try await enqueueSend(message)
-                    } catch {
+                    if case .failure(let error) = await sending.value {
                         fail(id, with: error)
                     }
                 }
@@ -147,11 +144,17 @@ public actor JSONLineChannel {
         failPending()
     }
 
+    /// 応答を待っている要求の数（テスト用）
+    var pendingRequestCount: Int { pending.count }
+
+    /// 送信の列に何か入ったことがあるか（テスト用）
+    var hasQueuedSend: Bool { sendTail != nil }
+
     // MARK: 送信
 
-    /// 前の送信が終わってから送る。actor の再入で順が入れ替わらないよう、Task をつなぐ
-    private func enqueueSend(_ message: Data) async throws {
-        guard !isClosed else { throw JSONLineChannelError.closed }
+    /// 前の送信が終わってから送る Task を作り、送信の列の最後につなぐ。actor の再入で順が入れ替わらないよう、
+    /// 中断せずに（呼んだ時点で）列へ入れる
+    private func enqueueSend(_ message: Data) -> Task<Result<Void, any Error>, Never> {
         let previous = sendTail
         let transport = transport
         let task = Task<Result<Void, any Error>, Never> {
@@ -164,7 +167,7 @@ public actor JSONLineChannel {
             }
         }
         sendTail = Task { _ = await task.value }
-        try await task.value.get()
+        return task
     }
 
     // MARK: 受信

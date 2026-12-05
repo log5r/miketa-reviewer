@@ -2378,7 +2378,7 @@ public actor JSONLineChannel {
 
 - メッセージ ID の位置: JSON-RPC 形式（Codex）はトップレベルの `id` で、`method` があれば要求か通知、`result` か `error` があれば応答である。Claude Code の制御プロトコルは `control_request` の `request_id` と、`control_response` の `response.request_id` で、それ以外の種類（`assistant`、`stream_event`、`result` など）は通知として扱う。この違いを `MessageRouting` に閉じ込め、Claude Code の分は `AgentClaudeCode` に置く（T58）。
 - 受け取った行は `routing` で分け、こちらの要求への応答は `request` の戻り値に渡し、それ以外は `incoming` に渡す。JSON として読めない行、知らない形の行、待っていない ID の応答（キャンセルの後に遅れて届いたものを含む）は、捨てずに `.unknown(raw:)` として渡して読み続ける（AG-28）。
-- 送信は呼んだ順に 1 つずつ行う。actor の再入で順が入れ替わらないよう、前の送信の Task につないで送る。送るメッセージが改行を含めば断る。
+- 送信は呼んだ順に 1 つずつ行う。actor の再入で順が入れ替わらないよう、前の送信の Task につないで送る。`request` も `send` も、最初に中断する前に送信の列へ入れる（応答を待つ要求が、後から呼んだ送信に追い越されないようにする）。送るメッセージが改行を含めば断る。
 - 送受信が閉じたら（相手が閉じた、受信が失敗した）、応答を待つ要求を `JSONLineChannelError.closed` で失敗させ、`incoming` を終える。`close()` は送信の側を閉じて待つ要求を失敗させ、受信は相手が閉じるまで続ける。要求を待つ Task がキャンセルされたら `CancellationError` を投げる。
 - 要求の ID は呼び出し側が振る（プロバイダごとに形が違うため）。応答を待っている ID をもう一度使うと断る。
 

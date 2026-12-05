@@ -1,4 +1,4 @@
-import AgentKit
+@testable import AgentKit
 import Foundation
 import Synchronization
 import Testing
@@ -246,6 +246,25 @@ struct JSONLineChannelTests {
             }
         }
         #expect(Set(transport.sentLines) == Set((0..<40).map { #"{"n":\#($0)}"# }))
+    }
+
+    @Test func requestsAndSendsKeepTheirCallOrder() async throws {
+        let (channel, transport) = await makeChannel()
+        // 最初の送信を止めておき、その間に要求と送信を呼ぶ
+        transport.setSendDelay(.milliseconds(200))
+        let first = Task { try await channel.send(Data(#"{"n":0}"#.utf8)) }
+        while await !channel.hasQueuedSend {
+            await Task.yield()
+        }
+        let request = Task { try await channel.request(id: .integer(1), Data(#"{"n":1}"#.utf8)) }
+        while await channel.pendingRequestCount == 0 {
+            await Task.yield()
+        }
+        try await channel.send(Data(#"{"n":2}"#.utf8))
+        try await first.value
+        #expect(transport.sentLines == [#"{"n":0}"#, #"{"n":1}"#, #"{"n":2}"#])
+        transport.deliver(#"{"kind":"response","id":1}"#)
+        _ = try await request.value
     }
 
     @Test func messagesWithNewlinesAreRejected() async throws {
