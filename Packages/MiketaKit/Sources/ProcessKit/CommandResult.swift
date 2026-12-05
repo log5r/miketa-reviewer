@@ -69,6 +69,9 @@ public enum ProcessError: Error, Sendable, Hashable {
     case timedOut(Duration)
     /// 標準出力が上限を超えたので、プロセスグループを終了した。値は上限（バイト）
     case outputLimitExceeded(limit: Int)
-    /// 入出力、プロセスの監視、標準入力の一時ファイルの失敗。値は errno（分かるとき）
+    /// 入出力、プロセスの監視、標準入力の一時ファイルの失敗。値は errno（分かるとき）。
+    /// 長命な実行で、子プロセスが標準入力を閉じた後や終わった後に書いたときも、この値（EPIPE）になる
     case ioFailed(errno: Int32?)
+    /// 長命な実行で、標準出力の 1 行が上限を超えたので、プロセスグループを終了した。値は上限（バイト）
+    case lineLengthExceeded(limit: Int)
 }

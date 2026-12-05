@@ -80,7 +80,7 @@ public struct ProcessRunner: ProcessRunning {
 // MARK: - 実行
 
 extension ProcessRunner {
-    private static let logger = Logger(
+    static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "MiketaKit",
         category: "ProcessKit.exec"
     )
@@ -249,7 +249,7 @@ extension ProcessRunner {
     }
 
     /// swift-subprocess の構成。`createSession` で端末から切り離し、終了の手順をプロセスグループへ向ける（設計書 4.1）
-    private static func makeConfiguration(
+    static func makeConfiguration(
         _ spec: CommandSpec,
         gracePeriod: Duration,
         passing descriptors: [CInt: FileDescriptor]
@@ -272,7 +272,7 @@ extension ProcessRunner {
     }
 
     /// 起動と監視の失敗を、投げるエラー（`ProcessError` か `CancellationError`）に写す
-    private static func launchError(_ error: any Error, spec: CommandSpec) -> any Error {
+    static func launchError(_ error: any Error, spec: CommandSpec) -> any Error {
         if error is CancellationError || Task.isCancelled {
             return CancellationError()
         }

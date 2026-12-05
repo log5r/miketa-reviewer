@@ -557,6 +557,7 @@ extension ProcessError {
         case .timedOut(let timeout): "timed out after \(timeout)"
         case .outputLimitExceeded(let limit): "output exceeded \(limit) bytes"
         case .ioFailed(let code): "I/O failed, errno \(code.map(String.init) ?? "unknown")"
+        case .lineLengthExceeded(let limit): "a line exceeded \(limit) bytes"
         }
     }
 }
