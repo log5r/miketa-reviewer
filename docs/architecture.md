@@ -2274,28 +2274,82 @@ public protocol AgentSession: AnyObject, Sendable {
 - `AgentCapabilities` は、モードとモデルの候補、途中での切り替えの可否、思考の表示の可否、スラッシュコマンドの一覧などを持つ。UI はこれを見て出し分ける。プロバイダの種類で分岐しない。
 - 権限の選択肢は、ACP と同じく「今回だけ許可／常に許可／今回は拒否／常に拒否」と、拒否の理由（任意）で表す。Codex で理由を本文として続けて送る変換（AG-06）は、`AgentCodex` の中で行う。
 
+型の細部（T57。計画 3 の N2）。すべて `AgentKit`（全 OS）に置き、`Sendable` と `Hashable` にする。
+
+```swift
+// 識別子。文字列を包む（MessageID だけは数か文字列）
+public struct AgentProviderID { static let claudeCode, codex }   // "claude-code"、"codex"
+public struct AgentSessionID, TurnID, PermissionRequestID, ToolCallID, AgentModeID, AgentModelID, ReasoningEffort
+public enum MessageID { case integer(Int64), string(String) }
+
+public struct AgentSessionConfig { var workingDirectory: URL; var mode: AgentModeID?; var model: AgentModelID?; var effort: ReasoningEffort? }
+public struct AgentSessionSummary { var id; var provider; var title: String?; var updatedAt: Date? }   // AG-10
+
+// プロンプトの内容（ACP の ContentBlock の text と resource_link に当たる）
+public enum PromptContent { case text(String), reference(FileReference) }
+public struct FileReference { var path: String; var lines: ClosedRange<Int>?; var isDirectory: Bool }   // 作業ディレクトリからの相対パス、1 始まり
+
+public struct AgentCapabilities {
+    var modes: [AgentMode]; var currentMode: AgentModeID?; var canSwitchMode: Bool
+    var models: [AgentModel]; var currentModel: AgentModelID?; var canSwitchModel: Bool
+    var currentEffort: ReasoningEffort?; var canChangeEffortDuringSession: Bool
+    var showsThinking: Bool; var slashCommands: [String]
+}
+public struct AgentMode { var id; var name: String?; var skipsPermissionPrompts: Bool }   // 真なら警告を伴う操作で選ぶ（AG-08）
+public struct AgentModel { var id; var name: String?; var description: String?; var efforts: [ReasoningEffort] }
+
+public struct AgentDetection {   // 細部は T60
+    var provider; var executable: URL?; var source: Source?   // override、path、wellKnownLocation
+    var version: AgentVersion?; var compatibility: Compatibility   // verified、newerThanVerified、tooOld、unknown
+    var login: LoginState                                           // loggedIn、notLoggedIn、unknown
+    var isUsable: Bool { get }   // 見つかり、範囲内か新しく、未ログインでない
+}
+public struct AgentVersion: Comparable   // 数の並び。"2.1.337 (Claude Code)" の先頭を読む
+```
+
+- `AgentSession.capabilities` は `async` で読む（実装は actor にしてよい）。`events` は 1 つのセッションで 1 度だけ読む。
+- 権限要求への応答は `PermissionDecision`（`allow(always:revisedEdit:)`、`reject(always:reason:)`）で表す。「常に」の範囲はセッションの間で、CLI の設定ファイルには書かない（M9）。`revisedEdit` は、利用者が提案を直してから承認したとき（M10）の直した内容である。
+
 ### 6.2 イベント
 
 ACP の `session/update` の区分に合わせる。
 
 ```swift
-public enum AgentEvent: Sendable {
-    case turnStarted(TurnID)
-    case messageChunk(ContentChunk)            // agent_message_chunk
-    case thoughtChunk(ContentChunk)            // agent_thought_chunk
-    case toolCall(ToolCall)                    // tool_call（kind、title、locations、diff を含む content）
-    case toolCallUpdate(ToolCallUpdate)        // tool_call_update（status、content）
-    case plan(Plan)                            // plan
-    case permissionRequest(PermissionRequest)  // session/request_permission に当たる
-    case usage(UsageUpdate), capabilitiesChanged(AgentCapabilities)   // AG-21、AG-28
-    case turnEnded(TurnID, StopReason)         // end_turn、cancelled、refusal など
-    case unknown(RawMessage)                   // 未知の種類。捨てずに記録して続行する（AG-28）
-    case terminated(AgentTermination)
+public struct AgentEvent: Sendable {
+    public var kind: Kind
+    public var raw: RawMessage?                  // 受け取った JSON のバイト列
+    public enum Kind {
+        case turnStarted(TurnID)
+        case messageChunk(ContentChunk)            // agent_message_chunk
+        case thoughtChunk(ContentChunk)            // agent_thought_chunk
+        case toolCall(ToolCall)                    // tool_call（kind、title、locations、編集を含む content）
+        case toolCallUpdate(ToolCallUpdate)        // tool_call_update（status、content）
+        case plan(AgentPlan)                       // plan
+        case permissionRequest(PermissionRequest)  // session/request_permission に当たる
+        case permissionRequestResolved(PermissionRequestID)   // 相手の側で取り消された、決まった
+        case usage(UsageUpdate), capabilitiesChanged(AgentCapabilities)   // AG-21、AG-28
+        case turnEnded(TurnID, StopReason)         // endTurn、maxTokens、maxTurnRequests、refusal、cancelled、error(message:)
+        case unknown                               // 未知の種類。raw を記録して続行する（AG-28）
+        case terminated(AgentTermination)          // closed、exited、signaled、connectionFailed と、標準エラーの末尾
+    }
 }
+public struct ContentChunk { var text: String; var messageID: String? }
+public struct ToolCall { var id; var name: String; var kind: ToolKind; var title: String; var status: ToolCallStatus
+                         var locations: [ToolCallLocation]; var content: [ToolCallContent]; var rawInput: JSONValue? }
+public struct ToolCallUpdate { var id; var status, title, locations, content: …?; var rawOutput: JSONValue? }   // nil は変えない
+public enum ToolKind { read, edit, delete, move, search, execute, think, fetch, switchMode, other }   // ACP と同じ
+public enum ToolCallStatus { pending, inProgress, completed, failed }
+public struct ToolCallLocation { var path: String; var line: Int? }
+public enum ToolCallContent { case text(String), edit(FileEdit) }
+public enum FileEdit { case write(path:content:), replace(path:oldString:newString:replaceAll:) }   // AG-07
+public struct PermissionRequest { var id; var toolCall: ToolCall; var options: [PermissionOption] }
+public enum PermissionOption { allowOnce, allowAlways, rejectOnce, rejectAlways }
+public struct RawMessage { var data: Data }        // 1 行。json で読める
+public enum JSONValue { null, bool, integer(Int64), number(Double), string, array, object }   // 型を決めない部分
 ```
 
-- 各イベントは `raw: RawMessage?`（受け取った JSON のバイト列）を持ち、プロバイダ固有の情報を失わない。
-- 編集の提案の差分（AG-07）は、`ToolCall` の content の差分項目（パス、旧テキスト、新テキスト）で表す。Claude Code では、権限要求の input からこれを作る。
+- 各イベントは `raw` を持ち、プロバイダ固有の情報を失わない。1 つのメッセージから複数のイベントができるとき（Claude Code の assistant メッセージに本文とツール呼び出しがあるなど）は、最初のイベントだけが `raw` を持つ（会話の記録で同じ行を重ねないため。6.5）。
+- 編集の提案（AG-07）は、`ToolCall` の content の `FileEdit` で表す。ACP の差分（旧テキストと新テキストの全文）でなく、Write は全文、Edit は置換の前後の文字列と全置換かどうかを持つ。コーデックはファイルを読まないので、ファイル全体の差分にするのは T68（ディスクの内容に置換を当てる）である。Claude Code では、権限要求の input からこれを作る。
 
 ### 6.3 送受信、コーデック、テスト
 
@@ -2306,14 +2360,27 @@ public protocol LineTransport: Sendable {
     func send(line: Data) async throws
     func close() async
 }
+/// メッセージから種類と ID を取り出す方法。プロバイダごとに作る
+public protocol MessageRouting: Sendable {
+    func classify(_ message: JSONValue) -> MessageClassification?   // response(id)、request(id)、notification。知らない形は nil
+}
+public struct JSONRPCRouting: MessageRouting   // id と method、result、error の有無で分ける
 /// 改行区切り JSON の送受信と要求・応答の対応付け（JSON-RPC 形式と Claude Code の制御プロトコルの両方の土台）
 public actor JSONLineChannel {
-    public init(transport: any LineTransport)
-    public func send(_ message: Data) async throws
-    public func request(id: MessageID, _ message: Data) async throws -> Data
-    public var incoming: AsyncStream<IncomingMessage> { get }   // 通知と相手からの要求
+    public init(transport: any LineTransport, routing: any MessageRouting)
+    public func start()                                          // 受信を始める
+    public func send(_ message: Data) async throws               // 応答を待たない（通知、相手の要求への応答）
+    public func request(id: MessageID, _ message: Data) async throws -> RawMessage
+    public func close() async
+    public nonisolated let incoming: AsyncStream<IncomingMessage>   // notification、request(id)、unknown(raw)
 }
 ```
+
+- メッセージ ID の位置: JSON-RPC 形式（Codex）はトップレベルの `id` で、`method` があれば要求か通知、`result` か `error` があれば応答である。Claude Code の制御プロトコルは `control_request` の `request_id` と、`control_response` の `response.request_id` で、それ以外の種類（`assistant`、`stream_event`、`result` など）は通知として扱う。この違いを `MessageRouting` に閉じ込め、Claude Code の分は `AgentClaudeCode` に置く（T58）。
+- 受け取った行は `routing` で分け、こちらの要求への応答は `request` の戻り値に渡し、それ以外は `incoming` に渡す。JSON として読めない行、知らない形の行、待っていない ID の応答（キャンセルの後に遅れて届いたものを含む）は、捨てずに `.unknown(raw:)` として渡して読み続ける（AG-28）。
+- 送信は呼んだ順に 1 つずつ行う。actor の再入で順が入れ替わらないよう、前の送信の Task につないで送る。`request` も `send` も、最初に中断する前に送信の列へ入れる（応答を待つ要求が、後から呼んだ送信に追い越されないようにする）。送るメッセージが改行を含めば断る。
+- 送受信が閉じたら（相手が閉じた、受信が失敗した）、応答を待つ要求を `JSONLineChannelError.closed` で失敗させ、`incoming` を終える。`close()` は送信の側を閉じて待つ要求を失敗させ、受信は相手が閉じるまで続ける。要求を待つ Task がキャンセルされたら `CancellationError` を投げる。
+- 要求の ID は呼び出し側が振る（プロバイダごとに形が違うため）。応答を待っている ID をもう一度使うと断る。
 
 - `JSONLineChannel` を全 OS の `AgentKit` に置き、`ProcessKit` に依存させないのは、将来の iOS のリモートホスト（仕様 6.1 の A）で、ソケットなど別の `LineTransport` の上でそのまま再利用するためである。
 - コーデック（行 ↔ メッセージの型）は、状態を持たない純粋関数にする。テストの固定例には、実際の CLI から採った記録を使い、個人情報（パス、ユーザー名、本文）は置き換えておく。
