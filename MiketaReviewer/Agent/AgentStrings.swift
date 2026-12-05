@@ -5,6 +5,27 @@ import Foundation
 enum AgentStrings {
     static let menuTitle = String(localized: "Agent", comment: "Menu title for the agent commands")
     static let newSession = String(localized: "New Session", comment: "Agent menu item and button that start a new agent session")
+    // セッションの一覧と再開（T69）
+    static let resumeSession = String(
+        localized: "Resume Session…",
+        comment: "Agent menu item and button that show the list of agent sessions to resume"
+    )
+    static let resumeSessionTitle = String(localized: "Resume Session", comment: "Title of the sheet that lists agent sessions to resume")
+    static let resume = String(localized: "Resume", comment: "Default button of the sheet that resumes the selected agent session")
+    static let untitledSession = String(localized: "(Untitled)", comment: "Shown in the session list for an agent session without a title")
+    static let sessionTitleColumn = String(localized: "Title", comment: "Column header of the agent session list: the first message")
+    static let sessionDateColumn = String(localized: "Updated", comment: "Column header of the agent session list: when the session was last used")
+    static let sessionOriginColumn = String(localized: "Created In", comment: "Column header of the agent session list: where the session was started")
+    static let sessionOriginApp = String(localized: "This App", comment: "Agent session list: the session is known to this app")
+    static let sessionOriginExternal = String(
+        localized: "Elsewhere",
+        comment: "Agent session list: the session was started outside this app, for example in Terminal"
+    )
+    static let noSessionsToResume = String(
+        localized: "There are no sessions to resume.",
+        comment: "Shown in the agent session list when it is empty"
+    )
+    static let openSessionFailed = String(localized: "The session couldn't be opened.", comment: "Agent panel notice when opening a session from the list failed")
     static let showInspector = String(
         localized: "Show Inspector",
         comment: "View menu item. AppKit changes it to Hide Inspector while the inspector is shown"

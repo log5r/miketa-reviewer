@@ -112,7 +112,15 @@ final class AgentAreaTests {
             AgentDetection(provider: id, executable: nil, source: nil, version: nil, compatibility: .unknown, login: .unknown)
         }
 
-        func listSessions(cwd: URL) async throws -> [AgentSessionSummary] { [] }
+        /// 外部の一覧（T69）。nil なら投げる
+        let external = Mutex<[AgentSessionSummary]?>([])
+        let listedDirectories = Mutex<[URL]>([])
+
+        func listSessions(cwd: URL) async throws -> [AgentSessionSummary] {
+            listedDirectories.withLock { $0.append(cwd) }
+            guard let external = external.withLock({ $0 }) else { throw TestError() }
+            return external
+        }
 
         func startSession(_ config: AgentSessionConfig) async throws -> any AgentSession {
             calls.withLock { $0.started.append(config) }
@@ -501,6 +509,11 @@ final class AgentAreaTests {
         let area = makeArea()
         await area.restore(AgentAreaState(session: Self.reference))
         #expect(area.conversation.items.map(\.content) == [.permissionRequest(request, .resolved)])
+
+        // 一覧から開いたときも同じ（T69）
+        let other = makeArea()
+        try await other.openSession(AgentSessionListItem(reference: Self.reference, title: nil, updatedAt: nil, origin: .app))
+        #expect(other.conversation.items.map(\.content) == [.permissionRequest(request, .resolved)])
     }
 
     /// 制限モードでも記録は出すが、再開はしない
@@ -590,5 +603,150 @@ final class AgentAreaTests {
         #expect(area.conversation.items.isEmpty)
         await area.close()
         #expect(await store.loadIndex().sessions.map(\.id) == ["session-1", "session-2"])
+    }
+
+    // MARK: 一覧と開く（T69。AG-10、WS-05）
+
+    /// 索引と外部の一覧を併せ、同じセッションは 1 つにし、更新日時の新しい順に並べる
+    @Test func mergeCombinesTheIndexAndTheExternalList() {
+        let day: TimeInterval = 86_400
+        let index = [
+            AgentSessionRecord(provider: .claudeCode, id: "app-old", title: "古い", createdAt: Self.date, updatedAt: Self.date),
+            AgentSessionRecord(provider: .claudeCode, id: "both", title: nil, createdAt: Self.date, updatedAt: Self.date + day),
+            AgentSessionRecord(provider: .claudeCode, id: "app-new", title: "新しい", createdAt: Self.date, updatedAt: Self.date + 3 * day),
+        ]
+        let external = [
+            // アプリで使った後にターミナルで続けた。日時は新しいほう、題名は索引になければ外部のもの
+            AgentSessionSummary(id: "both", provider: .claudeCode, title: "  外で続けた\n2 行目", updatedAt: Self.date + 4 * day),
+            AgentSessionSummary(id: "external", provider: .claudeCode, title: String(repeating: "長", count: 100), updatedAt: Self.date + 2 * day),
+            AgentSessionSummary(id: "undated-b", provider: .claudeCode, title: nil, updatedAt: nil),
+            AgentSessionSummary(id: "undated-a", provider: .claudeCode, title: "日時なし", updatedAt: nil),
+        ]
+        let items = AgentSessionList.merge(index: index, external: external)
+        #expect(items.map(\.reference.id) == ["both", "app-new", "external", "app-old", "undated-a", "undated-b"])
+        #expect(items[0] == AgentSessionListItem(
+            reference: AgentSessionReference(provider: .claudeCode, id: "both"), title: "外で続けた", updatedAt: Self.date + 4 * day, origin: .app
+        ))
+        #expect(items.map(\.origin) == [.app, .app, .external, .app, .external, .external])
+        #expect(items[2].title == String(repeating: "長", count: AgentSessionRecord.titleLimit) + "…")
+        // 索引の日時のほうが新しければ索引のもの
+        let later = AgentSessionList.merge(
+            index: [AgentSessionRecord(provider: .claudeCode, id: "both", title: "題", createdAt: Self.date, updatedAt: Self.date + day)],
+            external: [AgentSessionSummary(id: "both", provider: .claudeCode, title: "外", updatedAt: Self.date)]
+        )
+        #expect(later == [AgentSessionListItem(
+            reference: AgentSessionReference(provider: .claudeCode, id: "both"), title: "題", updatedAt: Self.date + day, origin: .app
+        )])
+    }
+
+    /// 一覧は作業ディレクトリでプロバイダに尋ねる。外部の一覧が失敗したら索引だけにする。CLI は起動しない
+    @Test func listSessionsUsesTheIndexAndTheProvider() async throws {
+        let area = makeArea()
+        try await area.startNewSession(provider: .claudeCode)
+        _ = try await area.send([.text("アプリの話")])
+        await store.flush()
+        provider.external.withLock { $0 = [AgentSessionSummary(id: "outside", provider: .claudeCode, title: "外の話", updatedAt: Self.date + 60)] }
+
+        let items = await area.listSessions(provider: .claudeCode)
+        #expect(items.map(\.title) == ["外の話", "アプリの話"])
+        #expect(items.map(\.origin) == [.external, .app])
+        #expect(provider.listedDirectories.withLock { $0.map(\.path) } == ["/tmp/Project"])
+        // ほかのプロバイダの索引は出さない
+        #expect(await area.listSessions(provider: .codex).isEmpty)
+
+        provider.external.withLock { $0 = nil }
+        #expect(await area.listSessions(provider: .claudeCode).map(\.title) == ["アプリの話"])
+        #expect(provider.calls.withLock { $0.started.count == 1 && $0.resumed.isEmpty })
+        await area.close()
+    }
+
+    /// アプリのセッションを開くと、今のセッションを閉じ、記録から会話を出す。CLI は次の送信で再開する
+    @Test func openingAnAppSessionShowsItsConversation() async throws {
+        let area = makeArea()
+        try await area.startNewSession(provider: .claudeCode)
+        _ = try await area.send([.text("一つ目")])
+        await settle { !area.conversation.items.isEmpty }
+        try await area.startNewSession(provider: .claudeCode)
+        let second = try #require(provider.lastSession)
+        await store.flush()
+
+        let items = await area.listSessions(provider: .claudeCode)
+        let first = try #require(items.first { $0.reference == Self.reference })
+        try await area.openSession(first)
+
+        #expect(second.isClosed)
+        #expect(area.session == AgentAreaSession(reference: Self.reference, status: .suspended))
+        #expect(area.conversation.items.map(\.content).first == .userMessage("turn-1", [.text("一つ目")]))
+        #expect(area.lastConversationChange == ConversationChange.none)
+        #expect(area.coordinator == nil)
+        #expect(provider.calls.withLock { $0.resumed.isEmpty })
+
+        // 同じセッションをもう一度開いても何もしない
+        try await area.openSession(first)
+        #expect(area.session?.status == .suspended)
+
+        _ = try await area.send([.text("続き")])
+        #expect(provider.calls.withLock { $0.resumed.map(\.0) } == ["session-1"])
+        await area.close()
+        let entries = await store.loadTranscript(Self.reference).records.map(\.entry)
+        #expect(entries.contains(.turnStarted("turn-1", prompt: [.text("続き")])))
+        #expect(await store.loadIndex().sessions.map(\.id) == ["session-1", "session-2"])
+    }
+
+    /// 外部のセッションを開くと、会話は空のまま索引に足す（M11）。送ると同じ ID で再開し、題名は変えない
+    @Test func openingAnExternalSessionAddsItToTheIndex() async throws {
+        let area = makeArea()
+        let item = AgentSessionListItem(
+            reference: AgentSessionReference(provider: .claudeCode, id: "outside"), title: "外の話", updatedAt: Self.date - 60, origin: .external
+        )
+        try await area.openSession(item)
+        #expect(area.session == AgentAreaSession(reference: item.reference, status: .suspended))
+        #expect(area.conversation.items.isEmpty)
+        await store.flush()
+        #expect(await store.loadIndex().sessions == [AgentSessionRecord(
+            provider: .claudeCode, id: "outside", title: "外の話", createdAt: Self.date - 60, updatedAt: Self.date - 60
+        )])
+
+        _ = try await area.send([.text("アプリで続ける")])
+        #expect(provider.calls.withLock { $0.resumed.map(\.0) } == ["outside"])
+        await area.close()
+        let record = try #require(await store.loadIndex().sessions.first)
+        #expect(record.title == "外の話")
+        #expect(record.updatedAt == Self.date)
+        #expect(await store.loadTranscript(item.reference).records.first?.entry
+            == .turnStarted("turn-1", prompt: [.text("アプリで続ける")]))
+    }
+
+    /// 信頼していなければ開かない。開始の最中は断る
+    @Test func openingIsRejectedWhenUntrustedOrBusy() async throws {
+        let item = AgentSessionListItem(
+            reference: AgentSessionReference(provider: .claudeCode, id: "outside"), title: nil, updatedAt: nil, origin: .external
+        )
+        trusted = false
+        let area = makeArea()
+        do {
+            try await area.openSession(item)
+            Issue.record("開いてしまった")
+        } catch {
+            guard case .untrusted = error else { Issue.record("\(error)"); return }
+        }
+        #expect(area.session == nil)
+
+        trusted = true
+        let gate = Gate()
+        provider.beforeStart.withLock { $0 = { await gate.wait() } }
+        let starting = Task { try await area.startNewSession(provider: .claudeCode) }
+        await settle { area.isStarting }
+        do {
+            try await area.openSession(item)
+            Issue.record("開いてしまった")
+        } catch {
+            guard case .busy = error else { Issue.record("\(error)"); return }
+        }
+        gate.open()
+        try await starting.value
+        #expect(area.state.session?.id == "session-1")
+        await area.close()
+        #expect(await store.loadIndex().sessions.map(\.id) == ["session-1"])
     }
 }

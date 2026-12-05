@@ -108,6 +108,28 @@ extension WorkspaceWindowController {
         return !agentArea.isStarting && agentArea.session?.status != .resuming
     }
 
+    /// エージェント > セッションを再開…（⌃⌘O。AG-10、T69）。一覧のシートで選んだセッションを開き、インスペクタを出して
+    /// 入力欄にフォーカスを移す。CLI は次に送るときに再開する
+    @objc func resumeAgentSession(_ sender: Any?) {
+        guard canStartNewAgentSession, let agentArea else { return }
+        let model = agentPanel.model
+        let current = agentArea.session?.reference
+        let chooseSession = chooseAgentSession
+        // 選んでいる間に CLI を探しておく（インスペクタを畳んでいると、まだ探していない）
+        model.detectIfNeeded()
+        agentCommandTask = Task { [weak self] in
+            guard let item = await chooseSession(self?.window, current, { await model.listSessions() }),
+                  !Task.isCancelled, let self else { return }
+            self.showAgentPanel()
+            // 探し終えるまでは開けない（開始・再開と同じく、検出の後に開く）
+            await model.waitForDetection()
+            guard !Task.isCancelled else { return }
+            if await model.openSession(item) {
+                self.agentPanel.focusInput()
+            }
+        }
+    }
+
     /// エージェント > 停止（⌘.。AG-03、T66）。ターンを止める
     @objc func stopAgentTurn(_ sender: Any?) {
         agentPanel.stopTurn(sender)

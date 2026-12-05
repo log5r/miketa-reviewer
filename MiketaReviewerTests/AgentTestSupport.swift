@@ -100,7 +100,10 @@ enum AgentTestSupport {
             return detection.withLock { $0 }
         }
 
-        func listSessions(cwd: URL) async throws -> [AgentSessionSummary] { [] }
+        /// 外部の一覧（T69）
+        let external = Mutex<[AgentSessionSummary]>([])
+
+        func listSessions(cwd: URL) async throws -> [AgentSessionSummary] { external.withLock { $0 } }
 
         func startSession(_ config: AgentSessionConfig) async throws -> any AgentSession {
             let session = sessions.withLock { sessions in

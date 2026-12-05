@@ -159,6 +159,60 @@ public final class AgentArea {
         attach(started)
     }
 
+    // MARK: - 一覧と開く（T69。AG-10、WS-05）
+
+    /// プロバイダ `id` のセッションの一覧。索引と、プロバイダの外部の一覧（最善努力。失敗したら空とみなす）を併せる。
+    /// 今のセッションも含む。CLI は起動しない
+    public func listSessions(provider id: AgentProviderID) async -> [AgentSessionListItem] {
+        let index = await environment.store.loadIndex().sessions.filter { $0.provider == id }
+        var external: [AgentSessionSummary] = []
+        if let provider = environment.hosting.agentProvider(id) {
+            do {
+                external = try await provider.listSessions(cwd: environment.hosting.agentWorkingDirectory)
+                    .filter { $0.provider == id }
+            } catch {
+                Self.logger.error("Listing the external sessions failed: \(String(describing: error), privacy: .private)")
+            }
+        }
+        return AgentSessionList.merge(index: index, external: external)
+    }
+
+    /// 一覧の項目のセッションを開く。今のセッションを閉じ（記録は残る）、選んだセッションを `suspended` にして、
+    /// 記録を読んで会話を出す。CLI は次に送るときに再開する。外部のセッションは索引に足す（会話は空。M11）
+    public func openSession(_ item: AgentSessionListItem) async throws(AgentAreaError) {
+        guard environment.isTrusted() else { throw .untrusted }
+        guard !isStarting, !isSending, session?.status != .resuming else { throw .busy }
+        let reference = item.reference
+        guard session?.reference != reference else { return }
+        isStarting = true
+        defer { isStarting = false }
+        let generation = closeGeneration
+        await closeSession()
+        // 閉じる間にウィンドウが閉じられたら（`close()`）、開かない
+        guard generation == closeGeneration else { return }
+        session = AgentAreaSession(reference: reference, status: .suspended)
+        conversation = ConversationBuilder()
+        lastConversationChange = .none
+        recorder = nil
+        if item.origin == .external {
+            let date = item.updatedAt ?? environment.now()
+            let title = item.title
+            environment.store.updateIndex { index in
+                guard index.record(for: reference) == nil else { return }
+                index.sessions.append(AgentSessionRecord(
+                    provider: reference.provider, id: reference.id, title: title, createdAt: date, updatedAt: date
+                ))
+            }
+        }
+        let loaded = await environment.store.loadTranscript(reference)
+        guard session?.reference == reference, generation == closeGeneration else { return }
+        conversation = ConversationBuilder(loaded.records.map(\.entry))
+        // CLI は動いていないので、応答待ちのまま残った要求には応えられない（`restore` と同じ）
+        conversation.resolvePendingPermissions()
+        lastConversationChange = .none
+        recorder = environment.store.recorder(for: reference)
+    }
+
     /// 保存したセッションか終わったセッションを、同じ ID で再開する
     private func resume() async throws(AgentAreaError) {
         guard let current = session else { throw .noSession }

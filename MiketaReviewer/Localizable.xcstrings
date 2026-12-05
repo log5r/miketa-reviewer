@@ -206,6 +206,17 @@
         }
       }
     },
+    "(Untitled)" : {
+      "comment" : "Shown in the session list for an agent session without a title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（題名なし）"
+          }
+        }
+      }
+    },
     ", No Newline at End" : {
       "comment" : "Appended to the VoiceOver label of a diff line that has no line break at the end of the file. Starts with a comma",
       "localizations" : {
@@ -1163,6 +1174,17 @@
         }
       }
     },
+    "Created In" : {
+      "comment" : "Column header of the agent session list: where the session was started",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作成元"
+          }
+        }
+      }
+    },
     "Dark" : {
       "comment" : "Appearance option in Settings",
       "localizations" : {
@@ -1401,6 +1423,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "エディタ対ディスク"
+          }
+        }
+      }
+    },
+    "Elsewhere" : {
+      "comment" : "Agent session list: the session was started outside this app, for example in Terminal",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかの場所"
           }
         }
       }
@@ -2566,6 +2599,39 @@
         }
       }
     },
+    "Resume" : {
+      "comment" : "Default button of the sheet that resumes the selected agent session",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再開"
+          }
+        }
+      }
+    },
+    "Resume Session" : {
+      "comment" : "Title of the sheet that lists agent sessions to resume",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションを再開"
+          }
+        }
+      }
+    },
+    "Resume Session…" : {
+      "comment" : "Agent menu item and button that show the list of agent sessions to resume",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションを再開…"
+          }
+        }
+      }
+    },
     "Resuming the session…" : {
       "comment" : "Shown in the agent panel while it resumes the saved session",
       "localizations" : {
@@ -3556,6 +3622,17 @@
         }
       }
     },
+    "The session couldn't be opened." : {
+      "comment" : "Agent panel notice when opening a session from the list failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションを開けませんでした。"
+          }
+        }
+      }
+    },
     "The submodule commit changed from %@ to %@." : {
       "comment" : "Message shown in a diff tab for a submodule whose recorded commit changed. The arguments are short commit IDs",
       "localizations" : {
@@ -3611,6 +3688,17 @@
         }
       }
     },
+    "There are no sessions to resume." : {
+      "comment" : "Shown in the agent session list when it is empty",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再開できるセッションはありません。"
+          }
+        }
+      }
+    },
     "Thinking" : {
       "comment" : "Title of a collapsed thinking row in the agent conversation",
       "localizations" : {
@@ -3618,6 +3706,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "思考"
+          }
+        }
+      }
+    },
+    "This App" : {
+      "comment" : "Agent session list: the session is known to this app",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアプリ"
           }
         }
       }
@@ -3699,6 +3798,17 @@
         }
       }
     },
+    "Title" : {
+      "comment" : "Column header of the agent session list: the first message",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "題名"
+          }
+        }
+      }
+    },
     "Unchanged, line %@: %@" : {
       "comment" : "VoiceOver label of an unchanged line in a diff. The arguments are the line number and the text",
       "localizations" : {
@@ -3739,6 +3849,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ハンクをアンステージ"
+          }
+        }
+      }
+    },
+    "Updated" : {
+      "comment" : "Column header of the agent session list: when the session was last used",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新日時"
           }
         }
       }

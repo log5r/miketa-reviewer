@@ -54,7 +54,16 @@ extension ClaudeCodeProvider {
             },
             runner: configuration.runner,
             timing: configuration.timing,
-            authStatusTimeout: configuration.authStatusTimeout
+            authStatusTimeout: configuration.authStatusTimeout,
+            projectsDirectory: {
+                // 解決済みのシェル環境の CLAUDE_CONFIG_DIR を見る。環境を解決できなければ、このプロセスの環境で決める
+                let environment = (try? await configuration.shellEnvironment.resolved().environment)
+                    ?? ProcessEnvironment(ProcessInfo.processInfo.environment)
+                return ClaudeCodeSessionFiles.projectsDirectory(
+                    environment: environment,
+                    home: FileManager.default.homeDirectoryForCurrentUser
+                )
+            }
         ))
     }
 }
