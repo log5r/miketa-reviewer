@@ -20,6 +20,8 @@ struct AgentPanelState: Equatable {
     var showsEmptyState = false
     /// 進行中の表示（開始、再開、ターン）
     var isBusy = false
+    /// ターンを止められるか（AG-03。T66）。送信の最中で、まだターンが始まっていない間は止められない
+    var canStop = false
 
     enum Banner: Equatable {
         /// エージェントを使えないウィンドウ（ホストがエージェントを持たない）
@@ -63,6 +65,7 @@ struct AgentPanelState: Equatable {
     ///   - hasAgent: ホストがエージェントを持つか
     ///   - hasConversation: 会話の項目があるか
     ///   - isTurnActive: ターンが進んでいるか（送信の最中を含む）
+    ///   - isTurnRunning: CLI がターンを進めているか（止められる）
     ///   - failure: 直前の開始・送信の失敗
     init(
         hasAgent: Bool,
@@ -72,6 +75,7 @@ struct AgentPanelState: Equatable {
         session: AgentAreaSession?,
         isStarting: Bool,
         isTurnActive: Bool,
+        isTurnRunning: Bool = false,
         hasConversation: Bool,
         failure: String? = nil
     ) {
@@ -109,6 +113,7 @@ struct AgentPanelState: Equatable {
         }
         canStartSession = !isStarting && !isResuming
         canSend = !isBusy
+        canStop = isTurnRunning
     }
 }
 
@@ -222,6 +227,7 @@ final class AgentPanelModel {
             session: area?.session,
             isStarting: area?.isStarting ?? false,
             isTurnActive: isSending || area?.coordinator?.currentTurn != nil,
+            isTurnRunning: area?.coordinator?.currentTurn != nil,
             hasConversation: !(area?.conversation.items.isEmpty ?? true),
             failure: failure
         )
@@ -264,8 +270,17 @@ final class AgentPanelModel {
     /// 送る。セッションがなければ、先に新しいセッションを始める。送れたら true
     @discardableResult
     func send(_ text: String) async -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let area, !trimmed.isEmpty, state.canSend else { return false }
+        await send([.text(text)])
+    }
+
+    /// 送る（参照を含む。T66）。セッションがなければ、先に新しいセッションを始める。送れたら true
+    @discardableResult
+    func send(_ contents: [PromptContent]) async -> Bool {
+        let isEmpty = contents.allSatisfy { content in
+            if case .text(let text) = content { return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return false
+        }
+        guard let area, !isEmpty, state.canSend else { return false }
         failure = nil
         isSending = true
         defer { isSending = false }
@@ -278,11 +293,22 @@ final class AgentPanelModel {
             }
         }
         do {
-            try await area.send([.text(text)])
+            try await area.send(contents)
             return true
         } catch {
             report(error, fallback: AgentStrings.sendFailed)
             return false
+        }
+    }
+
+    /// ターンを止める（AG-03。T66）。止められないときは何もしない
+    func stop() async {
+        guard let area, state.canStop else { return }
+        do {
+            try await area.interrupt()
+        } catch {
+            Self.logger.error("Interrupting the turn failed: \(String(describing: error), privacy: .private)")
+            failure = AgentStrings.stopFailed
         }
     }
 

@@ -1,3 +1,4 @@
+import AgentKit
 import AppKit
 import SyntaxKit
 import WorkspaceKit
@@ -13,6 +14,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     static let accessibilityIdentifier = "agent-panel"
     static let conversationAccessibilityIdentifier = "agent-conversation"
     static let sendButtonAccessibilityIdentifier = "agent-send-button"
+    static let stopButtonAccessibilityIdentifier = "agent-stop-button"
     static let newSessionButtonAccessibilityIdentifier = "agent-new-session-button"
     static let bannerAccessibilityIdentifier = "agent-banner"
     /// コードブロックを塗るまでの待ち（ストリーミング中に塗り直しを重ねない）
@@ -61,12 +63,24 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     let inputView = ChatInputTextView()
     private let inputScrollView = NSScrollView()
     let sendButton = NSButton(title: AgentStrings.send, target: nil, action: nil)
+    /// ターンの最中に送信のボタンと入れ替えて出す（AG-03。T66）
+    let stopButton = NSButton(title: AgentStrings.stop, target: nil, action: nil)
+    /// メンションの補完と解決（T66）。nil なら本文を文字のまま送る
+    let mentions: ChatMentionSource?
     private var bannerAction: AgentPanelState.Action?
 
-    init(model: AgentPanelModel, highlighter: any SyntaxHighlighting = SyntaxHighlighter(), links: ChatFileLinks? = nil) {
+    init(
+        model: AgentPanelModel,
+        highlighter: any SyntaxHighlighting = SyntaxHighlighter(),
+        links: ChatFileLinks? = nil,
+        mentions: ChatMentionSource? = nil,
+        sendKey: @escaping @MainActor () -> AgentSendKey = { .return }
+    ) {
         self.model = model
         self.highlighter = highlighter
         self.links = links
+        self.mentions = mentions
+        inputView.sendKey = sendKey
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -208,6 +222,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         inputView.placeholder = AgentStrings.messagePlaceholder
         inputView.delegate = self
         inputView.onSubmit = { [weak self] in self?.submit() }
+        inputView.mentions = mentions
         inputScrollView.documentView = inputView
         inputScrollView.hasVerticalScroller = true
         inputScrollView.autohidesScrollers = true
@@ -217,9 +232,14 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         sendButton.target = self
         sendButton.action = #selector(sendMessage(_:))
         sendButton.setAccessibilityIdentifier(Self.sendButtonAccessibilityIdentifier)
+        stopButton.bezelStyle = .push
+        stopButton.target = self
+        stopButton.action = #selector(stopTurn(_:))
+        stopButton.isHidden = true
+        stopButton.setAccessibilityIdentifier(Self.stopButtonAccessibilityIdentifier)
 
         let area = NSView()
-        for subview in [separator, inputScrollView, sendButton] {
+        for subview in [separator, inputScrollView, sendButton, stopButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             area.addSubview(subview)
         }
@@ -234,6 +254,8 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
             sendButton.topAnchor.constraint(equalTo: inputScrollView.bottomAnchor, constant: 4),
             sendButton.trailingAnchor.constraint(equalTo: area.trailingAnchor, constant: -12),
             sendButton.bottomAnchor.constraint(equalTo: area.bottomAnchor, constant: -10),
+            stopButton.centerYAnchor.constraint(equalTo: sendButton.centerYAnchor),
+            stopButton.trailingAnchor.constraint(equalTo: sendButton.trailingAnchor),
         ])
         return area
     }
@@ -294,6 +316,9 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         newSessionButton.isEnabled = state.canStartSession
         inputView.isEditable = state.banner != .restricted && state.banner != .unavailable
         sendButton.isEnabled = state.canSend
+        // ターンの最中は、送信のボタンの場所に停止のボタンを出す（入力欄には書ける。AG-04）
+        sendButton.isHidden = state.canStop
+        stopButton.isHidden = !state.canStop
     }
 
     // MARK: - 会話の更新
@@ -519,18 +544,33 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         submit()
     }
 
-    /// 入力欄の本文を送る。送れたら入力欄を空にする
+    @objc func stopTurn(_ sender: Any?) {
+        stopTask = Task { await model.stop() }
+    }
+
+    /// 動いている停止（テストで終わりを待つ）
+    private(set) var stopTask: Task<Void, Never>?
+
+    /// 参照を入力欄に入れ、入力欄にフォーカスを移す（メニュー、ツリーからの添付。T66）
+    func addReferences(_ references: [FileReference]) {
+        guard !references.isEmpty, inputView.isEditable else { return }
+        focusInput()
+        inputView.insertReferences(references)
+    }
+
+    /// 入力欄の本文を送る。メンションは参照にする（T66）。送れたら入力欄を空にする
     private func submit() {
         let text = inputView.string
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, model.state.canSend else { return }
+        let contents = mentions?.contents(of: text) ?? [.text(text)]
         inputView.string = ""
-        inputView.needsDisplay = true
+        inputView.didChangeText()
         sendTask = Task { [weak self] in
             guard let self else { return }
-            if !(await self.model.send(text)) {
+            if !(await self.model.send(contents)) {
                 // 送れなかったら本文を戻す。送っている間に書いた下書きは消さず、その前に置く
                 self.inputView.string = Self.restoredDraft(failed: text, current: self.inputView.string)
-                self.inputView.needsDisplay = true
+                self.inputView.didChangeText()
             }
         }
     }

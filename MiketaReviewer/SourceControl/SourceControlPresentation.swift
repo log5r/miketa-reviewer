@@ -35,7 +35,7 @@ nonisolated enum SourceControlPresentation {
     }
 
     static var stop: String {
-        String(localized: "Stop", comment: "Button in the toolbar that stops the running fetch, pull, or push")
+        String(localized: "Stop", comment: "Button and menu item that stops a running operation (a fetch, pull, or push in the toolbar; the agent's turn in the agent panel and the Agent menu)")
     }
 
     static var activityLabel: String {

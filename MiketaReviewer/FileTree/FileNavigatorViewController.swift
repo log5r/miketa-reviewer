@@ -417,6 +417,18 @@ final class FileNavigatorViewController: NSViewController {
         write(FileTreePathText.relativePaths(paths))
     }
 
+    /// 選んだ項目を、エージェントの入力欄に参照として入れる（FT-07。T66）
+    @objc func addToAgentContext(_ sender: Any?) {
+        let paths = targetNodes(for: sender).map(\.path)
+        guard !paths.isEmpty, let receiver = agentReferenceReceiver, receiver.canAddReferencesToAgent else { return }
+        receiver.addReferencesToAgent(paths: paths)
+    }
+
+    /// エージェントの参照を受け取るウィンドウ（ウィンドウコントローラ）
+    private var agentReferenceReceiver: (any AgentReferenceReceiving)? {
+        view.window?.windowController as? any AgentReferenceReceiving
+    }
+
     private func write(_ string: String) {
         commands.pasteboard.clearContents()
         commands.pasteboard.setString(string, forType: .string)
@@ -462,6 +474,8 @@ final class FileNavigatorViewController: NSViewController {
             nil,
             (FileCommandTitles.copyPath, #selector(copyPath(_:))),
             (FileCommandTitles.copyRelativePath, #selector(copyRelativePath(_:))),
+            nil,
+            (AgentStrings.addToAgentContext, #selector(addToAgentContext(_:))),
         ])
     }
 
@@ -508,6 +522,8 @@ extension FileNavigatorViewController: NSMenuItemValidation {
             canStartFileOperation && !targetNodes(for: menuItem).isEmpty
         case #selector(copyFileItems(_:)):
             !targetNodes(for: menuItem).isEmpty
+        case #selector(addToAgentContext(_:)):
+            (agentReferenceReceiver?.canAddReferencesToAgent ?? false) && !targetNodes(for: menuItem).isEmpty
         case #selector(pasteFileItems(_:)):
             canStartFileOperation && pasteTransfer(for: menuItem) != nil
         default:

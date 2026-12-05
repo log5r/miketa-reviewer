@@ -6,6 +6,7 @@ final class AgentPanelUITests: XCTestCase {
     private static let panelIdentifier = "agent-panel"
     private static let messageFieldIdentifier = "agent-message-field"
     private static let sendButtonIdentifier = "agent-send-button"
+    private static let stopButtonIdentifier = "agent-stop-button"
     private static let userRowIdentifier = "agent-row-user"
     private static let agentRowIdentifier = "agent-row-agent"
     /// アプリの `CodeTextView.accessibilityIdentifierValue`
@@ -30,6 +31,20 @@ final class AgentPanelUITests: XCTestCase {
         of: #""text": "Hello from the **fake agent**.""#,
         with: #""text": "The entry point is in Sources/main.swift:3.""#
     )
+
+    /// 応答の途中で止める筋書き（T66）。中断の要求を受けたら、中断で終わったターンの結果を返す
+    private static let interruptScenario = """
+    [
+      {"expect": "control_request:initialize"},
+      {"send": {"type": "control_response", "response": {"subtype": "success", "request_id": "$request_id", "response": {}}}},
+      {"send": {"type": "system", "subtype": "init", "session_id": "fake-session", "permissionMode": "default", "slash_commands": []}},
+      {"expect": "user"},
+      {"send": {"type": "stream_event", "api_message_id": "msg_1", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Working on it"}}}},
+      {"expect": "control_request:interrupt"},
+      {"send": {"type": "control_response", "response": {"subtype": "success", "request_id": "$request_id", "response": {}}}},
+      {"send": {"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_streaming", "session_id": "fake-session"}}
+    ]
+    """
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -104,6 +119,77 @@ final class AgentPanelUITests: XCTestCase {
         let predicate = NSPredicate(format: "value == %@", expected)
         let changed = XCTNSPredicateExpectation(predicate: predicate, object: editor)
         XCTAssertEqual(XCTWaiter().wait(for: [changed], timeout: 5), .completed)
+    }
+
+    /// `@` に続けて打つと補完の一覧が出て、選んだファイルが参照として CLI に届く（T66。AG-05、NAV-01）
+    @MainActor
+    func testMentionCompletionSendsAReference() throws {
+        let launch = try UITestLaunch(for: self)
+        launch.agentScenario = Self.scenario
+        try launch.createItem("Sources/main.swift")
+        let app = launch.makeApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)"]
+        app.launch()
+        let window = UITestLaunch.workspaceWindows(of: app).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+
+        app.menuBars.menuBarItems["Agent"].click()
+        app.menuItems["New Session"].click()
+        let field = window.textViews.element(identifiedBy: Self.messageFieldIdentifier)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let send = window.buttons.element(identifiedBy: Self.sendButtonIdentifier)
+        XCTAssertTrue(send.waitForEnabled(timeout: 10))
+        field.click()
+        field.typeText("Explain @mai")
+        // 補完の一覧（標準の補完のウインドウ）が出るのを待ち、最初の候補を Return で決める
+        XCTAssertTrue(app.tables.staticTexts["Sources/main.swift"].waitForExistence(timeout: 5))
+        field.typeKey(.return, modifierFlags: [])
+        XCTAssertEqual(field.value as? String, "Explain @Sources/main.swift ")
+        send.click()
+
+        let user = window.textViews.element(identifiedBy: Self.userRowIdentifier)
+        XCTAssertTrue(user.waitForExistence(timeout: 10))
+        let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        let message = try XCTUnwrap(launch.receivedAgentLines.first { $0["type"] as? String == "user" }?["message"] as? [String: Any])
+        let blocks = try XCTUnwrap(message["content"] as? [[String: Any]])
+        XCTAssertEqual(blocks.compactMap { $0["text"] as? String }, ["Explain ", "@Sources/main.swift"])
+    }
+
+    /// ターン中は送るボタンの代わりに停止のボタンが出て、押すと CLI に中断を送り、ターンが止まる（T66。AG-03）
+    @MainActor
+    func testStopEndsTheTurn() throws {
+        let launch = try UITestLaunch(for: self)
+        launch.agentScenario = Self.interruptScenario
+        let app = launch.makeApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)"]
+        app.launch()
+        let window = UITestLaunch.workspaceWindows(of: app).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+
+        app.menuBars.menuBarItems["Agent"].click()
+        app.menuItems["New Session"].click()
+        let field = window.textViews.element(identifiedBy: Self.messageFieldIdentifier)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let send = window.buttons.element(identifiedBy: Self.sendButtonIdentifier)
+        XCTAssertTrue(send.waitForEnabled(timeout: 10))
+        field.click()
+        field.typeText("Do something long")
+        send.click()
+
+        let stop = window.buttons.element(identifiedBy: Self.stopButtonIdentifier)
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        stop.click()
+
+        // ターンが終わると、停止のボタンが消えて送るボタンが戻る
+        XCTAssertTrue(send.waitForExistence(timeout: 10))
+        XCTAssertTrue(send.waitForEnabled(timeout: 10))
+        XCTAssertFalse(stop.exists)
+        XCTAssertTrue(launch.receivedAgentLines.contains {
+            ($0["request"] as? [String: Any])?["subtype"] as? String == "interrupt"
+        })
     }
 }
 

@@ -103,7 +103,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         self.agentArea = agentArea
         let agentPanel = AgentPanelViewController(
             model: Self.makeAgentPanelModel(session: session, area: agentArea, hosting: hosting),
-            links: ChatFileLinks(rootURL: session.rootURL)
+            links: ChatFileLinks(rootURL: session.rootURL),
+            mentions: ChatMentionSource(session: session),
+            sendKey: { [settings] in settings.agentSendKey }
         )
         // 会話のファイルの参照は、プレビュータブで開いてその行へ移る（T65。ツリーのクリックと同じ開き方）
         agentPanel.onOpenLocation = { [weak session] location in
@@ -868,6 +870,10 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             canMoveToChangedFile(.previous)
         case #selector(startNewAgentSession(_:)):
             canStartNewAgentSession
+        case #selector(stopAgentTurn(_:)):
+            agentPanel.model.state.canStop
+        case #selector(addSelectionToAgent(_:)):
+            canAddReferencesToAgent && agentSelectionReference != nil
         default:
             true
         }

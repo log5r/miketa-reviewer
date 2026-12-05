@@ -270,9 +270,17 @@ AppDelegate
   - ワークスペースの外（絶対パス、`~/`、`..` で出るもの）と、ないファイルはリンクにしない（計画 3 の M15）。
   - リンクの値はファイルの URL（行と桁は断片の `L12`、`L12C3`）。押されたら（`textView(_:clickedOnLink:at:)`）参照に戻し、`FileOpenRequest(path:presentation: .preview, movesFocusToEditor: true, line:column:)` で開く。ツリーのクリックと同じプレビュータブで、エディタにフォーカスを移してその行へ移る。
 - コードブロックの塗り分け（`ChatCodeHighlighter`）: 作り直した行に言語の分かるコードブロックがあれば、150 ms 待ってから（ストリーミング中に塗り直しを重ねない）メインアクターの外でパースとハイライトのクエリを行い、色（エディタと同じ `SyntaxTheme`）を当てる。待つ間に行が作り直されたら、前の塗りはやめる。
-- 入力欄（T66 で仕上げる）: `ChatInputTextView`（NSTextView のサブクラス）。Return で送り、⇧Return と ⌥Return で改行する。変換中（`hasMarkedText()`）の Return は送らない（AG-04）。セッションがなければ、送るときに新しいセッションを始める。送れなければ本文を戻す（送っている間に書いた下書きは消さず、戻した本文の後に空行を挟んで続ける）。
-- 「エージェント」のメニュー（N7）: 「表示」の後の「ソース管理」と「ウインドウ」の間。項目は「新しいセッション」（⌃⌘N。⌘N は新規ファイル。受け手はワークスペースのウィンドウの `startNewAgentSession(_:)`）。インスペクタを開き、検出を待ってから始め、入力欄にフォーカスを移す。今のセッションは閉じる（記録は残る）。有効なのは、信頼済みで、エージェントがあり、開始・再開の最中でないとき。エージェントのコマンドを足すタスク（T66 以降）は、このメニューに項目を足す。
-- 識別子（NFR-09）: パネル `agent-panel`、会話 `agent-conversation`、入力欄 `agent-message-field`、送信 `agent-send-button`、新しいセッション `agent-new-session-button`、知らせ `agent-banner`、行の本文 `agent-row-user` / `agent-row-agent` / `agent-row-secondary` / `agent-row-notice`。
+- 入力欄（T64、T66。AG-04）: `ChatInputTextView`（NSTextView のサブクラス）。送るキーは設定（`AppSettings.agentSendKey`。7.1。設定画面の項目は T75）の 2 つから選ぶ。`return`（既定）は Return と ⌘Return で送り、⇧Return と ⌥Return で改行する。`commandReturn` は ⌘Return で送り、Return と ⇧Return で改行する（計画 3 の 8.5 の Q3）。変換中（`hasMarkedText()`）の Return は、どちらの設定でも送らない（確定に使う）。⌘Return はキーの割り当てがなく `insertNewline(_:)` に届かないので、`performKeyEquivalent(with:)` で、入力欄が最初の応答者のときだけ受ける。セッションがなければ、送るときに新しいセッションを始める。送れなければ本文を戻す（送っている間に書いた下書きは消さず、戻した本文の後に空行を挟んで続ける）。ターン中も入力欄には書けるが送れない（AG-04）。
+- 停止（T66。AG-03）: CLI がターンを進めている間（`TurnCoordinator.currentTurn` がある間）は、送るボタンの場所に停止のボタン（`agent-stop-button`）を出す。押すか、メニューの「停止」で `AgentArea.interrupt()` を呼ぶ。ターンは CLI の中断の結果（`StopReason.cancelled`）で終わり、ターンの境界の記録は通常と同じ（6.4）。送信を始めてからターンが始まるまで（保存と記録の最中）は止められない。中断に失敗したら、知らせに「ターンを止められませんでした。」を出す。
+- 参照の表し方（T66。AG-05）: 入力欄では、参照を `@` に続くパスの文字列（メンション）で表す。Claude Code の入力欄と同じ形で、空白を含むパスは引用符で囲み（`@"My Docs/a.md"`）、フォルダは末尾に `/` を付け、行の範囲は `#L3`、`#L3-10` を続ける。送るときに `WorkspaceKit` の `PromptMentions.contents(of:resolve:)` で、ワークスペースにあるファイルとフォルダのメンションを `PromptContent.reference` にし、残り（ないパス、メールアドレスのように `@` の前が語の文字のもの）は文字のまま送る。引用符のないパスの末尾の句読点（`@a.swift,`）は含めない。参照でないメンションの扱いを入力欄の文字の見た目で分けるため、ワークスペースにあるもののメンションは `linkColor` で表示する（レイアウトの一時的な属性。本文は書式なしのまま）。会話の利用者の発言も同じメンションの形で出す。
+- メンションの補完（T66。AG-05、NAV-01）: `@` の後を書いている間（挿入位置の直前が、空白を挟まない `@` の後の文字）、80 ms 待ってからクイックオープンと同じファイル名の索引（`FileNameIndex.search`）で探し、標準の補完の一覧（`complete(_:)`、`completions(forPartialWordRange:indexOfSelectedItem:)`、`rangeForUserCompletion`）に出す。候補は一致したファイル（順位の順）と、その後に名前の合う親のフォルダで、20 件まで（`ChatMentionSource`）。⎋（標準の補完のキー）でも一覧を出せる。ファイルを決めると後に空白を入れ、フォルダは続けて中を書けるように入れない。
+- 参照の添付（T66。AG-05、FT-07、DF-16）: どれも入力欄の挿入位置にメンションを入れ（前後が語なら空白で区切る）、入力欄にフォーカスを移す。
+  - ドラッグ: ツリーの項目（アプリ専用の型）と、Finder などからのファイル URL のうちワークスペースの中にあるものを受け付ける（操作はコピー）。外だけのドラッグと、ないものは受け付けない（文字のドロップは標準の扱い）。
+  - ツリーのコンテキストメニューの「エージェントのコンテキストに追加」（FT-07）: 選んだ項目（右クリックした行が選択の外なら、その行）を入れる。ツリーはウィンドウのコントローラを `AgentReferenceReceiving` として見て送る。
+  - メニューの「選択範囲をエージェントに追加」（DF-16）: 選択中のタブがエディタなら選択した行（選択の終わりが行の先頭なら、その行は含めない。選択がなければファイル全体）、差分なら選択した行の新しい側の行番号（新しい側の行がなければファイル全体）の参照を入れる。ワークスペースの外の差分のタブでは無効。
+  - どれも、信頼済みで、エージェントがあるときだけ有効。
+- 「エージェント」のメニュー（N7）: 「表示」の後の「ソース管理」と「ウインドウ」の間。項目は「新しいセッション」（⌃⌘N。⌘N は新規ファイル。受け手はワークスペースのウィンドウの `startNewAgentSession(_:)`）。インスペクタを開き、検出を待ってから始め、入力欄にフォーカスを移す。今のセッションは閉じる（記録は残る）。有効なのは、信頼済みで、エージェントがあり、開始・再開の最中でないとき。ほかの項目は「停止」（⌘.。進行中の操作を止める標準のキー。`stopAgentTurn(_:)`。有効なのは止められるとき）、区切り、「選択範囲をエージェントに追加」（⌃⌘A。`addSelectionToAgent(_:)`）（T66）。エージェントのコマンドを足すタスク（T67 以降）は、このメニューに項目を足す。
+- 識別子（NFR-09）: パネル `agent-panel`、会話 `agent-conversation`、入力欄 `agent-message-field`、送信 `agent-send-button`、停止 `agent-stop-button`、新しいセッション `agent-new-session-button`、知らせ `agent-banner`、行の本文 `agent-row-user` / `agent-row-agent` / `agent-row-secondary` / `agent-row-notice`。
 
 ファイル内の検索と行へ移動（T19。仕様 ED-03）:
 
@@ -2773,6 +2781,7 @@ public enum ClaudeCodeAuthStatus { static func loginState(exitCode: Int32, stand
 | `inlineDiffGranularity`（`InlineGranularity`: `word`、`character`） | `DiffInlineGranularity`（文字列。`word`、`character`） | `word`（K10） | 知らない文字列は既定 | 同上 | T52 |
 | `gitExecutablePath`（`URL?`。nil なら探す） | `GitExecutablePath`（文字列。nil ならキーを消す） | nil | 絶対パスでない、存在しないパスは nil にする（読み込みでは保存した値を消さない。git が戻れば次の起動で使う） | ホストが開くたびに読む（3.5）。変えると、開いているワークスペースのリポジトリを開き直し（2.5 の `reopen()`）、「Git」のペインの表示を探し直す（2.3） | T52 |
 | `confirmsDiscardingChanges` | `GitConfirmsDiscard` | 真（K7） | 真偽値でなければ既定 | 「変更」ナビゲータと差分のタブが、破棄を始めるときに読む（2.3、8.2） | T52 |
+| `agentSendKey`（`AgentSendKey`: `return`、`commandReturn`） | `AgentSendKey`（文字列） | `return` | 知らない文字列は既定 | 対話パネルの入力欄が、Return を押すたびに読む（2.3） | T66 |
 | `lineStagingOrder`（`IndexEdit.LineOrder`: `paired`、`keptLinesFirst`） | `GitLineStagingOrder`（文字列。`paired`、`keptLinesFirst`） | `paired` | 知らない文字列は既定 | 差分のタブが、選んだ変更の操作を始めるときに読む（8.2） | T52 |
 
 - 設定ウィンドウの最後に選んだペインと位置も `AppServices.userDefaults` に置く（キー `SettingsSelectedPane`、`SettingsWindowFrame`。2.3）。設定の項目ではないので `AppSettings` には入れない。
