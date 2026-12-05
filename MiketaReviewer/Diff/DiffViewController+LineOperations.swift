@@ -51,9 +51,27 @@ extension DiffViewController: NSMenuDelegate {
 
     // MARK: - コンテキストメニュー
 
-    /// 開くたびに、出す操作の項目を作り直す。操作がなければ空（メニューを出さない）
+    /// 表のコンテキストメニュー。出す操作もコメントもなければ出さない
+    func updateTableMenu() {
+        if lineOperations.isEmpty, !commentsEnabled {
+            tableView.menu = nil
+        } else if tableView.menu == nil {
+            let menu = NSMenu()
+            menu.delegate = self
+            tableView.menu = menu
+        }
+    }
+
+    /// 開くたびに、出す操作とコメントの項目を作り直す。どちらもなければ空（メニューを出さない）
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if let event = NSApp.currentEvent, event.window === tableView.window {
+            let point = tableView.convert(event.locationInWindow, from: nil)
+            contextMenuColumn = renderContext.column(atX: point.x, width: tableView.bounds.width)
+        } else {
+            contextMenuColumn = lastClickedColumn
+        }
+        defer { addCommentMenuItem(to: menu) }
         for operation in lineOperations {
             let item = NSMenuItem(
                 title: DiffLineOperationPresentation.menuTitle(operation),

@@ -35,6 +35,21 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     var onShowProposal: (@MainActor (EditProposal) -> Void)?
     /// ターンの要約のファイルのリンクと「このセッション全体の変更を表示」（T70）。ウィンドウがターンの差分のタブを開く
     var onShowTurnChange: (@MainActor (TurnChangeTarget) -> Void)?
+    /// コメントの下書きの一覧の「開く」（T71）。ウィンドウがそのコメントの差分を開く
+    var onOpenReviewComment: (@MainActor (ReviewCommentID) -> Void)?
+    /// コメントの下書き（T71）。nil なら下書きのボタンを出さない
+    let reviewComments: ReviewComments?
+    /// 下書きを消す確認（T71）。テストは差し替える
+    var reviewCommentPrompter: any ReviewCommentPrompting = ReviewCommentAlert()
+    static let reviewDraftsButtonAccessibilityIdentifier = "agent-review-drafts"
+    /// 入力欄の上の「コメントの下書き（n 件）」。下書きがあるときだけ出す
+    let reviewDraftsButton = NSButton(title: "", target: nil, action: nil)
+    /// 下書きの一覧のポップオーバー（開いている間だけ）
+    var reviewDraftsPopover: NSPopover?
+    var reviewDraftsObservation: Task<Void, Never>?
+    /// 下書きのボタンがあるときの入力欄の上端と、ないときの上端
+    var inputTopWithDrafts: NSLayoutConstraint?
+    var inputTopWithoutDrafts: NSLayoutConstraint?
     /// 「編集して承認…」で、提案の直せる文字列（Write は全文、Edit は置換の後の文字列）を直させる。nil は取りやめ。
     /// テストは差し替える
     var asksRevisedText: @MainActor (EditProposal) async -> String? = { _ in nil }
@@ -100,12 +115,14 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         highlighter: any SyntaxHighlighting = SyntaxHighlighter(),
         links: ChatFileLinks? = nil,
         mentions: ChatMentionSource? = nil,
+        reviewComments: ReviewComments? = nil,
         sendKey: @escaping @MainActor () -> AgentSendKey = { .return }
     ) {
         self.model = model
         self.highlighter = highlighter
         self.links = links
         self.mentions = mentions
+        self.reviewComments = reviewComments
         inputView.sendKey = sendKey
         super.init(nibName: nil, bundle: nil)
         confirmsSkippingPermissions = { [weak self] mode in
@@ -129,6 +146,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         proposalObservation?.cancel()
         stateObservation?.cancel()
         controlsObservation?.cancel()
+        reviewDraftsObservation?.cancel()
         highlightTasks.values.forEach { $0.cancel() }
     }
 
@@ -277,9 +295,18 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         stopButton.isHidden = true
         stopButton.setAccessibilityIdentifier(Self.stopButtonAccessibilityIdentifier)
         configureControls()
+        reviewDraftsButton.bezelStyle = .accessoryBarAction
+        reviewDraftsButton.controlSize = .small
+        reviewDraftsButton.font = .preferredFont(forTextStyle: .subheadline)
+        reviewDraftsButton.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: nil)
+        reviewDraftsButton.imagePosition = .imageLeading
+        reviewDraftsButton.target = self
+        reviewDraftsButton.action = #selector(showReviewDrafts(_:))
+        reviewDraftsButton.setAccessibilityIdentifier(Self.reviewDraftsButtonAccessibilityIdentifier)
+        reviewDraftsButton.isHidden = true
 
         let area = NSView()
-        for subview in [separator, inputScrollView, controlsStack, sendButton, stopButton] {
+        for subview in [separator, reviewDraftsButton, inputScrollView, controlsStack, sendButton, stopButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             area.addSubview(subview)
         }
@@ -287,7 +314,9 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
             separator.topAnchor.constraint(equalTo: area.topAnchor),
             separator.leadingAnchor.constraint(equalTo: area.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: area.trailingAnchor),
-            inputScrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4),
+            reviewDraftsButton.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4),
+            reviewDraftsButton.leadingAnchor.constraint(equalTo: area.leadingAnchor, constant: 8),
+            reviewDraftsButton.trailingAnchor.constraint(lessThanOrEqualTo: area.trailingAnchor, constant: -8),
             inputScrollView.leadingAnchor.constraint(equalTo: area.leadingAnchor, constant: 8),
             inputScrollView.trailingAnchor.constraint(equalTo: area.trailingAnchor, constant: -8),
             inputScrollView.heightAnchor.constraint(equalToConstant: 64),
@@ -302,6 +331,9 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
             controlsStack.trailingAnchor.constraint(lessThanOrEqualTo: sendButton.leadingAnchor, constant: -8),
             controlsStack.trailingAnchor.constraint(lessThanOrEqualTo: stopButton.leadingAnchor, constant: -8),
         ])
+        inputTopWithDrafts = inputScrollView.topAnchor.constraint(equalTo: reviewDraftsButton.bottomAnchor, constant: 2)
+        inputTopWithoutDrafts = inputScrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4)
+        inputTopWithoutDrafts?.isActive = true
         return area
     }
 
@@ -335,6 +367,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         apply(model.state)
         apply(model.controls)
         observe()
+        observeReviewDrafts()
     }
 
     // MARK: - 購読

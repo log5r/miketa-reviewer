@@ -101,6 +101,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             commands: fileCommands
         )
         editorTabs.diffLineOperator = session.repository
+        editorTabs.reviewComments = session.reviewComments
         editorTabs.changeMarkerBaseProvider = session.repository
         editorTabs.onHasTabsChange = { [weak editorArea, weak editorTabs] hasTabs in
             editorArea?.contentViewController = hasTabs ? editorTabs : nil
@@ -113,6 +114,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             model: Self.makeAgentPanelModel(session: session, area: agentArea, hosting: hosting),
             links: ChatFileLinks(rootURL: session.rootURL),
             mentions: ChatMentionSource(session: session),
+            reviewComments: session.reviewComments,
             sendKey: { [settings] in settings.agentSendKey }
         )
         // 会話のファイルの参照は、プレビュータブで開いてその行へ移る（T65。ツリーのクリックと同じ開き方）
@@ -167,6 +169,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
         toolbar.branchMenuDelegate = self
         Self.applyTitle(of: session.rootURL, to: window)
+        // コメントの下書きの一覧の「開く」は、そのコメントの差分を開いてコメントの行を見せる（T71）
+        agentPanel.onOpenReviewComment = { [weak self] id in
+            self?.openReviewComment(id)
+        }
         editorTabs.onCloseRequest = { [weak self] document in
             self?.closeEditorTab(document)
         }
@@ -926,6 +932,8 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             agentPanel.model.pendingPermissionRequest.map { PermissionChoice.choices(for: $0).contains(.allowAlways) } ?? false
         case #selector(addSelectionToAgent(_:)):
             canAddReferencesToAgent && agentSelectionReference != nil
+        case #selector(addReviewComment(_:)):
+            canAddReviewComment
         default:
             true
         }

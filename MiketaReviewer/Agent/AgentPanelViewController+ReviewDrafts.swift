@@ -1,0 +1,77 @@
+import AppKit
+import WorkspaceKit
+
+// コメントの下書きのボタンと一覧（T71。設計書 2.3 の「コメントの下書き」。仕様 RV-02。計画 3 の M13）
+
+extension AgentPanelViewController {
+    /// 下書きの数をボタンに写す
+    func observeReviewDrafts() {
+        guard let reviewComments else { return }
+        updateReviewDraftsButton()
+        reviewDraftsObservation = Task { [weak self] in
+            for await _ in Observations({ reviewComments.drafts.count }) {
+                guard let self else { return }
+                self.updateReviewDraftsButton()
+            }
+        }
+    }
+
+    /// 下書きがあるときだけボタンを出し、件数を題にする。なくなったら一覧を閉じる（購読から。テストからも呼ぶ）
+    func updateReviewDraftsButton() {
+        let count = reviewComments?.drafts.count ?? 0
+        let shows = count > 0
+        reviewDraftsButton.title = ReviewDraftsPresentation.buttonTitle(count: count)
+        reviewDraftsButton.isHidden = !shows
+        inputTopWithoutDrafts?.isActive = !shows
+        inputTopWithDrafts?.isActive = shows
+        if !shows {
+            reviewDraftsPopover?.close()
+        }
+    }
+
+    /// 「コメントの下書き（n 件）」。一覧をポップオーバーで出す
+    @objc func showReviewDrafts(_ sender: Any?) {
+        guard let reviewComments, !reviewComments.drafts.isEmpty else { return }
+        if let popover = reviewDraftsPopover, popover.isShown {
+            popover.close()
+            return
+        }
+        let list = ReviewDraftsViewController(reviewComments: reviewComments)
+        list.onOpen = { [weak self] id in
+            self?.reviewDraftsPopover?.close()
+            self?.onOpenReviewComment?(id)
+        }
+        list.onDelete = { [weak self] id in
+            self?.deleteReviewDraft(id)
+        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = list
+        popover.delegate = self
+        reviewDraftsPopover = popover
+        popover.show(relativeTo: reviewDraftsButton.bounds, of: reviewDraftsButton, preferredEdge: .maxY)
+    }
+
+    /// 一覧の「削除…」。確かめてから消す
+    func deleteReviewDraft(_ id: ReviewCommentID) {
+        guard let reviewComments else { return }
+        reviewDraftsPopover?.close()
+        guard let window = view.window else {
+            NSSound.beep()
+            return
+        }
+        let prompter = reviewCommentPrompter
+        Task {
+            guard await prompter.confirmDeleteComment(on: window) else { return }
+            reviewComments.remove(id)
+        }
+    }
+}
+
+extension AgentPanelViewController: NSPopoverDelegate {
+    func popoverDidClose(_ notification: Notification) {
+        if (notification.object as? NSPopover) === reviewDraftsPopover {
+            reviewDraftsPopover = nil
+        }
+    }
+}

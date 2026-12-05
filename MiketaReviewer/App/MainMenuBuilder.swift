@@ -427,7 +427,8 @@ struct MainMenuBuilder {
 
     /// エージェント（T64。設計書 2.1 の N7）。受け手はワークスペースのウィンドウ。エージェントのコマンドを足すタスクは
     /// ここに項目を足す。⌃⌘N は Xcode でも使っていないキー（⌘N はファイル > 新規ファイル）。停止は、進行中の操作を
-    /// 止める標準のキー ⌘.（T66）。セッションの再開は ⌃⌘O（T69）。選択範囲の添付は、エージェントの項目のキーをそろえて ⌃⌘A（T66）
+    /// 止める標準のキー ⌘.（T66）。セッションの再開は ⌃⌘O（T69）。選択範囲の添付は、エージェントの項目のキーをそろえて ⌃⌘A（T66）。
+    /// コメントの追加は ⌃⌘C（T71）
     private func makeAgentMenu() -> NSMenu {
         let menu = NSMenu(title: AgentStrings.menuTitle)
         menu.addItem(
@@ -458,6 +459,11 @@ struct MainMenuBuilder {
         menu.addItem(
             title: AgentStrings.addSelectionToAgent,
             action: #selector(WorkspaceWindowController.addSelectionToAgent(_:)), key: "a", modifiers: [.command, .control]
+        )
+        // レビューコメント（T71）。⌃⌘ にそろえ、C（コメント）
+        menu.addItem(
+            title: DiffCommentPresentation.addCommentTitle,
+            action: #selector(WorkspaceWindowController.addReviewComment(_:)), key: "c", modifiers: [.command, .control]
         )
         return menu
     }

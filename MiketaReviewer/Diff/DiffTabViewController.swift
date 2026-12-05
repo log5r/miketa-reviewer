@@ -36,6 +36,9 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     /// 選んだ変更の操作の受け手（T46）。nil なら操作を出さない
     let lineOperator: (any DiffLineOperating)?
     private let prompter: any ChangesPrompting
+    /// レビューコメントの下書き（T71）。nil ならコメントを付けない
+    let reviewComments: ReviewComments?
+    let commentPrompter: any ReviewCommentPrompting
 
     let comparisonPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     /// ディスクとの比較のタブの見出し（T51）。比較対象のポップアップの代わりに出す
@@ -74,10 +77,17 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     private var settingsObservationTask: Task<Void, Never>?
     /// 実行中の選んだ変更の操作（T46。同時に 2 つ始めない）
     private(set) var operationTask: Task<Void, Never>?
+    /// コメントの下書きの購読（T71）
+    private var commentsObservationTask: Task<Void, Never>?
+    /// 差分を出したら見せるコメント（T71）
+    private(set) var pendingCommentReveal: ReviewCommentID?
+    /// 確かめている削除（T71）
+    private(set) var commentDeletionTask: Task<Void, Never>?
 
     init(
         document: OpenDocument, documents: OpenDocuments, settings: AppSettings,
-        lineOperator: (any DiffLineOperating)? = nil, prompter: any ChangesPrompting = ChangesAlert()
+        lineOperator: (any DiffLineOperating)? = nil, prompter: any ChangesPrompting = ChangesAlert(),
+        reviewComments: ReviewComments? = nil, commentPrompter: any ReviewCommentPrompting = ReviewCommentAlert()
     ) {
         precondition(document.diff != nil, "差分のタブでない")
         self.document = document
@@ -85,6 +95,8 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         self.settings = settings
         self.lineOperator = lineOperator
         self.prompter = prompter
+        self.reviewComments = reviewComments
+        self.commentPrompter = commentPrompter
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -96,6 +108,8 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     isolated deinit {
         observationTask?.cancel()
         settingsObservationTask?.cancel()
+        commentsObservationTask?.cancel()
+        commentDeletionTask?.cancel()
     }
 
     private var diff: DiffDocument {
@@ -191,6 +205,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         applyModelChanges()
         observe()
         observeSettings()
+        observeComments()
     }
 
     func stopBackgroundWork() {
@@ -198,6 +213,8 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         observationTask = nil
         settingsObservationTask?.cancel()
         settingsObservationTask = nil
+        commentsObservationTask?.cancel()
+        commentsObservationTask = nil
     }
 
     /// 文脈行数と行内差分の粒度の設定を、開いている差分ビューに当てる（T52。SET-04。設計書 8.2）。
@@ -371,6 +388,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
                 inlineOptions: InlineDiffOptions(granularity: settings.inlineDiffGranularity)
             )
             controller.lineOperationDelegate = self
+            controller.commentDelegate = self
             addChild(controller)
             diffViewController = controller
             setContent(controller.view)
@@ -378,15 +396,21 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         appliedDiff = content.diff
         appliedEditBasis = diff.loadedContent?.editBasis
         updateLineOperations()
+        updateComments()
         if let landing = pendingLanding {
             pendingLanding = nil
             diffViewController?.revealChange(landing)
+        }
+        if let id = pendingCommentReveal {
+            pendingCommentReveal = nil
+            diffViewController?.revealComment(id.rawValue)
         }
     }
 
     private func showNotice(_ notice: DiffTabPresentation.Notice) {
         loadingView = nil
         pendingLanding = nil
+        pendingCommentReveal = nil
         appliedEditBasis = nil
         if let noticeView, noticeView.notice == notice, noticeView.superview === contentContainer { return }
         let view = DiffNoticeView(notice: notice) { [weak self] in
@@ -630,5 +654,76 @@ final class DiffNoticeView: NSView {
 
     @objc private func actionButtonPressed(_ sender: NSButton) {
         action()
+    }
+}
+
+// MARK: - レビューコメント（T71。設計書 2.5 の「レビューコメント」、8.2 の「コメントの行」。仕様 RV-02、DF-16）
+
+extension DiffTabViewController: DiffCommentDelegate {
+    /// このタブの比較。コメントを付けられないタブ（編集の提案）と、下書きを持たないタブは nil
+    var commentSource: ReviewCommentSource? {
+        reviewComments == nil ? nil : ReviewCommentSource.of(document)
+    }
+
+    /// 下書きの変化を差分ビューに写す
+    fileprivate func observeComments() {
+        guard let reviewComments else { return }
+        commentsObservationTask = Task { [weak self] in
+            for await _ in Observations({ reviewComments.drafts }) {
+                guard let self else { return }
+                self.updateComments()
+            }
+        }
+    }
+
+    /// 同じ比較のコメントを差分ビューに渡す（購読から。テストからも呼ぶ）
+    func updateComments() {
+        guard let diffViewController else { return }
+        let source = commentSource
+        diffViewController.commentsEnabled = source != nil
+        let drafts = source.flatMap { source in reviewComments?.drafts(for: source) } ?? []
+        diffViewController.setComments(drafts.map {
+            DiffCommentItem(id: $0.id.rawValue, side: $0.side, lines: $0.lines, body: $0.body)
+        })
+    }
+
+    /// コメントの行を見せる（下書きの一覧の「開く」から）。差分をまだ出していなければ、出したときに見せる
+    func revealComment(_ id: ReviewCommentID) {
+        if let visibleDiffViewController, case .diff(let content) = currentDisplay, content.diff == appliedDiff {
+            pendingCommentReveal = nil
+            updateComments()
+            visibleDiffViewController.revealComment(id.rawValue)
+        } else {
+            pendingCommentReveal = id
+        }
+    }
+
+    func diffView(_ controller: DiffViewController, addCommentOn side: DiffSide, lines: ClosedRange<Int>, body: String) -> Bool {
+        guard let reviewComments, let source = commentSource else { return false }
+        let text = side == .old ? controller.content.oldLines : controller.content.newLines
+        let excerpt = lines.compactMap { text.indices.contains($0) ? text[$0] : nil }
+        guard reviewComments.add(source: source, side: side, lines: lines, excerpt: excerpt, body: body) != nil else { return false }
+        updateComments()
+        return true
+    }
+
+    func diffView(_ controller: DiffViewController, updateComment id: Int, body: String) -> Bool {
+        guard let reviewComments, reviewComments.update(ReviewCommentID(rawValue: id), body: body) else { return false }
+        updateComments()
+        return true
+    }
+
+    func diffView(_ controller: DiffViewController, deleteComment id: Int) {
+        guard let reviewComments, commentDeletionTask == nil, let window = view.window else {
+            NSSound.beep()
+            return
+        }
+        let prompter = commentPrompter
+        commentDeletionTask = Task { [weak self] in
+            defer { self?.commentDeletionTask = nil }
+            guard await prompter.confirmDeleteComment(on: window) else { return }
+            reviewComments.remove(ReviewCommentID(rawValue: id))
+            self?.updateComments()
+        }
     }
 }

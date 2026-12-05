@@ -83,6 +83,8 @@ public enum DiffRow: Sendable, Hashable, Identifiable {
     case added(new: Int)
     /// 並列の変更の行。nil の側は詰め行
     case pair(old: Int?, new: Int?)
+    /// レビューコメントの行（RV-02。T71）。値はコメントの識別子
+    case comment(Int)
 
     /// 展開の前後で保たれる識別子
     public enum ID: Sendable, Hashable {
@@ -90,6 +92,7 @@ public enum DiffRow: Sendable, Hashable, Identifiable {
         case collapsed(region: Int)
         case hunkHeader(precedingRegion: Int?)
         case line(old: Int?, new: Int?)
+        case comment(Int)
     }
 
     public var id: ID {
@@ -101,6 +104,7 @@ public enum DiffRow: Sendable, Hashable, Identifiable {
         case .removed(let old): .line(old: old, new: nil)
         case .added(let new): .line(old: nil, new: new)
         case .pair(let old, let new): .line(old: old, new: new)
+        case .comment(let id): .comment(id)
         }
     }
 }
@@ -115,6 +119,84 @@ public struct DiffRows: Sendable, Hashable {
     public var oldLineWithoutBreak: Int?
     /// 末尾の改行がない新側の行
     public var newLineWithoutBreak: Int?
+}
+
+/// レビューコメントを差し込む場所（RV-02、DF-16。T71。設計書 8.2 の「コメントの行」）
+public struct DiffCommentAnchor: Sendable, Hashable {
+    /// コメントの識別子（アプリが決める）
+    public var id: Int
+    public var side: DiffSide
+    /// コメントの範囲の最後の行（0 始まり）
+    public var line: Int
+
+    public init(id: Int, side: DiffSide, line: Int) {
+        self.id = id
+        self.side = side
+        self.line = line
+    }
+}
+
+extension DiffRows {
+    /// コメントの行を差し込んだ行。置く場所は、コメントの側のその行を表す行の直後（隠れていれば、その折りたたみの行の直後。
+    /// どの行にもなければ末尾）。同じ場所のコメントは渡した順に並べる。`changeRows` は差し込んだ分だけずらす
+    public func insertingComments(_ anchors: [DiffCommentAnchor]) -> DiffRows {
+        guard !anchors.isEmpty else { return self }
+        // 行の位置ごとの、その直後に置くコメント
+        var after: [Int: [Int]] = [:]
+        var trailing: [Int] = []
+        for anchor in anchors {
+            if let row = rowIndex(showing: anchor.side, line: anchor.line) {
+                after[row, default: []].append(anchor.id)
+            } else {
+                trailing.append(anchor.id)
+            }
+        }
+        var result = self
+        result.rows.removeAll(keepingCapacity: true)
+        result.rows.reserveCapacity(rows.count + anchors.count)
+        // 元の行の位置から新しい位置へのずれ（`changeRows` を直すため）
+        var shifts: [Int] = []
+        shifts.reserveCapacity(rows.count + 1)
+        for (index, row) in rows.enumerated() {
+            shifts.append(result.rows.count - index)
+            result.rows.append(row)
+            for id in after[index] ?? [] {
+                result.rows.append(.comment(id))
+            }
+        }
+        shifts.append(result.rows.count - rows.count)
+        for id in trailing {
+            result.rows.append(.comment(id))
+        }
+        result.changeRows = changeRows.map { range in
+            // 変更の中の行の後に差し込んだコメントも、変更の範囲に含める（範囲の最後の行の後のコメントは含めない）
+            let lower = range.lowerBound + shifts[range.lowerBound]
+            let lastRow = range.upperBound - 1
+            let upper = range.isEmpty ? lower : lastRow + shifts[lastRow] + 1
+            return lower..<upper
+        }
+        return result
+    }
+
+    /// 側のその行を表す行（隠れていれば、それを含む折りたたみの行）の位置
+    private func rowIndex(showing side: DiffSide, line: Int) -> Int? {
+        rows.firstIndex { row in
+            switch row {
+            case .collapsed(let gap):
+                return (side == .old ? gap.old : gap.new).contains(line)
+            case .context(let old, let new):
+                return (side == .old ? old : new) == line
+            case .removed(let old):
+                return side == .old && old == line
+            case .added(let new):
+                return side == .new && new == line
+            case .pair(let old, let new):
+                return (side == .old ? old : new) == line
+            case .fileHeader, .hunkHeader, .comment:
+                return false
+            }
+        }
+    }
 }
 
 /// 段階的な展開の向き（仕様 DF-04）

@@ -156,7 +156,7 @@
       }
     },
     "%@: %@" : {
-      "comment" : "A tool call in the agent conversation. The arguments are the tool name and a short description",
+      "comment" : "A tool call in the agent conversation. The arguments are the tool name and a short description\nVoiceOver label of a review comment row in a diff. The arguments are the title and the text",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -444,6 +444,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編集を自動で許可"
+          }
+        }
+      }
+    },
+    "Add Comment…" : {
+      "comment" : "Menu item that starts a review comment on the selected lines of a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コメントを追加…"
           }
         }
       }
@@ -932,6 +943,50 @@
         }
       }
     },
+    "Comment" : {
+      "comment" : "Button that saves a review comment being written in a diff\nAccessibility label of the text area of a review comment in a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コメント"
+          }
+        }
+      }
+    },
+    "Comment Drafts" : {
+      "comment" : "Accessibility label of the list of review comment drafts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コメントの下書き"
+          }
+        }
+      }
+    },
+    "Comment Drafts (%lld)" : {
+      "comment" : "Button above the agent message field that lists review comment drafts. The argument is the number of drafts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コメントの下書き（%lld 件）"
+          }
+        }
+      }
+    },
+    "Comment — %@" : {
+      "comment" : "Title of a review comment in a diff. The argument is the side and lines such as New Side, Lines 12–14",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コメント — %@"
+          }
+        }
+      }
+    },
     "Commit" : {
       "comment" : "Button under the commit message in the Changes navigator",
       "localizations" : {
@@ -1284,6 +1339,17 @@
         }
       }
     },
+    "Delete this comment?" : {
+      "comment" : "Title of the alert that confirms deleting a review comment",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコメントを削除しますか？"
+          }
+        }
+      }
+    },
     "Deleted %@" : {
       "comment" : "A tool call in the agent conversation. The argument is a file path",
       "localizations" : {
@@ -1291,6 +1357,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ を削除"
+          }
+        }
+      }
+    },
+    "Delete…" : {
+      "comment" : "Button that deletes a review comment after confirmation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除…"
           }
         }
       }
@@ -2296,6 +2373,28 @@
         }
       }
     },
+    "New Side, Line %lld" : {
+      "comment" : "Place of a review comment on one line of the new side of a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい側 %lld 行目"
+          }
+        }
+      }
+    },
+    "New Side, Lines %lld–%lld" : {
+      "comment" : "Place of a review comment on lines of the new side of a diff. The arguments are the first and last line numbers",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい側 %1$lld〜%2$lld 行目"
+          }
+        }
+      }
+    },
     "Next Change" : {
       "comment" : "View menu item that moves to the next change in the diff, continuing to the next changed file",
       "localizations" : {
@@ -2402,6 +2501,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "なし"
+          }
+        }
+      }
+    },
+    "Old Side, Line %lld" : {
+      "comment" : "Place of a review comment on one line of the old side of a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古い側 %lld 行目"
+          }
+        }
+      }
+    },
+    "Old Side, Lines %lld–%lld" : {
+      "comment" : "Place of a review comment on lines of the old side of a diff. The arguments are the first and last line numbers",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古い側 %1$lld〜%2$lld 行目"
+          }
+        }
+      }
+    },
+    "Open" : {
+      "comment" : "Button that opens the diff of the selected review comment draft",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開く"
           }
         }
       }
@@ -2837,6 +2969,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「claude --version」の実行が失敗したか、時間内に終わりませんでした。"
+          }
+        }
+      }
+    },
+    "Save the comment (⌘Return)" : {
+      "comment" : "Tooltip of the button that saves a review comment being written in a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コメントを保存（⌘Return）"
           }
         }
       }
@@ -4172,6 +4315,17 @@
         }
       }
     },
+    "You can’t undo this action." : {
+      "comment" : "Message of an alert that confirms an action that can't be undone",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この操作は取り消せません。"
+          }
+        }
+      }
+    },
     "You're Not Logged In to Claude Code" : {
       "comment" : "Title of the agent panel notice when the user is not logged in",
       "localizations" : {
@@ -4195,7 +4349,7 @@
       }
     },
     "%@ — %@" : {
-      "comment" : "Recent folder menu item when two folders have the same name. The arguments are the folder name and its parent folder name",
+      "comment" : "Recent folder menu item when two folders have the same name. The arguments are the folder name and its parent folder name\nFirst line of a review comment draft in the list. The arguments are the file name and the side and lines",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -4360,7 +4514,7 @@
       }
     },
     "Delete" : {
-      "comment" : "Edit menu item",
+      "comment" : "Edit menu item\nButton that deletes a review comment",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -4415,7 +4569,7 @@
       }
     },
     "Edit" : {
-      "comment" : "Menu title",
+      "comment" : "Menu title\nButton of a review comment in a diff that starts editing it",
       "localizations" : {
         "ja" : {
           "stringUnit" : {

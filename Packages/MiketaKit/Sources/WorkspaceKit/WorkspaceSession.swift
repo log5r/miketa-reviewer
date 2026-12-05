@@ -30,6 +30,8 @@ public final class WorkspaceSession {
     public let repository: RepositoryModel
     /// fetch・pull・push とブランチの切り替え・作成（T48）。`repository` と一緒に動かし始め、`close()` で止める
     public let remote: RemoteOperations
+    /// レビューコメントの下書き（T71。RV-02）。メモリの上だけに持つ
+    public let reviewComments = ReviewComments()
     /// 監視の状態
     public private(set) var watchStatus: WatchStatus = .idle
     /// 信頼の状態（仕様 WS-07）。`.trusted` 以外は制限モードとして扱う

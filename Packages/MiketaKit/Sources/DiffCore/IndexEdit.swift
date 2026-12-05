@@ -36,7 +36,7 @@ public enum IndexEdit {
                     let changes = Selection(changes: diff.changes[hunk.changes])
                     old.formUnion(changes.old)
                     new.formUnion(changes.new)
-                case .fileHeader, .collapsed, .context:
+                case .fileHeader, .collapsed, .context, .comment:
                     break
                 }
             }

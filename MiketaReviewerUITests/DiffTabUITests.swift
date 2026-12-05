@@ -16,6 +16,11 @@ final class DiffTabUITests: XCTestCase {
         static let stageHunk = "diff-hunk-stage"
         static let discardHunk = "diff-hunk-discard"
         static let confirmDiscard = "discard-changes-discard"
+        static let comment = "diff-comment"
+        static let commentText = "diff-comment-text"
+        static let commentSave = "diff-comment-save"
+        static let reviewDrafts = "agent-review-drafts"
+        static let reviewDraftsList = "agent-review-drafts-list"
     }
 
     override func setUpWithError() throws {
@@ -267,6 +272,43 @@ final class DiffTabUITests: XCTestCase {
         let unstaged = try UITestGit.run(["diff"], in: folder)
         XCTAssertTrue(unstaged.contains("+changed 35"))
         XCTAssertFalse(unstaged.contains("changed 3\n"))
+    }
+
+    /// 変更の行を選んで「エージェント > コメントを追加…」（⌃⌘C）で書き、⌘Return で保存すると、差分にコメントの行が出て、
+    /// 対話パネルの入力欄の上に「コメントの下書き（1 件）」が出る。押すと一覧が出る（T71。RV-02、DF-16）
+    @MainActor
+    func testAddingACommentShowsItsRowAndTheDraftsButton() throws {
+        let launch = try UITestLaunch(for: self)
+        _ = try makeTwoHunkRepository(launch)
+        let app = makeApplication(launch)
+        let window = launchChanges(app)
+
+        let row = row("unstaged", "a.txt", in: window)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        let table = window.tables.element(identifiedBy: Identifier.table)
+        XCTAssertTrue(table.waitForExistence(timeout: 10))
+        // 最初の変更（3 行目）を選ぶ
+        app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
+        let selected = table.tableRows.matching(NSPredicate(format: "selected == true")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+
+        app.typeKey("c", modifierFlags: [.control, .command])
+        let text = table.textViews.element(identifiedBy: Identifier.commentText)
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        text.typeText("Please rename this line.")
+        app.typeKey(.return, modifierFlags: .command)
+
+        let comment = table.descendant(identifiedBy: Identifier.comment)
+        XCTAssertTrue(comment.waitForExistence(timeout: 5))
+        XCTAssertTrue(comment.staticTexts["Please rename this line."].waitForExistence(timeout: 5))
+        XCTAssertFalse(table.textViews.element(identifiedBy: Identifier.commentText).exists)
+
+        let drafts = window.buttons.element(identifiedBy: Identifier.reviewDrafts)
+        XCTAssertTrue(drafts.waitForExistence(timeout: 5))
+        XCTAssertEqual(drafts.title, "Comment Drafts (1)")
+        drafts.click()
+        XCTAssertTrue(app.descendant(identifiedBy: Identifier.reviewDraftsList).waitForExistence(timeout: 5))
     }
 
     /// 「ハンクを破棄…」は確認のシートを出し、破棄するとディスクのそのハンクだけが戻る（T46。GIT-03、NFR-06）
