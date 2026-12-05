@@ -23,12 +23,17 @@
 
 実行していない UI テスト:
 
-- T55: `DiffTabUITests.testOutsideChangeOpensDiffTabAndIsRestored`（リポジトリのサブフォルダを開いたワークスペースで、外の変更の行をダブルクリックすると外の差分のタブと差分の表が出て、再起動の後に戻る）。`build-for-testing` でビルドできることは確かめた。
-- T52: `DiffTabUITests.testDefaultLayoutSettingAppliesToTheNextDiffTab`（設定の「差分」で既定のレイアウトをインラインにして設定ウィンドウを閉じ、「変更」ナビゲータから差分のタブを開くと、表示メニューの項目が「差分を並べて表示」になる）。`build-for-testing` でビルドできることは確かめた。
-- T51: `ExternalChangesUITests.testCompareFromTheConflictBannerOpensTheDiff`（編集中に外で書き換えて衝突のバナーを出し、「比較する」でディスクとの比較のタブが開いて、ディスクの行とエディタの行が両方出る。ディスクは書き換えない）。`build-for-testing` でビルドできることは確かめた。
+いまはない。
+
+失敗していて、直していない UI テスト:
+
+- `JapaneseLocalizationUITests.testSettingsPanesAreTranslated`（T52 の後から失敗）: T52 で設定のペインが 4 つ（一般、エディタ、差分、Git）になったが、テストは 2 つを前提にしている。また、「Git」のペインの説明文（「Git 2.38.0 以降」「PATH」「git gui」を含む日本語の文）を、訳していない文言と判定する。最後のペインが「Git」になったので、エディタのペインのタブ幅の欄も見つからない。設定のペインをこのテストに足すのは T53 の範囲（計画 2 の T53 の完了条件）なので、T53 で直す（テストの誤り。アプリの訳の抜けではない）。
 
 実行済み:
 
+- T51、T52、T55 の UI テスト（2026-12-05、macOS 27.0.1）: `MiketaReviewerUITests` の 66 本を実行し、63 本が通った。T55 で足した `DiffTabUITests.testOutsideChangeOpensDiffTabAndIsRestored`（リポジトリのサブフォルダを開いたワークスペースで、外の変更の行をダブルクリックすると外の差分のタブと差分の表が出て、再起動の後に戻る）、T52 の `DiffTabUITests.testDefaultLayoutSettingAppliesToTheNextDiffTab` は通った。失敗した 3 本のうち次の 2 本は、実行中にアプリがフォーカスを失い、未保存の変更が早く自動保存されたためで（ED-08）、2 本だけを実行し直すと通った（環境による失敗）。残る 1 本は上の「失敗していて、直していない UI テスト」。
+  - T51: `ExternalChangesUITests.testCompareFromTheConflictBannerOpensTheDiff`（編集中に外で書き換えて衝突のバナーを出し、「比較する」でディスクとの比較のタブが開いて、ディスクの行とエディタの行が両方出る）。初回は自動保存の後に書き換えたので、衝突のバナーが出なかった。
+  - フェーズ 1: `ExternalChangesUITests.testSwitchingToAnotherAppSaves`。初回は Finder に切り替える前に保存されていた。
 - T49 の UI テスト（2026-12-05、macOS 27.0.1）: `MiketaReviewerUITests` の 63 本（T40〜T48 とフェーズ 1 のものを含む）を実行し、すべて通った。T49 で足したのは `OperationBannerUITests.testAbortingConflictingMergeRemovesBannerAndRestoresFile`（テストのプロセスで競合するマージを起こすとバナーが出て、「中止…」で確かめてから中止すると、バナーが消えてファイルが戻る）。初回はテストのランナーがオートメーションモードを有効にできず（この機械では有効にするのに利用者の認証が要る）、1 本も実行されずに時間切れになった。認証して実行し直した。
 - T40〜T48 の UI テスト（2026-12-05、macOS 27.0.1）: `MiketaReviewerUITests` の 62 本（フェーズ 1 のものを含む）を実行し、すべて通った。初回に失敗したものは、次のように直した。
   - テストのプロセスの git（T40、T41 ほか）: UI テストのランナーはサンドボックスの中で動くので、`/usr/bin/git`（xcrun の中継）の実行を断られた。`UITestGit` が開発者ディレクトリの git を直接実行するように直した（テストの誤り）。
