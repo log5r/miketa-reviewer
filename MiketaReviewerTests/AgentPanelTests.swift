@@ -208,7 +208,9 @@ final class AgentPanelTests {
     @Test func rowPresentationPerKind() {
         let user = ChatRowPresentation.content(for: .userMessage("t", [.text("Hi"), .reference(FileReference(path: "a.swift", lines: 2...4))]))
         #expect(user.style == .user)
-        #expect(user.text.string == "Hi\n@a.swift:2-4")
+        #expect(user.text.string == "Hi @a.swift#L2-4")
+        let typed = ChatRowPresentation.userText([.text("Look at "), .reference(FileReference(path: "My Docs", isDirectory: true)), .text("\nplease")])
+        #expect(typed == "Look at @\"My Docs/\"\nplease")
 
         let failed = ChatRowPresentation.content(for: .notice(.turnFailed("t", message: "API error")))
         #expect(failed.style == .notice)
@@ -306,6 +308,80 @@ final class AgentPanelTests {
         await controller.agentPanel.model.waitForDetection()
         #expect(provider.lastSession == nil)
         #expect(controller.agentArea?.session == nil)
+    }
+
+    /// ターン中だけ停止でき、停止は CLI に中断を送る（AG-03。T66）。送信中は送るボタンの代わりに停止のボタンを出す
+    @Test func stoppingATurnInterruptsTheSession() async throws {
+        defer { closeAll() }
+        let provider = FakeProvider()
+        let controller = try makeWindowController(provider: provider)
+        await controller.prepare()
+        let model = controller.agentPanel.model
+        await model.waitForDetection()
+        let stopItem = NSMenuItem(title: "", action: #selector(WorkspaceWindowController.stopAgentTurn(_:)), keyEquivalent: "")
+        #expect(!model.state.canStop)
+        #expect(!controller.validateMenuItem(stopItem))
+
+        #expect(await model.send("Hello"))
+        let session = try #require(provider.lastSession)
+        #expect(model.state.canStop)
+        #expect(controller.validateMenuItem(stopItem))
+        controller.agentPanel.apply(model.state)
+        #expect(!controller.agentPanel.stopButton.isHidden)
+        #expect(controller.agentPanel.sendButton.isHidden)
+
+        controller.stopAgentTurn(nil)
+        await controller.agentPanel.stopTask?.value
+        #expect(session.interruptCount.withLock { $0 } == 1)
+        session.emit(.turnEnded("turn-1", .cancelled))
+        await AgentTestSupport.settle()
+        #expect(!model.state.canStop)
+        await controller.closeAgentArea()?.value
+    }
+
+    /// 入力欄のメンションは、送るときにワークスペースのファイルの参照になる（AG-05。T66）
+    @Test func sendingConvertsMentionsToReferences() async throws {
+        defer { closeAll() }
+        try Data("let a = 1\n".utf8).write(to: temporaryDirectory.appending(path: "a.swift"))
+        let provider = FakeProvider()
+        let controller = try makeWindowController(provider: provider)
+        await controller.prepare()
+        await controller.agentPanel.model.waitForDetection()
+        controller.agentPanel.inputView.string = "Explain @a.swift#L1 and @missing.swift"
+        controller.agentPanel.sendMessage(nil)
+        await controller.agentPanel.sendTask?.value
+        let session = try #require(provider.lastSession)
+        #expect(session.prompts == [[
+            .text("Explain "), .reference(FileReference(path: "a.swift", lines: 1...1)), .text(" and @missing.swift"),
+        ]])
+        #expect(controller.agentPanel.inputView.string.isEmpty)
+        session.emit(.turnEnded("turn-1", .endTurn))
+        await AgentTestSupport.settle()
+        await controller.closeAgentArea()?.value
+    }
+
+    /// 選択範囲の添付は、エディタの選択した行の参照を入力欄に入れる（AG-05。T66）
+    @Test func addSelectionInsertsTheEditorLines() async throws {
+        defer { closeAll() }
+        try Data("one\ntwo\nthree\n".utf8).write(to: temporaryDirectory.appending(path: "a.swift"))
+        let controller = try makeWindowController(provider: FakeProvider())
+        await controller.prepare()
+        await controller.agentPanel.model.waitForDetection()
+        let addItem = NSMenuItem(title: "", action: #selector(WorkspaceWindowController.addSelectionToAgent(_:)), keyEquivalent: "")
+        #expect(!controller.validateMenuItem(addItem))  // タブがない
+
+        _ = controller.window?.contentView
+        let document = controller.session.documents.open(WorkspacePath("a.swift")!, presentation: .pinned)
+        await controller.session.documents.waitForPendingLoads()
+        controller.editorTabs.applyModelChanges()
+        let documentController = try #require(controller.editorTabs.documentViewController(for: document))
+        documentController.view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        documentController.applyModelChanges()
+        let textView = try #require(controller.selectedEditorTextView)
+        textView.setSelectedRange(NSRange(location: 4, length: 6))
+        #expect(controller.validateMenuItem(addItem))
+        controller.addSelectionToAgent(nil)
+        #expect(controller.agentPanel.inputView.string == "@a.swift#L2-3 ")
     }
 
     /// インスペクタを畳んでいる間は CLI を探さない（ウィンドウを開くたびに CLI を起動しない）。開いたら探す

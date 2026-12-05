@@ -104,9 +104,69 @@ extension WorkspaceWindowController {
         return !agentArea.isStarting && agentArea.session?.status != .resuming
     }
 
+    /// エージェント > 停止（⌘.。AG-03、T66）。ターンを止める
+    @objc func stopAgentTurn(_ sender: Any?) {
+        agentPanel.stopTurn(sender)
+    }
+
+    // MARK: - 参照の添付（AG-05、FT-07、DF-16。T66）
+
+    /// 入力欄に参照を入れられるか（信頼済みで、エージェントがある）
+    var canAddReferencesToAgent: Bool {
+        session.isTrusted && agentArea != nil && agentPanel.model.state.banner != .unavailable
+    }
+
+    /// エージェント > 選択範囲をエージェントに追加（⌃⌘A）。選択中のエディタか差分の選択範囲を参照として入力欄に入れる
+    @objc func addSelectionToAgent(_ sender: Any?) {
+        guard canAddReferencesToAgent, let reference = agentSelectionReference else {
+            NSSound.beep()
+            return
+        }
+        addReferencesToAgent([reference])
+    }
+
+    /// 参照をパネルの入力欄に入れる。インスペクタを畳んでいれば開く（ツリーのコンテキストメニューからも呼ぶ）
+    func addReferencesToAgent(_ references: [FileReference]) {
+        guard canAddReferencesToAgent, !references.isEmpty else { return }
+        showAgentPanel()
+        agentPanel.addReferences(references)
+    }
+
+    /// ツリーの項目を参照として入力欄に入れる（FT-07）
+    func addReferencesToAgent(paths: [WorkspacePath]) {
+        guard let mentions = agentPanel.mentions else { return }
+        addReferencesToAgent(paths.compactMap { mentions.reference(for: $0) })
+    }
+
+    /// 選択中のタブの選択範囲の参照。エディタは選択した行（選択がなければファイル全体）、差分は選択した行（行の選択がなければ文字の選択にかかる行）の
+    /// 新しい側の行番号（新しい側の行がなければファイル全体）。ワークスペースの外の差分のタブは nil
+    var agentSelectionReference: FileReference? {
+        guard let window, window.attachedSheet == nil, let mentions = agentPanel.mentions else { return nil }
+        if let textView = selectedEditorTextView, let document = editorTabs.selectedDocumentViewController?.document,
+           let lineIndex = textView.document?.lineIndex {
+            return mentions.reference(for: document.path, lines: AgentSelectionLines.lines(of: textView.selectedRange(), in: lineIndex))
+        }
+        if let diffTab = editorTabs.selectedDiffTabViewController, case .workspace(let path)? = diffTab.document.diffLocation {
+            let rows = diffTab.visibleDiffViewController?.referencedDiffRows ?? []
+            return mentions.reference(for: path, lines: AgentSelectionLines.lines(ofNewSideOf: rows))
+        }
+        return nil
+    }
+
     /// インスペクタを畳んでいれば開く
     func showAgentPanel() {
         guard let inspector = splitViewController.inspectorItem, inspector.isCollapsed else { return }
         inspector.animator().isCollapsed = false
     }
 }
+
+/// エージェントの入力欄に参照を入れられるウィンドウ（ファイルツリーのコンテキストメニューから使う。FT-07）
+@MainActor
+protocol AgentReferenceReceiving: AnyObject {
+    /// 参照を入れられるか（信頼済みで、エージェントがある）
+    var canAddReferencesToAgent: Bool { get }
+    /// ワークスペースのパスを参照として入れる（ないものは除く）
+    func addReferencesToAgent(paths: [WorkspacePath])
+}
+
+extension WorkspaceWindowController: AgentReferenceReceiving {}

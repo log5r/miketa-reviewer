@@ -89,6 +89,16 @@ enum AgentStrings {
         localized: "Some files couldn't be saved, so the message wasn't sent.",
         comment: "Shown in the agent panel when unsaved files could not be saved before sending"
     )
+    static let stopFailed = String(localized: "Couldn't stop the turn.", comment: "Shown in the agent panel when interrupting a turn fails")
+    static let stop = String(localized: "Stop", comment: "Button and menu item that stops a running operation (a fetch, pull, or push in the toolbar; the agent's turn in the agent panel and the Agent menu)")
+    static let addSelectionToAgent = String(
+        localized: "Add Selection to Agent",
+        comment: "Agent menu item that attaches the selected lines of the editor or the diff to the message field"
+    )
+    static let addToAgentContext = String(
+        localized: "Add to Agent Context",
+        comment: "File tree context menu item that attaches the selected files and folders to the agent's message field"
+    )
     static let resuming = String(localized: "Resuming the session…", comment: "Shown in the agent panel while it resumes the saved session")
     static let starting = String(localized: "Starting a new session…", comment: "Shown in the agent panel while it starts a new session")
 

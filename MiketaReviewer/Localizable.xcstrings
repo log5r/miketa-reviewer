@@ -382,6 +382,28 @@
         }
       }
     },
+    "Add Selection to Agent" : {
+      "comment" : "Agent menu item that attaches the selected lines of the editor or the diff to the message field",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択範囲をエージェントに追加"
+          }
+        }
+      }
+    },
+    "Add to Agent Context" : {
+      "comment" : "File tree context menu item that attaches the selected files and folders to the agent's message field",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのコンテキストに追加"
+          }
+        }
+      }
+    },
     "Added line %lld" : {
       "comment" : "Description of a change marker for one added line. The argument is the line number",
       "localizations" : {
@@ -983,6 +1005,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "エージェントのセッションを開始できませんでした。"
+          }
+        }
+      }
+    },
+    "Couldn't stop the turn." : {
+      "comment" : "Shown in the agent panel when interrupting a turn fails",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターンを止められませんでした。"
           }
         }
       }
@@ -5647,7 +5680,7 @@
       }
     },
     "Stop" : {
-      "comment" : "Button in the toolbar that stops the running fetch, pull, or push",
+      "comment" : "Button and menu item that stops a running operation (a fetch, pull, or push in the toolbar; the agent's turn in the agent panel and the Agent menu)",
       "localizations" : {
         "ja" : {
           "stringUnit" : {

@@ -29,6 +29,7 @@ final class AppSettings {
         static let gitExecutablePath = "GitExecutablePath"
         static let confirmsDiscardingChanges = "GitConfirmsDiscard"
         static let lineStagingOrder = "GitLineStagingOrder"
+        static let agentSendKey = "AgentSendKey"
     }
 
     // MARK: - 一般（SET-02）
@@ -139,6 +140,13 @@ final class AppSettings {
         didSet { defaults.set(lineStagingOrder.storageValue, forKey: Key.lineStagingOrder) }
     }
 
+    // MARK: - エージェント（SET-06。T66。設定画面の項目は T75）
+
+    /// 対話パネルの入力欄で送るキー（AG-04）
+    var agentSendKey: AgentSendKey {
+        didSet { defaults.set(agentSendKey.rawValue, forKey: Key.agentSendKey) }
+    }
+
     // MARK: - 既定値と範囲
 
     static let defaultTabWidth = 4
@@ -151,6 +159,7 @@ final class AppSettings {
     static let defaultInlineDiffGranularity = InlineGranularity.word
     static let defaultConfirmsDiscardingChanges = true
     static let defaultLineStagingOrder = IndexEdit.LineOrder.paired
+    static let defaultAgentSendKey = AgentSendKey.return
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -184,6 +193,8 @@ final class AppSettings {
             ?? Self.defaultConfirmsDiscardingChanges
         lineStagingOrder = userDefaults.string(forKey: Key.lineStagingOrder).flatMap(IndexEdit.LineOrder.init(storageValue:))
             ?? Self.defaultLineStagingOrder
+        agentSendKey = userDefaults.string(forKey: Key.agentSendKey).flatMap(AgentSendKey.init(rawValue:))
+            ?? Self.defaultAgentSendKey
     }
 
     /// 範囲外のタブ幅を範囲に収める

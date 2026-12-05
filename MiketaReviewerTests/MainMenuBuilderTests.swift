@@ -42,6 +42,21 @@ struct MainMenuBuilderTests {
         #expect(newSession.target == nil)
     }
 
+    /// エージェント > 停止（⌘.）と 選択範囲をエージェントに追加（⌃⌘A）（T66）。受け手はワークスペースのウィンドウ
+    @Test func agentMenuStopsAndAddsTheSelection() throws {
+        let menu = try submenu(at: 5)
+        let stop = try #require(item(in: menu, action: #selector(WorkspaceWindowController.stopAgentTurn(_:))))
+        #expect(stop.title == AgentStrings.stop)
+        #expect(stop.keyEquivalent == ".")
+        #expect(stop.keyEquivalentModifierMask == [.command])
+        #expect(stop.target == nil)
+        let add = try #require(item(in: menu, action: #selector(WorkspaceWindowController.addSelectionToAgent(_:))))
+        #expect(add.title == AgentStrings.addSelectionToAgent)
+        #expect(add.keyEquivalent == "a")
+        #expect(add.keyEquivalentModifierMask == [.command, .control])
+        #expect(add.target == nil)
+    }
+
     /// ソース管理 > コミット…（T47。計画 2 の G21）。入力欄へ移るだけなので、キー等価を付けない（コミットは入力欄の ⌘↩）
     @Test func sourceControlMenuStartsWithCommit() throws {
         let menu = try submenu(at: 4)

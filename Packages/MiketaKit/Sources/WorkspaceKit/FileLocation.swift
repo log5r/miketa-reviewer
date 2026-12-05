@@ -42,6 +42,16 @@ public struct FileLocationResolver: Sendable {
 
     // MARK: - パス
 
+    /// 絶対パス `path` がワークスペースのルートか（標準化したものと、シンボリックリンクを解決したもので比べる）
+    public func isRoot(_ path: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        let url = URL(fileURLWithPath: path)
+        return [url.standardizedFileURL, url.resolvingSymlinksInPath().standardizedFileURL].contains { candidate in
+            let string = candidate.path(percentEncoded: false)
+            return rootPrefixes.contains(string.hasSuffix("/") ? string : string + "/")
+        }
+    }
+
     /// パスの文字列をワークスペースのパスにする。ワークスペースの外、ルートそのもの、空なら nil
     public func workspacePath(for path: String) -> WorkspacePath? {
         guard !path.isEmpty, !path.contains("\0") else { return nil }

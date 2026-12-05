@@ -37,6 +37,21 @@ final class UITestLaunch {
     /// 偽の CLI に再生させる筋書き（JSON の手順の配列。`FakeAgentCLI` の main.swift）。nil なら渡さない
     var agentScenario: String?
 
+    /// 偽の CLI が受け取った行を書き出すファイル（`FAKE_AGENT_LOG`）。筋書きを渡すときに渡す（T66）
+    var agentLogFile: URL {
+        rootDirectory.appending(path: "agent-log.jsonl", directoryHint: .notDirectory)
+    }
+
+    /// 偽の CLI が受け取った行（JSON）。書き出しがなければ空
+    var receivedAgentLines: [[String: Any]] {
+        guard let text = try? String(contentsOf: agentLogFile, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap { entry in
+            guard let record = (try? JSONSerialization.jsonObject(with: Data(entry.utf8))) as? [String: Any],
+                  let line = record["line"] as? String else { return nil }
+            return (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+        }
+    }
+
     /// 偽の CLI（`FakeAgentCLI`）の実行ファイル。UI テストのバンドルと同じビルドの生成物のディレクトリにある
     /// （バンドルは `<生成物>/MiketaReviewerUITests-Runner.app/Contents/PlugIns/MiketaReviewerUITests.xctest`）
     static var fakeAgentExecutable: URL {
@@ -106,6 +121,7 @@ final class UITestLaunch {
             let file = rootDirectory.appending(path: "agent-scenario.json", directoryHint: .notDirectory)
             try? Data(agentScenario.utf8).write(to: file)
             app.launchEnvironment["FAKE_AGENT_SCENARIO"] = file.path(percentEncoded: false)
+            app.launchEnvironment["FAKE_AGENT_LOG"] = agentLogFile.path(percentEncoded: false)
         }
         application = app
         return app

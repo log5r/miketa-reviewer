@@ -37,7 +37,10 @@ enum AgentTestSupport {
         }
 
         func respond(to request: PermissionRequestID, with decision: PermissionDecision) async throws {}
-        func interrupt() async throws {}
+        let interruptCount = Mutex(0)
+        func interrupt() async throws {
+            interruptCount.withLock { $0 += 1 }
+        }
         func setMode(_ mode: AgentModeID) async throws {}
         func setModel(_ model: AgentModelID, effort: ReasoningEffort?) async throws {}
 

@@ -41,6 +41,16 @@ struct FileLocationTests {
         #expect(resolver.workspacePath(for: "") == nil)
     }
 
+    /// ルートを指す絶対パス（ツリーのドラッグの元のワークスペースを確かめる。T66）
+    @Test func rootIsRecognized() {
+        #expect(resolver.isRoot("/Users/me/project"))
+        #expect(resolver.isRoot("/Users/me/project/"))
+        #expect(resolver.isRoot("/Users/me/project/src/.."))
+        #expect(!resolver.isRoot("/Users/me/project/src"))
+        #expect(!resolver.isRoot("/Users/me/project-old"))
+        #expect(!resolver.isRoot("project"))
+    }
+
     @Test func toolLocationsBecomeReferences() {
         #expect(resolver.location(path: "/Users/me/project/a.swift", line: 3) == FileLocation(path: path("a.swift"), line: 3))
         #expect(resolver.location(path: "a.swift", line: 0) == FileLocation(path: path("a.swift")))

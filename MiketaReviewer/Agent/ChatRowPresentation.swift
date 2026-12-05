@@ -67,20 +67,21 @@ enum ChatRowPresentation {
         }
     }
 
-    /// 利用者の本文。参照はパス（と行）を `@` に続けて出す（入力欄での表し方は T66 で決める）
+    /// 利用者の本文。参照は入力欄と同じメンション（`@path#L2-4`）で出す（T66）。入力欄から送った本文は、メンションの
+    /// 前後の空白を文字に含むのでそのままつなぐ。間に空白がなければ空白を挟む
     static func userText(_ prompt: [PromptContent]) -> String {
-        prompt.map { content in
-            switch content {
-            case .text(let text):
-                text
-            case .reference(let reference):
-                if let lines = reference.lines {
-                    "@\(reference.path):\(lines.lowerBound)-\(lines.upperBound)"
-                } else {
-                    "@\(reference.path)"
-                }
+        var result = ""
+        for content in prompt {
+            let piece = switch content {
+            case .text(let text): text
+            case .reference(let reference): PromptMentions.mention(for: reference)
             }
-        }.joined(separator: "\n")
+            if let last = result.last, let first = piece.first, !last.isWhitespace, !first.isWhitespace {
+                result += " "
+            }
+            result += piece
+        }
+        return result
     }
 
     static func noticeText(_ notice: ConversationNotice) -> String {

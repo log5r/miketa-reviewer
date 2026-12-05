@@ -359,6 +359,8 @@ final class FileNavigatorTests {
             // 編集メニューの「コピー」「ペースト」と同じ標準のセレクタ（T24。計画 8.3 の G57）
             #selector(NSText.copy(_:)), #selector(NSText.paste(_:)),
             Self.fileCommands[1], Self.fileCommands[2],
+            // エージェントの入力欄への参照（FT-07。T66）
+            #selector(FileNavigatorViewController.addToAgentContext(_:)),
         ])
         #expect(menu.items.first?.title == FileCommandTitles.openInTab)
         // 区切りでまとめる（Finder・Xcode と同じく、種類ごとの塊）
@@ -370,6 +372,7 @@ final class FileNavigatorTests {
             [FileCommandTitles.rename, FileCommandTitles.duplicate, FileCommandTitles.moveToTrash],
             [FileCommandTitles.copy, FileCommandTitles.paste],
             [FileCommandTitles.copyPath, FileCommandTitles.copyRelativePath],
+            [AgentStrings.addToAgentContext],
         ])
         #expect(menu.items.filter { $0.action != nil }.allSatisfy { $0.target === fixture.controller })
     }
