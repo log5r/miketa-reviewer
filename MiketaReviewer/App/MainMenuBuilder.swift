@@ -62,6 +62,7 @@ struct MainMenuBuilder {
         menu.addSubmenuItem(makeEditMenu())
         menu.addSubmenuItem(makeViewMenu())
         menu.addSubmenuItem(makeSourceControlMenu())
+        menu.addSubmenuItem(makeAgentMenu())
         menu.addSubmenuItem(windowsMenu)
         menu.addSubmenuItem(helpMenu)
         return MainMenu(
@@ -309,13 +310,17 @@ struct MainMenuBuilder {
 
     private func makeViewMenu() -> NSMenu {
         let menu = NSMenu(title: String(localized: "View", comment: "Menu title"))
-        // 受け手は WorkspaceSplitViewController。項目の名前（表示／非表示）と有効・無効は NSSplitViewController の標準の検証が変える。
-        // インスペクタの項目（toggleInspector(_:)）は、インスペクタの中身ができるフェーズ 3 で足す
+        // 受け手は WorkspaceSplitViewController。項目の名前（表示／非表示）と有効・無効は NSSplitViewController の標準の検証が変える
         menu.addItem(
             title: String(localized: "Show Sidebar", comment: "View menu item. AppKit changes it to Hide Sidebar while the sidebar is shown"),
             action: #selector(NSSplitViewController.toggleSidebar(_:)), key: "s", modifiers: [.command, .control]
         )
         menu.addSubmenuItem(makeNavigatorsMenu())
+        // インスペクタ（エージェントの対話パネル。T64）。Pages、Keynote と同じキー
+        menu.addItem(
+            title: AgentStrings.showInspector,
+            action: #selector(NSSplitViewController.toggleInspector(_:)), key: "i", modifiers: [.command, .option]
+        )
         menu.addItem(.separator())
         // 受け手はレスポンダチェーン上のエディタ（T10）。エディタがなければ無効になる
         menu.addItem(
@@ -417,6 +422,17 @@ struct MainMenuBuilder {
         )
         menu.addItem(.separator())
         menu.addItem(title: SourceControlStrings.createRepository, action: #selector(WorkspaceWindowController.createGitRepository(_:)))
+        return menu
+    }
+
+    /// エージェント（T64。設計書 2.1 の N7）。受け手はワークスペースのウィンドウ。エージェントのコマンドを足すタスクは
+    /// ここに項目を足す。⌃⌘N は Xcode でも使っていないキー（⌘N はファイル > 新規ファイル）
+    private func makeAgentMenu() -> NSMenu {
+        let menu = NSMenu(title: AgentStrings.menuTitle)
+        menu.addItem(
+            title: AgentStrings.newSession,
+            action: #selector(WorkspaceWindowController.startNewAgentSession(_:)), key: "n", modifiers: [.command, .control]
+        )
         return menu
     }
 

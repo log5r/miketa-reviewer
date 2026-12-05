@@ -65,16 +65,16 @@ final class WorkspaceLayoutUITests: XCTestCase {
     /// 開いたばかりのウィンドウでは、中央の領域にファイルが開かれていないことの表示が出る。
     /// インスペクタの中身はフェーズ 3 なので、インスペクタの切り替えは出さない。
     @MainActor
-    func testNewWindowShowsEmptyEditorAreaWithoutInspector() throws {
+    /// 新しいウィンドウは、空の中央の領域と、インスペクタ（エージェントの対話パネル。T64）を出す
+    func testNewWindowShowsEmptyEditorAreaAndInspector() throws {
         let (app, window) = try launchWorkspaceWindow()
 
         XCTAssertTrue(window.groups.element(identifiedBy: Self.editorAreaIdentifier).waitForExistence(timeout: 5))
         XCTAssertTrue(window.staticTexts.element(identifiedBy: Self.editorAreaEmptyStateIdentifier).exists)
-        XCTAssertFalse(window.buttons.element(identifiedBy: Self.toggleInspectorIdentifier).exists)
+        XCTAssertTrue(window.buttons.element(identifiedBy: Self.toggleInspectorIdentifier).exists)
 
         app.menuBars.menuBarItems["View"].click()
-        XCTAssertFalse(app.menuItems["Show Inspector"].exists)
-        XCTAssertFalse(app.menuItems["Hide Inspector"].exists)
+        XCTAssertTrue(app.menuItems["Hide Inspector"].exists)
         app.typeKey(.escape, modifierFlags: [])
     }
 }

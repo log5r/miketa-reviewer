@@ -20,6 +20,7 @@ import os
 /// | `-MiketaPasteboardName` | ペーストボードの名前 | パスのコピーなどで、一般のペーストボードの代わりにその名前のペーストボードに書く |
 /// | `-MiketaTrashDirectory` | 絶対パス（ディレクトリ） | ゴミ箱に入れる操作で、ユーザーのゴミ箱の代わりにそのディレクトリへ移す |
 /// | `-MiketaIsolateGitConfig` | `YES` / `NO`（既定 `NO`） | `YES` なら、アプリが実行する git にユーザーとシステムの git の設定を読ませない |
+/// | `-MiketaClaudeExecutable` | 絶対パス | エージェントの CLI に、PATH の `claude` の代わりにその実行ファイルを使う（UI テストの偽の CLI） |
 struct DebugLaunchOptions: Equatable {
     /// `-MiketaOpenFolder`: 起動時に開くフォルダ（指定した順）
     var foldersToOpen: [URL] = []
@@ -41,6 +42,9 @@ struct DebugLaunchOptions: Equatable {
     /// `-MiketaIsolateGitConfig`: アプリが実行する git に `GIT_CONFIG_GLOBAL=/dev/null` と `GIT_CONFIG_NOSYSTEM=1` を渡す
     /// （T34。設計書 10.2）
     var isolatesGitConfig = false
+    /// `-MiketaClaudeExecutable`: `claude` の代わりに起動する実行ファイル（T64。設計書 6.7、10.2）。UI テストが偽の CLI
+    /// （`FakeAgentCLI`）を渡し、ユーザーの `claude` を起動しない
+    var claudeExecutable: URL?
 
     /// すべて既定値（何も指定しない）の起動引数。
     init() {}
@@ -117,6 +121,11 @@ struct DebugLaunchOptions: Equatable {
         "-MiketaIsolateGitConfig": { options, value in
             guard let flag = boolean(value) else { return false }
             options.isolatesGitConfig = flag
+            return true
+        },
+        "-MiketaClaudeExecutable": { options, value in
+            guard let url = absoluteFileURL(value, isDirectory: false) else { return false }
+            options.claudeExecutable = url
             return true
         },
     ]

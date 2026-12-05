@@ -1,0 +1,316 @@
+import AgentKit
+import AppKit
+import Foundation
+import LocalHost
+@testable import MiketaReviewer
+import Synchronization
+import Testing
+import WorkspaceKit
+
+/// インスペクタの対話パネル（T64。AG-01、AG-02、WS-05、WS-07、設計書 2.3）
+@MainActor
+final class AgentPanelTests {
+    typealias FakeProvider = AgentTestSupport.FakeProvider
+    typealias FakeHosting = AgentTestSupport.FakeHosting
+
+    private let temporaryDirectory: URL
+    private var controllers: [WorkspaceWindowController] = []
+
+    init() throws {
+        temporaryDirectory = FileManager.default.temporaryDirectory
+            .appending(path: "AgentPanelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: temporaryDirectory)
+    }
+
+    private func closeAll() {
+        for controller in controllers {
+            controller.window?.close()
+        }
+    }
+
+    // MARK: - 状態ごとの表示
+
+    private static func state(
+        hasAgent: Bool = true,
+        isTrusted: Bool = true,
+        isRepository: Bool? = true,
+        detection: AgentPanelState.Detection = .detected(FakeProvider.usable),
+        session: AgentAreaSession? = nil,
+        isStarting: Bool = false,
+        isTurnActive: Bool = false,
+        hasConversation: Bool = false,
+        failure: String? = nil
+    ) -> AgentPanelState {
+        AgentPanelState(
+            hasAgent: hasAgent, isTrusted: isTrusted, isRepository: isRepository, detection: detection, session: session,
+            isStarting: isStarting, isTurnActive: isTurnActive, hasConversation: hasConversation, failure: failure
+        )
+    }
+
+    private static func detection(
+        executable: URL? = URL(filePath: "/usr/local/bin/claude"),
+        version: AgentVersion? = AgentVersion([2, 1, 337]),
+        compatibility: AgentDetection.Compatibility = .verified,
+        login: AgentDetection.LoginState = .loggedIn,
+        locateFailure: AgentDetection.LocateFailure? = nil
+    ) -> AgentPanelState.Detection {
+        .detected(AgentDetection(
+            provider: .claudeCode, executable: executable, source: .path, version: version,
+            compatibility: compatibility, login: login, locateFailure: locateFailure
+        ))
+    }
+
+    @Test func readyStateCanStartAndSend() {
+        let state = Self.state()
+        #expect(state.banner == nil)
+        #expect(state.canSend)
+        #expect(state.canStartSession)
+        #expect(state.showsEmptyState)
+        #expect(!state.showsNotRepositoryNotice)
+    }
+
+    /// 制限モード（WS-07）は説明と信頼済みへの切り替えを出し、送れない
+    @Test func restrictedModeOffersToTrustTheFolder() {
+        let state = Self.state(isTrusted: false)
+        #expect(state.banner == .restricted)
+        #expect(state.banner?.action == .trustFolder)
+        #expect(!state.canSend)
+        #expect(!state.canStartSession)
+        let content = AgentPanelBannerPresentation.content(.restricted)
+        #expect(content.title == AgentStrings.restrictedTitle)
+        #expect(content.actionTitle == AgentStrings.trustFolder)
+    }
+
+    @Test func unavailableAndDetectingStates() {
+        #expect(Self.state(hasAgent: false).banner == .unavailable)
+        #expect(Self.state(hasAgent: false).banner?.action == nil)
+        let detecting = Self.state(detection: .detecting)
+        #expect(detecting.banner == .detecting)
+        #expect(!detecting.canSend)
+        #expect(AgentPanelBannerPresentation.content(.detecting).showsProgress)
+        #expect(Self.state(detection: .notStarted).banner == .detecting)
+    }
+
+    /// CLI が見つからない、ログインしていないなど（T60 の理由）は、理由と対処（もう一度確認）を出す
+    @Test func detectionProblemsShowTheReasonAndAction() throws {
+        let notFound = Self.state(detection: Self.detection(executable: nil, version: nil, compatibility: .unknown, login: .unknown))
+        #expect(notFound.banner == .problem(.notFound))
+        #expect(notFound.banner?.action == .checkAgain)
+        #expect(!notFound.canSend)
+
+        let loggedOut = Self.state(detection: Self.detection(login: .notLoggedIn))
+        #expect(loggedOut.banner == .problem(.notLoggedIn))
+        #expect(AgentPanelBannerPresentation.content(.problem(.notLoggedIn)).title == AgentStrings.notLoggedInTitle)
+
+        let tooOld = AgentDetection.Problem.tooOld(installed: AgentVersion([2, 0, 1]), minimum: AgentVersion([2, 1, 337]))
+        let tooOldContent = AgentPanelBannerPresentation.content(.problem(tooOld))
+        #expect(tooOldContent.message.contains("2.0.1"))
+        #expect(tooOldContent.message.contains("2.1.337"))
+        #expect(tooOldContent.actionTitle == AgentStrings.checkAgain)
+
+        let path = URL(filePath: "/opt/claude")
+        let invalid = AgentPanelBannerPresentation.content(.problem(.invalidOverride(.overrideNotFound(path))))
+        #expect(invalid.message.contains("/opt/claude"))
+    }
+
+    /// 検証済みより新しい版は、警告を出して使う（AG-22）
+    @Test func newerVersionWarnsButStillWorks() {
+        let state = Self.state(detection: Self.detection(
+            version: AgentVersion([3, 0]), compatibility: .newerThanVerified(verifiedUpTo: AgentVersion([2, 1, 337]))
+        ))
+        #expect(state.banner == .newerThanVerified(installed: AgentVersion([3, 0]), verified: AgentVersion([2, 1, 337])))
+        #expect(state.canSend)
+    }
+
+    /// Git リポジトリでなければ、ターンの変更を記録できないことを知らせる。分からない間は出さない
+    @Test func notRepositoryNotice() {
+        #expect(Self.state(isRepository: false).showsNotRepositoryNotice)
+        #expect(!Self.state(isRepository: nil).showsNotRepositoryNotice)
+        #expect(!Self.state(isTrusted: false, isRepository: false).showsNotRepositoryNotice)
+    }
+
+    @Test func busyStatesBlockSending() {
+        let reference = AgentSessionReference(provider: .claudeCode, id: "s1")
+        let starting = Self.state(isStarting: true)
+        #expect(starting.banner == .progress(AgentStrings.starting))
+        #expect(!starting.canSend)
+        #expect(!starting.canStartSession)
+        let resuming = Self.state(session: AgentAreaSession(reference: reference, status: .resuming))
+        #expect(resuming.banner == .progress(AgentStrings.resuming))
+        let turn = Self.state(session: AgentAreaSession(reference: reference, status: .running), isTurnActive: true)
+        #expect(turn.isBusy)
+        #expect(!turn.canSend)
+        #expect(turn.canStartSession)
+        #expect(!turn.showsEmptyState)
+        #expect(Self.state(failure: "boom").banner == .failure("boom"))
+    }
+
+    // MARK: - 会話の行
+
+    private func makePanel() -> AgentPanelViewController {
+        let model = AgentPanelModel(area: nil, hosting: nil, isTrusted: { true }, isRepository: { true })
+        let panel = AgentPanelViewController(model: model)
+        panel.view.frame = NSRect(x: 0, y: 0, width: 320, height: 600)
+        panel.view.layoutSubtreeIfNeeded()
+        return panel
+    }
+
+    private static func agent(_ id: Int, _ text: String) -> ConversationItem {
+        ConversationItem(id: id, content: .agentMessage(text: text, messageID: "m\(id)"))
+    }
+
+    /// ストリーミング中は、最後の行だけを作り直す。増えた行は足し、並びが変わったら全体を読み直す
+    @Test func streamingRebuildsOnlyTheLastRow() {
+        let panel = makePanel()
+        let user = ConversationItem(id: 0, content: .userMessage("turn-1", [.text("Fix it")]))
+        panel.update([user, Self.agent(1, "Hel")])
+        #expect(panel.numberOfDisplayedRows == 2)
+        #expect(panel.tableView.numberOfRows == 2)
+
+        panel.update([user, Self.agent(1, "Hello, **wor")])
+        #expect(panel.lastRebuiltRows == IndexSet(integer: 1))
+        #expect(panel.rowText(at: 1).string == "Hello, **wor")
+
+        panel.update([user, Self.agent(1, "Hello, **world**")])
+        #expect(panel.lastRebuiltRows == IndexSet(integer: 1))
+        #expect(panel.rowText(at: 1).string == "Hello, world")
+
+        panel.update([user, Self.agent(1, "Hello, **world**"), Self.agent(2, "Next")])
+        #expect(panel.lastRebuiltRows == IndexSet(integer: 2))
+        #expect(panel.tableView.numberOfRows == 3)
+
+        // 作り直した会話（新しいセッション）は全体を読み直す
+        panel.update([Self.agent(0, "Fresh")])
+        #expect(panel.lastRebuiltRows == IndexSet(integer: 0))
+        #expect(panel.tableView.numberOfRows == 1)
+        #expect(panel.rowText(at: 0).string == "Fresh")
+    }
+
+    /// 本文が長くなると行が高くなる。作り直した行の高さを知らせる
+    @Test func rowHeightFollowsTheText() {
+        let panel = makePanel()
+        panel.update([Self.agent(0, "Short")])
+        let short = panel.tableView.rect(ofRow: 0).height
+        panel.update([Self.agent(0, String(repeating: "A long line that wraps. ", count: 40))])
+        #expect(panel.tableView.rect(ofRow: 0).height > short * 3)
+    }
+
+    @Test func rowPresentationPerKind() {
+        let user = ChatRowPresentation.content(for: .userMessage("t", [.text("Hi"), .reference(FileReference(path: "a.swift", lines: 2...4))]))
+        #expect(user.style == .user)
+        #expect(user.text.string == "Hi\n@a.swift:2-4")
+
+        let failed = ChatRowPresentation.content(for: .notice(.turnFailed("t", message: "API error")))
+        #expect(failed.style == .notice)
+        #expect(failed.text.string == AgentStrings.turnFailed(message: "API error"))
+
+        let tool = ChatRowPresentation.content(for: .toolCall(ToolCall(id: "1", name: "Read", kind: .read, title: "a.swift")))
+        #expect(tool.style == .secondary)
+        #expect(tool.text.string == AgentStrings.toolCall(name: "Read", title: "a.swift"))
+    }
+
+    // MARK: - ウィンドウ
+
+    private func makeWindowController(provider: FakeProvider?, trust: WorkspaceTrustPolicy = .assumeTrusted) throws -> WorkspaceWindowController {
+        let folder = try WorkspaceFolder(resolving: temporaryDirectory)
+        let session = WorkspaceSession(rootURL: folder.url, host: try LocalWorkspaceHost(folder: folder.url))
+        let storage = StateStorage(rootURL: temporaryDirectory.appending(path: "State", directoryHint: .isDirectory))
+        let controller = WorkspaceWindowController(
+            session: session, folderIdentity: folder.identity,
+            stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID),
+            trustPolicy: trust,
+            settings: EditorTestSupport.makeSettings(),
+            agentHosting: FakeHosting(provider: provider)
+        )
+        controllers.append(controller)
+        return controller
+    }
+
+    private func newSessionItem() -> NSMenuItem {
+        NSMenuItem(title: "", action: #selector(WorkspaceWindowController.startNewAgentSession(_:)), keyEquivalent: "")
+    }
+
+    /// エージェント > 新しいセッション は、信頼済みでエージェントがあるときだけ有効
+    @Test func newSessionCommandIsValidatedByTrustAndAgent() async throws {
+        defer { closeAll() }
+        let controller = try makeWindowController(provider: FakeProvider())
+        #expect(!controller.validateMenuItem(newSessionItem()))  // 信頼をまだ読んでいない
+        await controller.prepare()
+        #expect(controller.validateMenuItem(newSessionItem()))
+
+        let withoutAgent = try makeWindowController(provider: nil)
+        await withoutAgent.prepare()
+        #expect(!withoutAgent.validateMenuItem(newSessionItem()))
+        #expect(withoutAgent.agentPanel.model.state.banner == .unavailable)
+    }
+
+    /// 開いたら CLI を探し、新しいセッションを始めて送ると、応答がパネルに出る。セッションの ID をウィンドウの状態に写す
+    @Test func startingASessionAndSendingShowsTheReply() async throws {
+        defer { closeAll() }
+        let provider = FakeProvider()
+        let controller = try makeWindowController(provider: provider)
+        await controller.prepare()
+        let model = controller.agentPanel.model
+        await model.waitForDetection()
+        #expect(provider.detectCount.withLock { $0 } == 1)
+        #expect(model.state.banner == nil)
+
+        controller.startNewAgentSession(nil)
+        await controller.agentCommandTask?.value
+        let session = try #require(provider.lastSession)
+        let area = try #require(controller.agentArea)
+        #expect(area.session?.reference == AgentSessionReference(provider: .claudeCode, id: "session-1"))
+
+        #expect(await model.send("Hello"))
+        #expect(session.prompts == [[.text("Hello")]])
+        session.emit(.messageChunk(ContentChunk(text: "Hi **there**", messageID: "m1")))
+        await AgentTestSupport.settle()
+        controller.agentPanel.update(area.conversation.items)
+        #expect(controller.agentPanel.numberOfDisplayedRows == 2)
+        #expect(controller.agentPanel.rowText(at: 1).string == "Hi there")
+
+        await controller.waitForSubscribedState { _ in true }
+        await AgentTestSupport.settle()
+        #expect(controller.stateKeeper.windowState.agent.session?.id == "session-1")
+        session.emit(.turnEnded("turn-1", .endTurn))
+        await AgentTestSupport.settle()
+        await controller.closeAgentArea()?.value
+        #expect(session.isClosed)
+    }
+
+    /// インスペクタを畳んでいる間は CLI を探さない（ウィンドウを開くたびに CLI を起動しない）。開いたら探す
+    @Test func detectionWaitsForTheInspector() async throws {
+        defer { closeAll() }
+        let provider = FakeProvider()
+        let controller = try makeWindowController(provider: provider)
+        try #require(controller.splitViewController.inspectorItem).isCollapsed = true
+        await controller.prepare()
+        await controller.agentPanel.model.waitForDetection()
+        #expect(provider.detectCount.withLock { $0 } == 0)
+
+        controller.showAgentPanel()
+        controller.updateAgentDetection()
+        await controller.agentPanel.model.waitForDetection()
+        #expect(provider.detectCount.withLock { $0 } == 1)
+    }
+
+    /// 制限モードではセッションを作らず、CLI も探さない（WS-07）
+    @Test func restrictedModeDoesNotDetectOrStart() async throws {
+        defer { closeAll() }
+        let provider = FakeProvider()
+        let storage = StateStorage(rootURL: temporaryDirectory.appending(path: "TrustState", directoryHint: .isDirectory))
+        let policy = WorkspaceTrustPolicy.ask(store: WorkspaceTrustStore(storage: storage), prompter: FakeTrustPrompter())
+        let controller = try makeWindowController(provider: provider, trust: policy)
+        await controller.prepare()
+        await controller.agentPanel.model.waitForDetection()
+        #expect(provider.detectCount.withLock { $0 } == 0)
+        #expect(controller.agentPanel.model.state.banner == .restricted)
+        #expect(!controller.validateMenuItem(newSessionItem()))
+        #expect(!(await controller.agentPanel.model.send("Hi")))
+        #expect(provider.lastSession == nil)
+    }
+}

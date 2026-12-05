@@ -16,6 +16,9 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     static let splitViewAccessibilityIdentifier = "workspace-split-view"
     /// 中央の領域の最小の幅。ウィンドウをこれより狭めると、サイドバーが自動で折りたたまれる
     static let editorAreaMinimumThickness: CGFloat = 320
+    /// インスペクタの幅の範囲（T64）。標準のインスペクタの分割項目は幅が 270 に固定されるので、会話を読みやすい幅まで広げられるようにする
+    static let inspectorMinimumThickness: CGFloat = 240
+    static let inspectorMaximumThickness: CGFloat = 640
 
     let navigatorViewController: NavigatorViewController
     let editorAreaViewController: EditorAreaViewController
@@ -38,7 +41,12 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         editorAreaItem = NSSplitViewItem(viewController: editorArea)
         editorAreaItem.minimumThickness = Self.editorAreaMinimumThickness
         editorAreaItem.addTopAlignedAccessoryViewController(operationBanner)
-        inspectorItem = inspector.map { NSSplitViewItem(inspectorWithViewController: $0) }
+        inspectorItem = inspector.map { content in
+            let item = NSSplitViewItem(inspectorWithViewController: content)
+            item.minimumThickness = Self.inspectorMinimumThickness
+            item.maximumThickness = Self.inspectorMaximumThickness
+            return item
+        }
         super.init(nibName: nil, bundle: nil)
         addSplitViewItem(navigatorItem)
         addSplitViewItem(editorAreaItem)
@@ -102,7 +110,14 @@ final class WorkspaceSplitViewController: NSSplitViewController {
             apply(inspector, to: inspectorItem) { [splitView] width in
                 let lastDivider = splitView.arrangedSubviews.count - 2
                 guard lastDivider >= 0 else { return }
-                splitView.setPosition(splitView.bounds.width - splitView.dividerThickness - width, ofDividerAt: lastDivider)
+                let position = splitView.bounds.width - splitView.dividerThickness - width
+                splitView.setPosition(position, ofDividerAt: lastDivider)
+                // 写すときはインスペクタの中身の幅を読むので、区切りの太さの扱いの差を中身の幅で直す
+                splitView.layoutSubtreeIfNeeded()
+                let difference = inspectorItem.viewController.view.frame.width - width
+                if abs(difference) >= 0.5 {
+                    splitView.setPosition(position + difference, ofDividerAt: lastDivider)
+                }
             }
         }
     }

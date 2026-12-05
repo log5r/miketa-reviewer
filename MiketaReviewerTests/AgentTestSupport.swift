@@ -1,0 +1,111 @@
+import AgentKit
+import Foundation
+import Synchronization
+import WorkspaceKit
+
+/// エージェントの対話パネルのテストの偽物（T64）。ユーザーの `claude` を起動しない
+enum AgentTestSupport {
+    /// 出来事を手で流せるセッション
+    final class FakeSession: AgentSession {
+        let id: AgentSessionID
+        let events: AsyncStream<AgentEvent>
+        private let continuation: AsyncStream<AgentEvent>.Continuation
+        private let state = Mutex<(turns: Int, prompts: [[PromptContent]], closed: Bool)>((0, [], false))
+
+        init(id: AgentSessionID) {
+            self.id = id
+            (events, continuation) = AsyncStream.makeStream()
+        }
+
+        var prompts: [[PromptContent]] { state.withLock { $0.prompts } }
+        var isClosed: Bool { state.withLock { $0.closed } }
+
+        func emit(_ kind: AgentEvent.Kind) {
+            continuation.yield(AgentEvent(kind))
+        }
+
+        var capabilities: AgentCapabilities { get async { AgentCapabilities() } }
+
+        func prompt(_ content: [PromptContent]) async throws -> TurnID {
+            let turn = state.withLock { state in
+                state.turns += 1
+                state.prompts.append(content)
+                return TurnID("turn-\(state.turns)")
+            }
+            emit(.turnStarted(turn))
+            return turn
+        }
+
+        func respond(to request: PermissionRequestID, with decision: PermissionDecision) async throws {}
+        func interrupt() async throws {}
+        func setMode(_ mode: AgentModeID) async throws {}
+        func setModel(_ model: AgentModelID, effort: ReasoningEffort?) async throws {}
+
+        func close() async {
+            let first = state.withLock { state in
+                defer { state.closed = true }
+                return !state.closed
+            }
+            guard first else { return }
+            emit(.terminated(AgentTermination(reason: .closed)))
+            continuation.finish()
+        }
+    }
+
+    final class FakeProvider: AgentProvider {
+        let id: AgentProviderID = .claudeCode
+        let detection: Mutex<AgentDetection>
+        let sessions = Mutex<[FakeSession]>([])
+        let detectCount = Mutex(0)
+
+        init(detection: AgentDetection = FakeProvider.usable) {
+            self.detection = Mutex(detection)
+        }
+
+        static let usable = AgentDetection(
+            provider: .claudeCode, executable: URL(filePath: "/usr/local/bin/claude"), source: .path,
+            version: AgentVersion([2, 1, 337]), compatibility: .verified, login: .loggedIn
+        )
+
+        var lastSession: FakeSession? { sessions.withLock { $0.last } }
+
+        func detect() async -> AgentDetection {
+            detectCount.withLock { $0 += 1 }
+            return detection.withLock { $0 }
+        }
+
+        func listSessions(cwd: URL) async throws -> [AgentSessionSummary] { [] }
+
+        func startSession(_ config: AgentSessionConfig) async throws -> any AgentSession {
+            let session = sessions.withLock { sessions in
+                let session = FakeSession(id: AgentSessionID("session-\(sessions.count + 1)"))
+                sessions.append(session)
+                return session
+            }
+            return session
+        }
+
+        func resumeSession(_ id: AgentSessionID, config: AgentSessionConfig) async throws -> any AgentSession {
+            let session = FakeSession(id: id)
+            sessions.withLock { $0.append(session) }
+            return session
+        }
+    }
+
+    struct FakeHosting: AgentHosting {
+        let provider: FakeProvider?
+        var agentWorkingDirectory: URL { URL(filePath: "/tmp/Project", directoryHint: .isDirectory) }
+
+        func agentProvider(_ id: AgentProviderID) -> (any AgentProvider)? {
+            id == .claudeCode ? provider : nil
+        }
+    }
+
+    /// メインアクターで待っている処理を進める（実時間では待たない）
+    @MainActor
+    static func settle(_ times: Int = 50) async {
+        for _ in 0..<times {
+            await Task.yield()
+        }
+    }
+}

@@ -1,0 +1,300 @@
+import AgentKit
+import Foundation
+import Observation
+import WorkspaceKit
+import os
+
+/// 対話パネルに出す状態（設計書 2.3 の「エージェントの対話パネル」。AG-01、AG-14、AG-22、AG-29、WS-07）。
+///
+/// 信頼、CLI の検出、セッションの状態から、知らせ（理由と対処）と、送れるかを決める。純粋な値で、ビューに依存しない
+struct AgentPanelState: Equatable {
+    /// パネルの上端の知らせ。なければ nil
+    var banner: Banner?
+    /// Git リポジトリでないこと（ターンの変更を記録できない）を知らせるか
+    var showsNotRepositoryNotice = false
+    /// 送れるか（本文が空かどうかは入力欄が見る）
+    var canSend = false
+    /// 新しいセッションを始められるか
+    var canStartSession = false
+    /// 会話がないときの案内を出すか
+    var showsEmptyState = false
+    /// 進行中の表示（開始、再開、ターン）
+    var isBusy = false
+
+    enum Banner: Equatable {
+        /// エージェントを使えないウィンドウ（ホストがエージェントを持たない）
+        case unavailable
+        /// 制限モード（WS-07）。対処は信頼済みへの切り替え
+        case restricted
+        /// CLI を探している
+        case detecting
+        /// CLI を使えない（理由ごとに対処を示す）
+        case problem(AgentDetection.Problem)
+        /// 検証済みより新しい版（警告して使う。AG-22）
+        case newerThanVerified(installed: AgentVersion, verified: AgentVersion)
+        /// 開始中・再開中
+        case progress(String)
+        /// 開始と送信の失敗
+        case failure(String)
+
+        /// 対処のボタン
+        var action: Action? {
+            switch self {
+            case .restricted: .trustFolder
+            case .problem: .checkAgain
+            case .unavailable, .detecting, .newerThanVerified, .progress, .failure: nil
+            }
+        }
+    }
+
+    enum Action: Equatable {
+        case trustFolder
+        case checkAgain
+    }
+
+    /// CLI の検出の状態
+    enum Detection: Equatable {
+        case notStarted
+        case detecting
+        case detected(AgentDetection)
+    }
+
+    /// - Parameters:
+    ///   - hasAgent: ホストがエージェントを持つか
+    ///   - hasConversation: 会話の項目があるか
+    ///   - isTurnActive: ターンが進んでいるか（送信の最中を含む）
+    ///   - failure: 直前の開始・送信の失敗
+    init(
+        hasAgent: Bool,
+        isTrusted: Bool,
+        isRepository: Bool?,
+        detection: Detection,
+        session: AgentAreaSession?,
+        isStarting: Bool,
+        isTurnActive: Bool,
+        hasConversation: Bool,
+        failure: String? = nil
+    ) {
+        showsEmptyState = !hasConversation && session == nil
+        guard hasAgent else {
+            banner = .unavailable
+            return
+        }
+        guard isTrusted else {
+            banner = .restricted
+            return
+        }
+        showsNotRepositoryNotice = isRepository == false
+        let isResuming = session?.status == .resuming
+        isBusy = isStarting || isResuming || isTurnActive
+        switch detection {
+        case .notStarted, .detecting:
+            banner = .detecting
+            return
+        case .detected(let detected):
+            if let problem = detected.problem {
+                banner = .problem(problem)
+                return
+            }
+            if case .newerThanVerified(let verified) = detected.compatibility, let version = detected.version {
+                banner = .newerThanVerified(installed: version, verified: verified)
+            }
+        }
+        if isStarting {
+            banner = .progress(AgentStrings.starting)
+        } else if isResuming {
+            banner = .progress(AgentStrings.resuming)
+        } else if let failure {
+            banner = .failure(failure)
+        }
+        canStartSession = !isStarting && !isResuming
+        canSend = !isBusy
+    }
+}
+
+/// 知らせの文字列
+enum AgentPanelBannerPresentation {
+    struct Content: Equatable {
+        var title: String?
+        var message: String
+        var actionTitle: String?
+        /// 警告の体裁（黄色の記号）にするか
+        var isWarning: Bool
+        var showsProgress: Bool
+    }
+
+    static func content(_ banner: AgentPanelState.Banner) -> Content {
+        let action = banner.action.map(actionTitle)
+        switch banner {
+        case .unavailable:
+            return Content(title: AgentStrings.unavailableTitle, message: AgentStrings.unavailableMessage, isWarning: true, showsProgress: false)
+        case .restricted:
+            return Content(title: AgentStrings.restrictedTitle, message: AgentStrings.restrictedMessage, actionTitle: action, isWarning: false, showsProgress: false)
+        case .detecting:
+            return Content(title: nil, message: AgentStrings.detecting, isWarning: false, showsProgress: true)
+        case .problem(let problem):
+            let (title, message) = text(problem)
+            return Content(title: title, message: message, actionTitle: action, isWarning: true, showsProgress: false)
+        case .newerThanVerified(let installed, let verified):
+            return Content(
+                title: nil, message: AgentStrings.newerThanVerified(installed: installed.description, verified: verified.description),
+                isWarning: true, showsProgress: false
+            )
+        case .progress(let message):
+            return Content(title: nil, message: message, isWarning: false, showsProgress: true)
+        case .failure(let message):
+            return Content(title: nil, message: message, isWarning: true, showsProgress: false)
+        }
+    }
+
+    static func actionTitle(_ action: AgentPanelState.Action) -> String {
+        switch action {
+        case .trustFolder: AgentStrings.trustFolder
+        case .checkAgain: AgentStrings.checkAgain
+        }
+    }
+
+    static func text(_ problem: AgentDetection.Problem) -> (String, String) {
+        switch problem {
+        case .invalidOverride(let failure):
+            let path: String = switch failure {
+            case .overrideNotFound(let url), .overrideNotRunnable(let url): url.path(percentEncoded: false)
+            case .failed: ""
+            }
+            return (AgentStrings.invalidOverrideTitle, AgentStrings.invalidOverrideMessage(path: path))
+        case .notFound:
+            return (AgentStrings.notFoundTitle, AgentStrings.notFoundMessage)
+        case .versionUnknown:
+            return (AgentStrings.versionUnknownTitle, AgentStrings.versionUnknownMessage)
+        case .tooOld(let installed, let minimum):
+            return (AgentStrings.tooOldTitle, AgentStrings.tooOldMessage(installed: installed.description, minimum: minimum.description))
+        case .notLoggedIn:
+            return (AgentStrings.notLoggedInTitle, AgentStrings.notLoggedInMessage)
+        }
+    }
+}
+
+/// 対話パネルのモデル（設計書 2.3、2.5）。`AgentArea` の操作と、CLI の検出、直前の失敗を持つ
+@MainActor
+@Observable
+final class AgentPanelModel {
+    /// ウィンドウのエージェントの領域。ホストがエージェントを持たなければ nil
+    let area: AgentArea?
+    /// 使うプロバイダ（P0 は Claude Code だけ）
+    let providerID: AgentProviderID
+    private(set) var detection: AgentPanelState.Detection = .notStarted
+    /// 直前の開始・送信の失敗
+    private(set) var failure: String?
+    /// 送信の最中（送信が戻るまで）
+    private(set) var isSending = false
+
+    @ObservationIgnored private let hosting: (any AgentHosting)?
+    @ObservationIgnored private let isTrusted: @MainActor () -> Bool
+    @ObservationIgnored private let isRepository: @MainActor () -> Bool?
+    @ObservationIgnored private var detectionTask: Task<Void, Never>?
+    private static let logger = Logger(subsystem: AppLog.subsystem, category: "App.agent")
+
+    init(
+        area: AgentArea?,
+        hosting: (any AgentHosting)?,
+        providerID: AgentProviderID = .claudeCode,
+        isTrusted: @escaping @MainActor () -> Bool,
+        isRepository: @escaping @MainActor () -> Bool?
+    ) {
+        self.area = area
+        self.hosting = hosting
+        self.providerID = providerID
+        self.isTrusted = isTrusted
+        self.isRepository = isRepository
+    }
+
+    isolated deinit {
+        detectionTask?.cancel()
+    }
+
+    /// 今の状態。信頼とリポジトリの状態も読むので、購読するとそれらの変化でも届く
+    var state: AgentPanelState {
+        AgentPanelState(
+            hasAgent: area != nil && hosting?.agentProvider(providerID) != nil,
+            isTrusted: isTrusted(),
+            isRepository: isRepository(),
+            detection: detection,
+            session: area?.session,
+            isStarting: area?.isStarting ?? false,
+            isTurnActive: isSending || area?.coordinator?.currentTurn != nil,
+            hasConversation: !(area?.conversation.items.isEmpty ?? true),
+            failure: failure
+        )
+    }
+
+    /// CLI を探す（信頼済みのときだけ。結果はキャッシュせず、呼ぶたびに探し直す。設計書 6.8）
+    func detect() {
+        guard isTrusted(), let provider = hosting?.agentProvider(providerID) else { return }
+        detectionTask?.cancel()
+        detection = .detecting
+        detectionTask = Task { [weak self] in
+            let result = await provider.detect()
+            guard let self, !Task.isCancelled else { return }
+            self.detection = .detected(result)
+        }
+    }
+
+    /// 検出を待つ（テスト用）
+    func waitForDetection() async {
+        await detectionTask?.value
+    }
+
+    /// 検出がまだなら始める（パネルが出たとき、信頼済みになったとき）
+    func detectIfNeeded() {
+        guard detection == .notStarted else { return }
+        detect()
+    }
+
+    /// 新しいセッションを始める
+    func startNewSession() async {
+        guard let area, state.canStartSession else { return }
+        failure = nil
+        do {
+            try await area.startNewSession(provider: providerID)
+        } catch {
+            report(error, fallback: AgentStrings.startFailed)
+        }
+    }
+
+    /// 送る。セッションがなければ、先に新しいセッションを始める。送れたら true
+    @discardableResult
+    func send(_ text: String) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let area, !trimmed.isEmpty, state.canSend else { return false }
+        failure = nil
+        isSending = true
+        defer { isSending = false }
+        if area.session == nil {
+            do {
+                try await area.startNewSession(provider: providerID)
+            } catch {
+                report(error, fallback: AgentStrings.startFailed)
+                return false
+            }
+        }
+        do {
+            try await area.send([.text(text)])
+            return true
+        } catch {
+            report(error, fallback: AgentStrings.sendFailed)
+            return false
+        }
+    }
+
+    private func report(_ error: AgentAreaError, fallback: String) {
+        Self.logger.error("Agent operation failed: \(String(describing: error), privacy: .private)")
+        switch error {
+        case .send(.saveFailed):
+            failure = AgentStrings.saveFailed
+        case .send(.cancelled):
+            failure = nil
+        case .startFailed, .send, .untrusted, .providerUnavailable, .noSession, .busy:
+            failure = fallback
+        }
+    }
+}

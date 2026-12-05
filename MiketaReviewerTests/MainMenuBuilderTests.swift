@@ -20,15 +20,26 @@ struct MainMenuBuilderTests {
     }
 
     @Test func hasStandardMenusInOrder() throws {
-        #expect(mainMenu.menu.items.count == 7)
+        #expect(mainMenu.menu.items.count == 8)
         #expect(mainMenu.menu.items.allSatisfy { $0.submenu != nil })
         #expect(try submenu(at: 0).title == "MiketaReviewer")
         #expect(try submenu(at: 1).title == String(localized: "File"))
         #expect(try submenu(at: 2).title == String(localized: "Edit"))
         #expect(try submenu(at: 3).title == String(localized: "View"))
         #expect(try submenu(at: 4).title == SourceControlStrings.menuTitle)
-        #expect(try submenu(at: 5) === mainMenu.windowsMenu)
-        #expect(try submenu(at: 6) === mainMenu.helpMenu)
+        #expect(try submenu(at: 5).title == AgentStrings.menuTitle)
+        #expect(try submenu(at: 6) === mainMenu.windowsMenu)
+        #expect(try submenu(at: 7) === mainMenu.helpMenu)
+    }
+
+    /// エージェント > 新しいセッション（⌃⌘N。T64）。受け手はワークスペースのウィンドウ
+    @Test func agentMenuStartsANewSession() throws {
+        let menu = try submenu(at: 5)
+        let newSession = try #require(item(in: menu, action: #selector(WorkspaceWindowController.startNewAgentSession(_:))))
+        #expect(newSession.title == AgentStrings.newSession)
+        #expect(newSession.keyEquivalent == "n")
+        #expect(newSession.keyEquivalentModifierMask == [.command, .control])
+        #expect(newSession.target == nil)
     }
 
     /// ソース管理 > コミット…（T47。計画 2 の G21）。入力欄へ移るだけなので、キー等価を付けない（コミットは入力欄の ⌘↩）

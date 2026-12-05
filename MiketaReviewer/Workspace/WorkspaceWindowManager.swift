@@ -34,6 +34,8 @@ final class WorkspaceWindowManager {
     private let trashDirectory: URL?
     /// ホストが git を実行するための設定（T34。設計書 3.5）。nil なら git を使わない（ユニットテストのマネージャ）
     private let git: LocalGitConfiguration?
+    /// ホストがエージェントの CLI を起動するための設定（T64。設計書 6.7）。nil ならエージェントを使わない（ユニットテストのマネージャ）
+    private let agents: LocalAgentConfiguration?
     /// 保存と閉じるときの確認（T12）。各ウィンドウに渡し、終了の前の確認にも使う。テストでは画面に出さない偽物に差し替える
     let unsavedChangesPrompter: any UnsavedChangesPrompting
     private let logger = Logger(subsystem: AppLog.subsystem, category: "App.workspace")
@@ -51,6 +53,7 @@ final class WorkspaceWindowManager {
         fileCommands: FileCommandEnvironment = .live(),
         trashDirectory: URL? = nil,
         git: LocalGitConfiguration? = nil,
+        agents: LocalAgentConfiguration? = nil,
         unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
         presentWindow: @escaping @MainActor (WorkspaceWindowController) -> Void = WorkspaceWindowManager.showWindow
     ) {
@@ -60,6 +63,7 @@ final class WorkspaceWindowManager {
         self.fileCommands = fileCommands
         self.trashDirectory = trashDirectory
         self.git = git
+        self.agents = agents
         self.unsavedChangesPrompter = unsavedChangesPrompter
         self.presentWindow = presentWindow
         observeGitExecutablePath()
@@ -131,7 +135,8 @@ final class WorkspaceWindowManager {
                 folder: folder.url,
                 trashDirectory: trashDirectory,
                 git: git,
-                snapshotExcludeFile: stateStorage.snapshotExcludeFileURL(for: folder.workspaceID)
+                snapshotExcludeFile: stateStorage.snapshotExcludeFileURL(for: folder.workspaceID),
+                agents: agents
             )
         } catch {
             // 解決した直後に消えたか、アクセスできなくなった

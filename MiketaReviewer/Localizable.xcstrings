@@ -122,6 +122,17 @@
         }
       }
     },
+    "%@: %@" : {
+      "comment" : "A tool call in the agent conversation. The arguments are the tool name and a short description",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: %2$@"
+          }
+        }
+      }
+    },
     "%lld unchanged lines hidden" : {
       "comment" : "Collapsed row in a diff. The argument is the number of hidden lines",
       "localizations" : {
@@ -404,6 +415,28 @@
         }
       }
     },
+    "Agent" : {
+      "comment" : "Menu title for the agent commands",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェント"
+          }
+        }
+      }
+    },
+    "Agent sessions aren't available in Restricted Mode. Trust this folder to use the agent." : {
+      "comment" : "Message of the agent panel notice in Restricted Mode",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "制限モードではエージェントのセッションを使えません。エージェントを使うには、このフォルダを信頼してください。"
+          }
+        }
+      }
+    },
     "Also used as the number of spaces the Tab key inserts in files whose indentation can’t be detected." : {
       "comment" : "Explanation below the tab width field in Settings",
       "localizations" : {
@@ -448,6 +481,17 @@
         }
       }
     },
+    "Ask Claude Code" : {
+      "comment" : "Placeholder of the field for writing a message to the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code に依頼"
+          }
+        }
+      }
+    },
     "Autosave:" : {
       "comment" : "Label of the autosave option in Settings",
       "localizations" : {
@@ -466,6 +510,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "バイナリファイル"
+          }
+        }
+      }
+    },
+    "Can't Check the Claude Code Version" : {
+      "comment" : "Title of the agent panel notice when claude --version fails",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code のバージョンを確認できません"
           }
         }
       }
@@ -547,6 +602,17 @@
         }
       }
     },
+    "Check Again" : {
+      "comment" : "Button that looks for the agent command line tool again",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "もう一度確認"
+          }
+        }
+      }
+    },
     "Choose" : {
       "comment" : "Default button of the panel that chooses the Git executable from Settings",
       "localizations" : {
@@ -587,6 +653,61 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選択…"
+          }
+        }
+      }
+    },
+    "Claude Code %@ is newer than the versions this app was tested with (up to %@). Some features may not work." : {
+      "comment" : "Warning in the agent panel when the claude command is newer than the tested versions. The arguments are versions",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code %1$@ は、このアプリで確かめたバージョン（%2$@ まで）より新しいため、一部の機能が動かないことがあります。"
+          }
+        }
+      }
+    },
+    "Claude Code Is Out of Date" : {
+      "comment" : "Title of the agent panel notice when the claude command is too old",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code が古すぎます"
+          }
+        }
+      }
+    },
+    "Claude Code Isn't Installed" : {
+      "comment" : "Title of the agent panel notice when the claude command is not found",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code がインストールされていません"
+          }
+        }
+      }
+    },
+    "Claude Code quit unexpectedly (exit code %d)." : {
+      "comment" : "Notice in the agent conversation. The argument is an exit code",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code が予期せず終了しました（終了コード %d）。"
+          }
+        }
+      }
+    },
+    "Claude Code quit unexpectedly (signal %d)." : {
+      "comment" : "Notice in the agent conversation. The argument is a signal number",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code が予期せず終了しました（シグナル %d）。"
           }
         }
       }
@@ -789,6 +910,17 @@
         }
       }
     },
+    "Conversation" : {
+      "comment" : "Accessibility label of the agent conversation list",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話"
+          }
+        }
+      }
+    },
     "Copy" : {
       "comment" : "Edit menu and file tree context menu item",
       "localizations" : {
@@ -796,6 +928,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "コピー"
+          }
+        }
+      }
+    },
+    "Couldn't send the message." : {
+      "comment" : "Shown in the agent panel when a message fails to send",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージを送信できませんでした。"
+          }
+        }
+      }
+    },
+    "Couldn't start the agent session." : {
+      "comment" : "Shown in the agent panel when a session fails to start",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのセッションを開始できませんでした。"
           }
         }
       }
@@ -972,6 +1126,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ファイルモードが %1$@ から %2$@ に変わりました"
+          }
+        }
+      }
+    },
+    "Files changed in this turn: %lld" : {
+      "comment" : "Summary at the end of an agent turn. The argument is a number of files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターンで変更されたファイル: %lld"
           }
         }
       }
@@ -1317,6 +1482,17 @@
         }
       }
     },
+    "Install Claude Code and make sure the claude command is in the PATH of your login shell, then check again." : {
+      "comment" : "Message of the agent panel notice when the claude command is not found",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code をインストールし、ログインシェルの PATH に claude コマンドがあることを確かめてから、もう一度確認してください。"
+          }
+        }
+      }
+    },
     "Jump" : {
       "comment" : "Default button of the Jump to Line sheet",
       "localizations" : {
@@ -1482,6 +1658,17 @@
         }
       }
     },
+    "Looking for Claude Code…" : {
+      "comment" : "Shown in the agent panel while it looks for the claude command",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code を探しています…"
+          }
+        }
+      }
+    },
     "Looking for Git…" : {
       "comment" : "Shown in Settings while looking for the Git executable",
       "localizations" : {
@@ -1515,6 +1702,17 @@
         }
       }
     },
+    "Message" : {
+      "comment" : "Accessibility label of the field for writing a message to the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージ"
+          }
+        }
+      }
+    },
     "MiketaReviewer stops running Git in this folder and returns to Restricted Mode. Git operations you already started finish first. You’ll be asked again the next time you open the folder." : {
       "comment" : "Explanation in the alert shown before revoking trust in a folder",
       "localizations" : {
@@ -1522,6 +1720,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このフォルダで Git を実行するのをやめ、制限モードに戻ります。すでに始めた Git の操作は、終わるまで続きます。次にフォルダを開くときに、もう一度確認します。"
+          }
+        }
+      }
+    },
+    "New Session" : {
+      "comment" : "Agent menu item and button that start a new agent session",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいセッション"
           }
         }
       }
@@ -1675,6 +1884,17 @@
         }
       }
     },
+    "Permission requested: %@" : {
+      "comment" : "A permission request in the agent conversation. The argument is a short description of the tool call",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可を求めています: %@"
+          }
+        }
+      }
+    },
     "Previous Change" : {
       "comment" : "View menu item that moves to the previous change in the diff, continuing to the previous changed file",
       "localizations" : {
@@ -1807,6 +2027,17 @@
         }
       }
     },
+    "Resuming the session…" : {
+      "comment" : "Shown in the agent panel while it resumes the saved session",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションを再開しています…"
+          }
+        }
+      }
+    },
     "Revert" : {
       "comment" : "Button in the popover of an editor gutter change marker that reverts the change to the HEAD version",
       "localizations" : {
@@ -1862,6 +2093,28 @@
         }
       }
     },
+    "Run “claude” in Terminal and log in, then check again." : {
+      "comment" : "Message of the agent panel notice when the user is not logged in",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナルで「claude」を実行してログインしてから、もう一度確認してください。"
+          }
+        }
+      }
+    },
+    "Running “claude --version” failed or didn't finish in time." : {
+      "comment" : "Message of the agent panel notice when claude --version fails",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「claude --version」の実行が失敗したか、時間内に終わりませんでした。"
+          }
+        }
+      }
+    },
     "Save to Re-create" : {
       "comment" : "Banner button that saves the editor's contents to the original path of a file that no longer exists",
       "localizations" : {
@@ -1891,6 +2144,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ファイル名で検索"
+          }
+        }
+      }
+    },
+    "Send" : {
+      "comment" : "Button that sends the message to the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送信"
           }
         }
       }
@@ -1972,6 +2236,17 @@
         }
       }
     },
+    "Show Inspector" : {
+      "comment" : "View menu item. AppKit changes it to Hide Inspector while the inspector is shown",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インスペクタを表示"
+          }
+        }
+      }
+    },
     "Side by Side" : {
       "comment" : "Default diff layout option in Settings",
       "localizations" : {
@@ -2012,6 +2287,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このコミットをスキップ"
+          }
+        }
+      }
+    },
+    "Some files couldn't be saved, so the message wasn't sent." : {
+      "comment" : "Shown in the agent panel when unsaved files could not be saved before sending",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存できなかったファイルがあるため、メッセージを送信しませんでした。"
           }
         }
       }
@@ -2082,6 +2368,17 @@
         }
       }
     },
+    "Start a new session to work with Claude Code in this folder." : {
+      "comment" : "Shown in the agent panel when there is no conversation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいセッションを始めると、このフォルダで Claude Code と作業できます。"
+          }
+        }
+      }
+    },
     "Start Speaking" : {
       "comment" : "Edit > Speech menu item that reads the selected text, or all the text, aloud",
       "localizations" : {
@@ -2089,6 +2386,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "読み上げを開始"
+          }
+        }
+      }
+    },
+    "Starting a new session…" : {
+      "comment" : "Shown in the agent panel while it starts a new session",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいセッションを開始しています…"
           }
         }
       }
@@ -2236,6 +2544,17 @@
         }
       }
     },
+    "The Agent Isn't Available" : {
+      "comment" : "Title of the agent panel notice when no agent can be used",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントを使えません"
+          }
+        }
+      }
+    },
     "The branch has no upstream. It’ll be pushed to a branch with the same name on the remote you choose, and that branch becomes its upstream." : {
       "comment" : "Explanation in the sheet that asks which remote to push to",
       "localizations" : {
@@ -2243,6 +2562,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このブランチには上流がありません。選んだリモートの同じ名前のブランチにプッシュし、そのブランチを上流にします。"
+          }
+        }
+      }
+    },
+    "The changes in this turn couldn't be compared." : {
+      "comment" : "Summary at the end of an agent turn when the comparison failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターンの変更を比較できませんでした。"
+          }
+        }
+      }
+    },
+    "The changes in this turn weren't recorded." : {
+      "comment" : "Summary at the end of an agent turn when the changes could not be recorded",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターンの変更は記録されていません。"
           }
         }
       }
@@ -2265,6 +2606,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "チェリーピックを続行できませんでした。"
+          }
+        }
+      }
+    },
+    "The Claude Code Path Isn't Valid" : {
+      "comment" : "Title of the agent panel notice when the path set in Settings is wrong",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code のパスが正しくありません"
+          }
+        }
+      }
+    },
+    "The claude command set in Settings doesn't exist or can't be run: %@" : {
+      "comment" : "Message of the agent panel notice when the path set in Settings is wrong. The argument is the path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定で指定した claude コマンドが存在しないか、実行できません: %@"
           }
         }
       }
@@ -2309,6 +2672,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "コミットは作成しましたが、プッシュできませんでした。"
+          }
+        }
+      }
+    },
+    "The connection to Claude Code was lost." : {
+      "comment" : "Notice in the agent conversation when the connection to the agent was lost",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code との接続が切れました。"
           }
         }
       }
@@ -2588,6 +2962,28 @@
         }
       }
     },
+    "The turn ended with an error." : {
+      "comment" : "Notice in the agent conversation when a turn failed without a message",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターンがエラーで終わりました。"
+          }
+        }
+      }
+    },
+    "The turn ended with an error: %@" : {
+      "comment" : "Notice in the agent conversation. The argument is the error message",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターンがエラーで終わりました: %@"
+          }
+        }
+      }
+    },
     "This diff is approximate because computing it took too long." : {
       "comment" : "Note in a diff tab when the diff computation was cut short",
       "localizations" : {
@@ -2639,6 +3035,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このファイルはディスク上で変更されています。エディタには保存していない変更があります。"
+          }
+        }
+      }
+    },
+    "This folder isn't a Git repository, so the changes the agent makes in each turn can't be recorded." : {
+      "comment" : "Notice in the agent panel when the workspace folder is not a Git repository",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダは Git リポジトリでないため、ターンごとにエージェントが加えた変更を記録できません。"
+          }
+        }
+      }
+    },
+    "This window can't start agent sessions." : {
+      "comment" : "Message of the agent panel notice when no agent can be used",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このウインドウではエージェントのセッションを始められません。"
           }
         }
       }
@@ -2705,6 +3123,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選択部分を検索に使用"
+          }
+        }
+      }
+    },
+    "Version %@ is installed. Update Claude Code to version %@ or later, then check again." : {
+      "comment" : "Message of the agent panel notice when the claude command is too old. The arguments are versions",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バージョン %1$@ がインストールされています。Claude Code をバージョン %2$@ 以降にアップデートしてから、もう一度確認してください。"
           }
         }
       }
@@ -2808,6 +3237,17 @@
         }
       }
     },
+    "You" : {
+      "comment" : "Accessibility label of a message the user sent to the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなた"
+          }
+        }
+      }
+    },
     "You aren’t on a branch, so there’s nothing to push. Nothing was committed." : {
       "comment" : "Alert detail when Commit and Push is used on a detached HEAD",
       "localizations" : {
@@ -2815,6 +3255,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ブランチにいないため、プッシュするものがありません。コミットはしていません。"
+          }
+        }
+      }
+    },
+    "You're Not Logged In to Claude Code" : {
+      "comment" : "Title of the agent panel notice when the user is not logged in",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code にログインしていません"
           }
         }
       }

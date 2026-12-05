@@ -136,6 +136,19 @@ struct AppLaunchConfiguration {
         )
     }
 
+    /// ワークスペースのホストがエージェントの CLI を起動するための設定（T64。設計書 6.7、10.2）。
+    ///
+    /// - テストのホスト: nil（エージェントを使わない。ユニットテストがユーザーの `claude` を起動しない）
+    /// - `-MiketaClaudeExecutable` の指定あり: PATH を探さず、その実行ファイルを使う（UI テストの偽の CLI）
+    /// - それ以外: シェル環境の PATH から `claude` を探す。設定の `claude` のパス（SET-06）は T75 で足す
+    func makeAgentConfiguration(shellEnvironment: ShellEnvironment) -> LocalAgentConfiguration? {
+        if isUnitTestHost {
+            return nil
+        }
+        let override = debugOptions.claudeExecutable
+        return LocalAgentConfiguration(shellEnvironment: shellEnvironment, claudeOverride: { override })
+    }
+
     /// ユーザーとシステムの git の設定を読ませない変数（設計書 10.1、10.2）
     static let gitConfigIsolation = ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
 

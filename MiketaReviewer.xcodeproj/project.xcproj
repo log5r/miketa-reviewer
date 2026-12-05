@@ -38,10 +38,18 @@
         { "path": "<PRODUCTS>/MiketaReviewer.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/MiketaReviewerTests.xctest", "id": "A474693630C064EB003C3008", "type": "wrapper.cfbundle", "index": false },
         { "path": "<PRODUCTS>/MiketaReviewerUITests.xctest", "id": "A47EFCE230C064ED00F63C3E", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/FakeAgentCLI", "id": "C6DDCA2B30C462240076F985", "type": "compiled.mach-o.executable", "index": false },
       ],
     },
     { "kind": "folder", "path": "MiketaReviewerTests", "target-membership": [ "MiketaReviewerTests" ] },
     { "kind": "folder", "path": "MiketaReviewerUITests", "target-membership": [ "MiketaReviewerUITests" ] },
+    {
+      "kind": "group",
+      "path": "Packages/MiketaKit/Sources/FakeAgentCLI",
+      "children": [
+        { "path": "main.swift", "target-membership": [ "FakeAgentCLI/compile-sources" ] },
+      ],
+    },
   ],
   "targets": [
     {
@@ -124,6 +132,7 @@
       "product-type": "bundle.ui-testing",
       "dependencies": [
         "MiketaReviewer",
+        "FakeAgentCLI",
       ],
       "build-phases": [
         "compile-sources",
@@ -145,6 +154,23 @@
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "6.0",
         "TEST_TARGET_NAME": "MiketaReviewer",
+      },
+    }, {
+      "name": "FakeAgentCLI",
+      "id": "C6DDCA2A30C462240076F985",
+      "product": "Products/FakeAgentCLI",
+      "product-type": "tool",
+      "build-phases": [
+        "compile-sources",
+      ],
+      "build-settings": {
+        "CODE_SIGN_STYLE": "Automatic",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SDKROOT": "macosx",
+        "SKIP_INSTALL": "YES",
+        "SUPPORTED_PLATFORMS": "macosx",
+        "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
+        "SWIFT_VERSION": "6.0",
       },
     },
   ],
