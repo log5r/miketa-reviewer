@@ -60,6 +60,15 @@ struct ClaudeCodeLiveTests {
         return (text, nil, nil)
     }
 
+    /// 検出（T60）。モデルは呼ばない（`--version` と `auth status` だけ）
+    @Test func detectsTheInstalledClaude() async throws {
+        let detection = await Self.provider.detect()
+        #expect(detection.executable != nil)
+        #expect(detection.version != nil)
+        #expect(detection.login == .loggedIn)
+        #expect(detection.isUsable)
+    }
+
     @Test func startTurnInterruptAndResume() async throws {
         let directory = try Self.makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

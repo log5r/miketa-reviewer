@@ -12,19 +12,23 @@ public struct LocalAgentConfiguration: Sendable {
     public var runner: any ProcessRunning
     public var locator: ExecutableLocator
     public var timing: ClaudeCodeSession.Timing
+    /// `claude auth status` のタイムアウト
+    public var authStatusTimeout: Duration
 
     public init(
         shellEnvironment: ShellEnvironment,
         claudeOverride: @escaping @Sendable () async -> URL? = { nil },
         runner: any ProcessRunning = ProcessRunner(),
         locator: ExecutableLocator = ExecutableLocator(),
-        timing: ClaudeCodeSession.Timing = .init()
+        timing: ClaudeCodeSession.Timing = .init(),
+        authStatusTimeout: Duration = .seconds(10)
     ) {
         self.shellEnvironment = shellEnvironment
         self.claudeOverride = claudeOverride
         self.runner = runner
         self.locator = locator
         self.timing = timing
+        self.authStatusTimeout = authStatusTimeout
     }
 }
 
@@ -43,11 +47,13 @@ extension ClaudeCodeProvider {
                 return ClaudeCodeExecutable(
                     url: located.url,
                     environment: environment,
-                    version: located.version.flatMap(AgentVersion.init(parsing:))
+                    version: located.version.flatMap(AgentVersion.init(parsing:)),
+                    source: located.source == .override ? .override : .path
                 )
             },
             runner: configuration.runner,
-            timing: configuration.timing
+            timing: configuration.timing,
+            authStatusTimeout: configuration.authStatusTimeout
         ))
     }
 }

@@ -78,6 +78,51 @@ struct AgentModelTests {
         #expect(!detection(.verified, .loggedIn, found: false).isUsable)
     }
 
+    @Test func compatibilityComparesWithTheRange() {
+        let minimum = AgentVersion([2, 1, 337])
+        let verified = AgentVersion([2, 1, 400])
+        func compare(_ version: AgentVersion?) -> AgentDetection.Compatibility {
+            AgentDetection.Compatibility(version: version, minimum: minimum, verifiedUpTo: verified)
+        }
+        #expect(compare(nil) == .unknown)
+        #expect(compare(AgentVersion([2, 1, 336])) == .tooOld(minimum: minimum))
+        #expect(compare(AgentVersion([2, 1, 337])) == .verified)
+        #expect(compare(AgentVersion([2, 1, 400, 0])) == .verified)
+        #expect(compare(AgentVersion([2, 1, 401])) == .newerThanVerified(verifiedUpTo: verified))
+        #expect(compare(AgentVersion([3])) == .newerThanVerified(verifiedUpTo: verified))
+    }
+
+    @Test func problemNamesWhatToFixFirst() {
+        let minimum = AgentVersion([2, 1, 337])
+        let old = AgentVersion([2, 0])
+        func detection(
+            found: Bool = true,
+            version: AgentVersion? = AgentVersion([2, 1, 337]),
+            login: AgentDetection.LoginState = .loggedIn,
+            failure: AgentDetection.LocateFailure? = nil
+        ) -> AgentDetection {
+            AgentDetection(
+                provider: .claudeCode,
+                executable: found ? URL(filePath: "/usr/local/bin/claude") : nil,
+                source: found ? .path : nil,
+                version: version,
+                compatibility: AgentDetection.Compatibility(version: version, minimum: minimum, verifiedUpTo: minimum),
+                login: login,
+                locateFailure: failure
+            )
+        }
+        let override = URL(filePath: "/opt/claude")
+        #expect(detection(found: false, failure: .overrideNotRunnable(override)).problem
+            == .invalidOverride(.overrideNotRunnable(override)))
+        #expect(detection(found: false, failure: .failed).problem == .notFound)
+        #expect(detection(found: false).problem == .notFound)
+        #expect(detection(version: nil, login: .notLoggedIn).problem == .versionUnknown)
+        #expect(detection(version: old, login: .notLoggedIn).problem == .tooOld(installed: old, minimum: minimum))
+        #expect(detection(login: .notLoggedIn).problem == .notLoggedIn)
+        #expect(detection(login: .unknown).problem == nil)
+        #expect(detection().problem == nil)
+    }
+
     // MARK: 権限要求、参照
 
     @Test func permissionRequestExposesTheProposedEdit() {

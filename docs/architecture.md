@@ -2298,11 +2298,13 @@ public struct AgentCapabilities {
 public struct AgentMode { var id; var name: String?; var skipsPermissionPrompts: Bool }   // 真なら警告を伴う操作で選ぶ（AG-08）
 public struct AgentModel { var id; var name: String?; var description: String?; var efforts: [ReasoningEffort] }
 
-public struct AgentDetection {   // 細部は T60
+public struct AgentDetection {   // 細部は 6.8（T60）
     var provider; var executable: URL?; var source: Source?   // override、path、wellKnownLocation
     var version: AgentVersion?; var compatibility: Compatibility   // verified、newerThanVerified、tooOld、unknown
     var login: LoginState                                           // loggedIn、notLoggedIn、unknown
-    var isUsable: Bool { get }   // 見つかり、範囲内か新しく、未ログインでない
+    var locateFailure: LocateFailure?                               // overrideNotFound、overrideNotRunnable、failed
+    var problem: Problem? { get }   // invalidOverride、notFound、versionUnknown、tooOld、notLoggedIn
+    var isUsable: Bool { get }      // problem == nil
 }
 public struct AgentVersion: Comparable   // 数の並び。"2.1.337 (Claude Code)" の先頭を読む
 ```
@@ -2523,6 +2525,23 @@ extension ClaudeCodeProvider { static func local(_ configuration: LocalAgentConf
 - **アプリが異常終了したとき**（計画 3 の D11）: CLI は標準入力の終わりを受けて、進行中のターンを終えてから終了コード 0 で終わる（実機で 9〜11 秒）。CLI は残らない。ただしターンの終わりまでは動き続け、権限要求には応えられない。
 - **再開**（D10）: `--resume` で始めても過去のメッセージは流れない。会話の表示はアプリの記録（6.5）から作る。
 - **テスト**: `FakeAgentCLI`（パッケージの実行ターゲット）が筋書きの JSON（`expect`、`send`、`stderr`、`write`、`sleep`、`spawnChild`、`ignoreTerm`、`exit`）を再生し、受け取った行、起動引数、作業ディレクトリをファイルに書き出す。`send` の `"$request_id"` は、最後に受け取った制御要求の ID に置き換える。6.6 の記録をそのまま筋書きにでき、記録の制御要求への応答の ID を、アプリが振った ID に読み替える。テストはリソースのバンドルから上へたどって実行ファイルを探す。実際の CLI のテスト（`MIKETA_LIVE_AGENT_TESTS=1`。`LocalHostTests`）は、一時ディレクトリでの開始、1 ターン、中断、再開と、`LANG` のない環境での日本語を確かめる。
+
+### 6.8 CLI の検出（AG-14、AG-22、AG-29。T60）
+
+`AgentProvider.detect()` は、探索、版と範囲の比較、ログインの状態をまとめて `AgentDetection` で返す。結果はキャッシュせず、呼び出し側（設定画面、セッションの開始の前）が保持する。
+
+```swift
+// AgentKit
+extension AgentDetection.Compatibility { init(version: AgentVersion?, minimum: AgentVersion, verifiedUpTo: AgentVersion) }
+// AgentClaudeCode
+public enum ClaudeCodeCompatibility { static let minimumVersion, verifiedUpTo: AgentVersion; static func evaluate(_:) -> Compatibility }
+public enum ClaudeCodeAuthStatus { static func loginState(exitCode: Int32, standardOutput: Data) -> LoginState }
+```
+
+- **探索**: 6.7 の `locate`（手動指定 → PATH。4.3）。手動指定のパスがない、実行できないときは、PATH に戻らずに `locateFailure` に入れる。見つけた方法は、手動指定なら `override`、それ以外は `path`（退避した PATH に足したよく使われる場所も含む。4.2）。
+- **版**: `--version` の出力（`2.1.337 (Claude Code)`）の先頭の数の並び。取れない（失敗、5 秒のタイムアウト、出力なし）ときは `unknown` で、使えない理由は `versionUnknown`。範囲は `ClaudeCodeCompatibility` の 1 か所に置く。最低版はコーデックの記録を採った版（2.1.337。計画 3 の M3）、検証済みの上端は完了確認（T78）で確かめた版で、いまは最低版と同じ。最低版より古い版では、`startSession` / `resumeSession` も `versionTooOld` を投げて起動しない。範囲より新しい版は `newerThanVerified` で、警告を出して使う。
+- **ログイン**: `claude auth status`（作業ディレクトリはホーム、タイムアウト 10 秒）。出力は JSON で、`loggedIn` が真で終了コード 0 ならログイン済み、`loggedIn` が偽か、終了コード 1 で JSON でなければ未ログイン、ほかは `unknown`。ログインの方式（`authMethod`、`subscriptionType` など）は読まない（AG-29）。出力はアカウントの情報（メールアドレス、組織）を含むので、ログ、エラー、記録に出さない。`unknown` は使える扱いにする（起動してみて、CLI のエラーを示す）。
+- **使えない理由**: `problem` は、利用者が先に直すものから順に、手動指定の誤り → 未導入 → 版が読めない → 最低版より古い → 未ログインの 1 つを返す。UI（T64、T75）は理由ごとに対処（設定を直す、導入、更新、ログインの手順）を示す。
 
 ---
 
