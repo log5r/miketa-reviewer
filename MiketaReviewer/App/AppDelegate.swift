@@ -247,7 +247,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             )
         if settingsWindowController == nil {
             let gitStatus = controller.gitStatus
-            controller.agentStatus.onEnvironmentReloaded = { gitStatus.refresh() }
+            // 再取得で PATH が変わると見つかる CLI と git が変わるので、「Git」のペインと開いている対話パネルも探し直す
+            controller.agentStatus.onEnvironmentReloaded = { [weak self] in
+                gitStatus.refresh()
+                self?.windowManager.redetectAgents()
+            }
         }
         settingsWindowController = controller
         return controller

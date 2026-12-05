@@ -201,6 +201,23 @@ struct AgentSettingsTests {
         #expect(reloaded == 1)
     }
 
+    /// `claude` のパスを変えて探し直している最中や、探した結果が使えなくても、動いているターンは止められる
+    @Test func runningTurnStaysStoppableWhileRedetecting() {
+        let session = AgentAreaSession(reference: AgentSessionReference(provider: .claudeCode, id: "s1"), status: .running)
+        let failed = AgentDetection(
+            provider: .claudeCode, executable: nil, source: nil, version: nil, compatibility: .unknown, login: .unknown,
+            locateFailure: .overrideNotFound(URL(filePath: "/no/claude"))
+        )
+        for detection in [AgentPanelState.Detection.detecting, .detected(failed)] {
+            let state = AgentPanelState(
+                hasAgent: true, isTrusted: true, isRepository: true, detection: detection, session: session,
+                isStarting: false, isTurnActive: true, isTurnRunning: true, hasConversation: true
+            )
+            #expect(state.canStop)
+            #expect(!state.canSend)
+        }
+    }
+
     // MARK: - 通知の設定（AG-11）
 
     /// 通知を切ると、背面でも通知もバッジも出さない

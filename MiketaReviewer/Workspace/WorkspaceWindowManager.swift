@@ -93,13 +93,13 @@ final class WorkspaceWindowManager {
                     isFirst = false
                     continue
                 }
-                self.claudeExecutableDidChange()
+                self.redetectAgents()
             }
         }
     }
 
-    /// 探した対話パネルを探し直す（購読から。テストからも呼ぶ）
-    func claudeExecutableDidChange() {
+    /// 探した対話パネルを探し直す（`claude` のパスの購読と、設定のシェル環境の再取得から。テストからも呼ぶ）
+    func redetectAgents() {
         for controller in windowControllers where controller.agentPanel.model.detection != .notStarted {
             controller.agentPanel.model.detect()
         }
