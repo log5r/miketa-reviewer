@@ -205,6 +205,8 @@ public enum DiffNote: Sendable, Hashable {
     case approximate
     /// 編集の提案（T68）の置換の前の文字列がファイルに見つからないか一意でなく、置換の前後の文字列同士を比べた
     case proposalFragment
+    /// ターンの差分（T73）で、ターンの後にファイルかステージした内容が変わり、採否を作業ツリー対インデックスの操作に読み替えられない
+    case reviewUnavailable
 }
 
 /// 差分の両側の内容から、差分のタブの中身を作る（設計 2.5。仕様 DF-17）。git とファイルは読まない

@@ -58,8 +58,10 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     var pendingRevealRows: Range<Int>?
     /// ハンク見出しのボタンとコンテキストメニューに出す操作（T46）。差分のタブが前提から決める。空なら出さない
     private(set) var lineOperations: [DiffLineOperation] = []
-    /// 操作のボタンを押せるか（ほかの操作が動いている間は押せない）
+    /// 操作のボタンを押せるか（ほかの操作が動いている間と、前提がないときは押せない）
     private(set) var lineOperationsEnabled = true
+    /// ハンク見出しのボタンの題の種類（ターンの差分は採否。T73）
+    private(set) var lineOperationStyle: DiffLineOperationStyle = .git
     /// 操作の受け手（差分のタブ）
     weak var lineOperationDelegate: (any DiffLineOperationDelegate)?
 
@@ -90,10 +92,11 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     var textSelection: DiffTextSelection? { renderContext.textSelection }
 
     /// 出す操作と、押せるかを変える（T46）。見えているハンク見出しを描き直す。操作もコメントもなければコンテキストメニューを出さない
-    func setLineOperations(_ operations: [DiffLineOperation], enabled: Bool) {
-        guard operations != lineOperations || enabled != lineOperationsEnabled else { return }
+    func setLineOperations(_ operations: [DiffLineOperation], enabled: Bool, style: DiffLineOperationStyle = .git) {
+        guard operations != lineOperations || enabled != lineOperationsEnabled || style != lineOperationStyle else { return }
         lineOperations = operations
         lineOperationsEnabled = enabled
+        lineOperationStyle = style
         updateTableMenu()
         guard let visible = visibleRowRange else { return }
         let headers = IndexSet(visible.filter { if case .hunkHeader = rows.rows[$0] { true } else { false } })
@@ -633,7 +636,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             let cell = headerCell()
             cell.configure(
                 text: hunk.header, font: renderContext.style.font, color: .secondaryLabelColor, accessibilityLabel: label,
-                operations: lineOperations, operationsEnabled: lineOperationsEnabled
+                operations: lineOperations, operationsEnabled: lineOperationsEnabled, style: lineOperationStyle
             )
             if !lineOperations.isEmpty {
                 cell.operationHandler = { [weak self] operation in

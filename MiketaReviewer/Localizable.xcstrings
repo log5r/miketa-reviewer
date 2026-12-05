@@ -459,6 +459,28 @@
         }
       }
     },
+    "Accept Hunk" : {
+      "comment" : "Button on a hunk header in the diff of an agent turn that accepts the hunk by staging it",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハンクを採用"
+          }
+        }
+      }
+    },
+    "Accept this hunk by staging it." : {
+      "comment" : "Help tag of the Accept Hunk button in the diff of an agent turn",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このハンクをステージして採用します。"
+          }
+        }
+      }
+    },
     "Add Comment…" : {
       "comment" : "Menu item that starts a review comment on the selected lines of a diff",
       "localizations" : {
@@ -1500,6 +1522,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」の選択した変更を破棄しますか？"
+          }
+        }
+      }
+    },
+    "Discard this hunk to revert it." : {
+      "comment" : "Help tag of the Discard Hunk button in a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハンクを破棄して差し戻します。"
           }
         }
       }
@@ -2582,6 +2615,17 @@
         }
       }
     },
+    "Open Unstaged Diff" : {
+      "comment" : "Button in the diff of an agent turn that opens the diff of the file's unstaged changes, where its hunks can be staged or discarded",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未ステージの差分を開く"
+          }
+        }
+      }
+    },
     "operation-banner.message" : {
       "comment" : "Banner for an operation in progress. The arguments are the operation sentence and the conflict sentence",
       "localizations" : {
@@ -2951,6 +2995,39 @@
         }
       }
     },
+    "Revert Hunk…" : {
+      "comment" : "Button on a hunk header in the diff of an agent turn that reverts the hunk after confirmation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハンクを差し戻す…"
+          }
+        }
+      }
+    },
+    "Revert the selected changes in “%@”?" : {
+      "comment" : "Title of the alert shown before reverting the selected changes in the diff of an agent turn. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の選択した変更を差し戻しますか？"
+          }
+        }
+      }
+    },
+    "Revert this hunk to its content at the start of the turn." : {
+      "comment" : "Help tag of the Revert Hunk button in the diff of an agent turn",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このハンクをターンの開始時の内容に戻します。"
+          }
+        }
+      }
+    },
     "Revoke Folder Trust…" : {
       "comment" : "File menu item that revokes trust in the folder and returns to Restricted Mode",
       "localizations" : {
@@ -3288,6 +3365,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ハンクをステージ"
+          }
+        }
+      }
+    },
+    "Stage this hunk to accept it." : {
+      "comment" : "Help tag of the Stage Hunk button in a diff",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハンクをステージして採用します。"
           }
         }
       }
@@ -3941,6 +4029,17 @@
         }
       }
     },
+    "The selected changes go back to their content at the start of the turn. MiketaReviewer records a snapshot of the files before reverting." : {
+      "comment" : "Explanation in the alert shown before reverting the selected changes in the diff of an agent turn",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択した変更を、ターンの開始時の内容に戻します。差し戻す前のファイルをスナップショットとして記録します。"
+          }
+        }
+      }
+    },
     "The selected unstaged changes go back to the staged content, or to the last commit if nothing is staged. MiketaReviewer records a snapshot of the files before discarding." : {
       "comment" : "Explanation in the alert shown before discarding the selected changes in a diff",
       "localizations" : {
@@ -4091,6 +4190,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このファイルはディスク上にありません。移動、名前の変更、または削除された可能性があります。"
+          }
+        }
+      }
+    },
+    "This file or its staged content changed after the turn, so you can’t accept or revert its changes here. Use the diff of the unstaged changes." : {
+      "comment" : "Note in the diff of an agent turn when its hunks can't be accepted or reverted because the file or the index changed after the turn",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルかステージした内容がターンの後に変わったので、ここでは採否を決められません。未ステージの変更の差分で操作してください。"
           }
         }
       }

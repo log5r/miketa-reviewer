@@ -412,7 +412,7 @@ final class DiffHeaderCellView: NSTableCellView {
             button.bezelStyle = .accessoryBarAction
             button.controlSize = .small
             button.font = .preferredFont(forTextStyle: .subheadline)
-            button.toolTip = title
+            button.toolTip = DiffLineOperationPresentation.hunkButtonHelp(operation)
             button.setAccessibilityLabel(title)
             button.setAccessibilityIdentifier(Self.buttonIdentifier(operation))
             button.tag = DiffLineOperation.allCases.firstIndex(of: operation) ?? 0
@@ -440,9 +440,10 @@ final class DiffHeaderCellView: NSTableCellView {
     /// - Parameters:
     ///   - operations: 出す操作（ハンク見出しだけ。ファイル見出しでは空）
     ///   - operationsEnabled: ボタンを押せるか（ほかの操作が動いている間は押せない）
+    ///   - style: ボタンの題の種類（ターンの差分は採否。T73）
     func configure(
         text: String, font: NSFont, color: NSColor, accessibilityLabel: String,
-        operations: [DiffLineOperation] = [], operationsEnabled: Bool = true
+        operations: [DiffLineOperation] = [], operationsEnabled: Bool = true, style: DiffLineOperationStyle = .git
     ) {
         label.stringValue = text
         label.font = font
@@ -451,6 +452,12 @@ final class DiffHeaderCellView: NSTableCellView {
         for (operation, button) in operationButtons {
             button.isHidden = !operations.contains(operation)
             button.isEnabled = operationsEnabled
+            let title = DiffLineOperationPresentation.hunkButtonTitle(operation, style: style)
+            if button.title != title {
+                button.title = title
+                button.setAccessibilityLabel(title)
+            }
+            button.toolTip = DiffLineOperationPresentation.hunkButtonHelp(operation, style: style)
         }
         if operations.isEmpty {
             operationHandler = nil

@@ -48,6 +48,11 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         labelWithString: document.turnChange.map { DiffTabPresentation.turnChangeTitle($0.scope) } ?? ""
     )
     static let turnChangeTitleAccessibilityIdentifier = "diff-turn-title"
+    /// ターンの差分で採否を読み替えられないときの「未ステージの差分を開く」（T73）
+    lazy var openUnstagedDiffButton = NSButton(
+        title: DiffTabPresentation.openUnstagedDiffTitle, target: self, action: #selector(openUnstagedDiff(_:))
+    )
+    static let openUnstagedDiffAccessibilityIdentifier = "diff-turn-open-unstaged"
     /// 編集の提案のタブ（T68）の見出しとボタン
     let proposalTitleField = NSTextField(labelWithString: DiffTabPresentation.proposalTitle)
     let editAndApproveButton = NSButton(
@@ -164,6 +169,12 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
             turnChangeTitleField.textColor = .secondaryLabelColor
             turnChangeTitleField.setAccessibilityIdentifier(Self.turnChangeTitleAccessibilityIdentifier)
             header.addView(turnChangeTitleField, in: .leading)
+            openUnstagedDiffButton.bezelStyle = .push
+            openUnstagedDiffButton.controlSize = .small
+            openUnstagedDiffButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            openUnstagedDiffButton.setAccessibilityIdentifier(Self.openUnstagedDiffAccessibilityIdentifier)
+            openUnstagedDiffButton.isHidden = true
+            header.addView(openUnstagedDiffButton, in: .trailing)
         case .file, .diff:
             header.addView(comparisonPopUp, in: .leading)
         }
@@ -334,6 +345,9 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     private(set) var noteTexts: [String] = []
 
     private func updateNotes(_ notes: [DiffNote]) {
+        if document.kind == .turnChange {
+            openUnstagedDiffButton.isHidden = !notes.contains(.reviewUnavailable)
+        }
         let texts = notes.map(DiffTabPresentation.text(of:))
         guard texts != noteTexts else { return }
         noteTexts = texts
@@ -551,10 +565,24 @@ extension DiffTabViewController: DiffLineOperationDelegate {
         perform(operation, selection: selection)
     }
 
-    /// 差分ビューのボタンとメニューに、出す操作と押せるかを写す
+    /// 差分ビューのボタンとメニューに、出す操作と押せるかを写す。ターンの差分（T73）は採否の題にし、読み替えられないときは
+    /// ボタンを無効にして出す（注記と「未ステージの差分を開く」で案内する）
     func updateLineOperations() {
-        let operations = lineOperator == nil ? [] : appliedEditBasis?.operations ?? []
-        diffViewController?.setLineOperations(operations, enabled: operationTask == nil)
+        let style: DiffLineOperationStyle = document.kind == .turnChange ? .review : .git
+        if lineOperator != nil, let basis = appliedEditBasis {
+            diffViewController?.setLineOperations(basis.operations, enabled: operationTask == nil, style: style)
+        } else if lineOperator != nil, document.kind == .turnChange, diff.loadedContent?.notes.contains(.reviewUnavailable) == true {
+            let operations: [DiffLineOperation] = document.outsideWorkspacePath == nil ? [.stage, .discard] : [.stage]
+            diffViewController?.setLineOperations(operations, enabled: false, style: style)
+        } else {
+            diffViewController?.setLineOperations([], enabled: operationTask == nil, style: style)
+        }
+    }
+
+    /// 「未ステージの差分を開く」（T73）。同じファイルの Git の差分のタブを、作業ツリー対インデックスでプレビューとして開く
+    @objc func openUnstagedDiff(_ sender: Any?) {
+        let location: DiffTabLocation = document.outsideWorkspacePath.map(DiffTabLocation.outsideWorkspace) ?? .workspace(document.path)
+        documents.openDiff(location, comparison: .workingTreeToIndex, presentation: .preview)
     }
 
     /// 操作を始める。破棄は確認を経る。計算した後に変わっていたら、計算し直して知らせる
@@ -564,12 +592,15 @@ extension DiffTabViewController: DiffLineOperationDelegate {
         let prompter = prompter
         let order = settings.lineStagingOrder
         // 破棄の確認は設定で切れる（SET-05、K7。T52）
-        let confirmation = operation == .discard && settings.confirmsDiscardingChanges
-            ? DiffLineOperationPresentation.discardConfirmation(
-                fileName: document.name,
-                hasUnsavedChanges: Self.editorDocument(of: document, in: documents)?.hasUnsavedChanges ?? false
-            )
-            : nil
+        let hasUnsavedChanges = Self.editorDocument(of: document, in: documents)?.hasUnsavedChanges ?? false
+        let confirmation: ChangesPresentation.DiscardConfirmation? = if operation == .discard && settings.confirmsDiscardingChanges {
+            // ターンの差分（T73）は差し戻しの文言にする
+            document.kind == .turnChange
+                ? DiffLineOperationPresentation.revertConfirmation(fileName: document.name, hasUnsavedChanges: hasUnsavedChanges)
+                : DiffLineOperationPresentation.discardConfirmation(fileName: document.name, hasUnsavedChanges: hasUnsavedChanges)
+        } else {
+            nil
+        }
         operationTask = Task { [weak self] in
             defer {
                 self?.operationTask = nil

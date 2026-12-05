@@ -147,6 +147,35 @@ final class AgentPanelUITests: XCTestCase {
         XCTAssertEqual(title.value as? String, "Changes in This Turn")
     }
 
+    /// ターンの差分のハンク見出しの「Accept Hunk」を押すと、そのハンクがステージされる。その後は読み替えられないので、
+    /// ボタンが無効になり「Open Unstaged Diff」が出る（T73。RV-03、M4）
+    @MainActor
+    func testAcceptingAHunkInTheTurnDiffStagesIt() throws {
+        let launch = try UITestLaunch(for: self)
+        try UITestGit.makeRepository(launch, files: ["notes.txt"])
+        launch.agentScenario = Self.writingScenario
+        let (_, window) = try startAndSend("Update the notes", launch: launch)
+
+        let summaryRow = window.textViews.matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@", "agent-row-secondary", "notes.txt"
+        )).firstMatch
+        XCTAssertTrue(summaryRow.waitForExistence(timeout: 10))
+        let link = summaryRow.links.firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.click()
+
+        let accept = window.buttons.element(identifiedBy: "diff-hunk-stage")
+        XCTAssertTrue(accept.waitForEnabled(timeout: 10))
+        XCTAssertEqual(accept.label, "Accept Hunk")
+        accept.click()
+
+        let openUnstaged = window.buttons.element(identifiedBy: "diff-turn-open-unstaged")
+        XCTAssertTrue(openUnstaged.waitForExistence(timeout: 10))
+        let staged = try UITestGit.run(["diff", "--cached"], in: launch.workspaceFolder)
+        XCTAssertTrue(staged.contains("+changed by the agent"), staged)
+        XCTAssertFalse(window.buttons.element(identifiedBy: "diff-hunk-stage").isEnabled)
+    }
+
     /// 新しいセッションを始めて本文を送ると、送った本文と応答（Markdown を整形したもの）がパネルに出る
     @MainActor
     func testNewSessionShowsTheReply() throws {

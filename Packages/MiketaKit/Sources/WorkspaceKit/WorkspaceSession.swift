@@ -470,6 +470,26 @@ extension WorkspaceSession: TurnChangeReading {
         )
     }
 
+    /// 採否（T73）の前提。今の作業ツリー対インデックスの両側を Git の差分のタブと同じく読み、ターンの差分の両側と比べる
+    public func reviewBasis(for target: TurnChangeTarget, turn: TurnChangeComputer.Input) async throws -> DiffEditBasis? {
+        guard case .loaded(let snapshot) = repository.state, let location = turnChangeLocation(for: target) else { return nil }
+        let repoPath = target.path
+        let workingTree: WorkingTreeSource = switch location {
+        case .workspace(let path): .workspace(path)
+        case .outsideWorkspace(let path): .repository(path)
+        }
+        let entry = snapshot.status.entries.first { $0.path == repoPath }
+        let input = try await Self.readDiffInput(
+            workingTree: workingTree, repoPath: repoPath, entry: entry, comparison: .workingTreeToIndex,
+            allowsLargeFile: turn.allowsLargeFile, repository: repository, files: host
+        )
+        var basis = TurnChangeReview.basis(turn: turn, workingTree: input)
+        if case .repository = workingTree {
+            basis?.isOutsideWorkspace = true
+        }
+        return basis
+    }
+
     /// タブのファイルの、2 つのスナップショットのツリーの差分の項目。記録先を開けていない、見つからないなら nil
     private func treeChange(for target: TurnChangeTarget) async throws -> TreeChange? {
         guard let store = repository.snapshotStore, let start = Self.snapshot(target.start, kind: .turnStart),

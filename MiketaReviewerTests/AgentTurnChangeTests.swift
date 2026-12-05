@@ -37,6 +37,10 @@ final class AgentTurnChangeTests {
         func turnChangeLocation(for target: TurnChangeTarget) -> DiffTabLocation? {
             WorkspacePath(target.file.path).map(DiffTabLocation.workspace)
         }
+
+        func reviewBasis(for target: TurnChangeTarget, turn: TurnChangeComputer.Input) async throws -> DiffEditBasis? {
+            nil
+        }
     }
 
     static let firstStart = Ref(refName: "refs/miketa/wt/s1/000001-turn-start", commit: String(repeating: "a", count: 40))
