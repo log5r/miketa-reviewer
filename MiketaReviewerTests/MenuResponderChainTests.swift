@@ -150,4 +150,26 @@ final class MenuResponderChainTests {
         }
         await tearDown()
     }
+
+    /// 「変更」ナビゲータのコンテキストメニュー（T40。T53 で点検）は target を nil にして一覧から送り、その action をナビゲータが
+    /// 実装している。題は「ソース管理」のメニューと同じで、キー等価は付けない
+    @Test func everyChangesContextMenuActionIsImplementedByTheNavigator() async throws {
+        let controller = try await openWindow()
+        controller.splitViewController.navigatorViewController.showNavigator(.changes)
+        let changes = try #require(controller.splitViewController.navigatorViewController.changesNavigator)
+        let items = try #require(changes.outlineView.menu).items.filter { !$0.isSeparatorItem }
+        #expect(items.map(\.title) == [
+            SourceControlStrings.stage, SourceControlStrings.unstage, SourceControlStrings.discard, FileCommandTitles.showInFinder,
+        ])
+        for item in items {
+            #expect(item.target == nil, "\(item.title)")
+            #expect(item.keyEquivalent.isEmpty, "\(item.title)")
+            #expect(changes.responds(to: item.action), "\(item.title)")
+        }
+        // メインメニューの「ソース管理」にも同じセレクタがある
+        let mainMenu = MainMenuBuilder(appName: "MiketaReviewer").build()
+        let mainActions = Set(allItems(in: mainMenu.menu).compactMap(\.action))
+        #expect(items.allSatisfy { mainActions.contains($0.action!) })
+        await tearDown()
+    }
 }

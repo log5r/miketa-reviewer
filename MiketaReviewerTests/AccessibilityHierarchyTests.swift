@@ -1,15 +1,18 @@
 import AppKit
+import DiffCore
 import Foundation
+import GitKit
 import LocalHost
 @testable import MiketaReviewer
 import Testing
 import WorkspaceKit
 
-/// ワークスペースのウィンドウのアクセシビリティの階層（T24。NFR-09、設計書 2.3、8.1）。
+/// ワークスペースのウィンドウのアクセシビリティの階層（T24、T53。NFR-09、設計書 2.3、8.1）。
 ///
 /// 一時フォルダをウィンドウで開き（画面には出さない）、アプリの中から `accessibilityChildren()` をたどって、
 /// 操作できる要素に名前があること、独自に描いているビュー（タブバー、バナー、案内）の役割と子の並びを確かめる。
-/// VoiceOver での読み上げそのものと、Accessibility Inspector の監査は手で確かめる
+/// フェーズ 2 の画面（「変更」ナビゲータ、コミットの入力欄、差分のタブ、進行中の操作のバナー）も、それぞれのビューを
+/// ウィンドウに入れて同じく確かめる（T53）。VoiceOver での読み上げそのものと、Accessibility Inspector の監査は手で確かめる
 @MainActor
 final class AccessibilityHierarchyTests {
     private let temporaryDirectory: URL
@@ -114,17 +117,20 @@ final class AccessibilityHierarchyTests {
     private static func children(of object: NSObject, depth: Int = 0) -> [Element] {
         guard depth < 200, let protocolObject = object as? NSAccessibilityProtocol,
               let objects = protocolObject.accessibilityChildren() else { return [] }
-        return objects.compactMap { $0 as? NSObject }.flatMap { child -> [Element] in
+        return objects.compactMap { $0 as? NSObject }.flatMap { (child: NSObject) -> [Element] in
             let grandchildren = Self.children(of: child, depth: depth + 1)
             guard let element = child as? NSAccessibilityProtocol, element.isAccessibilityElement() else {
                 return grandchildren
             }
+            // 1 つのセルを持つコントロール（ポップアップボタン、テキストの欄など）は、セルが要素になる。コントロールに設定した
+            // 名前と識別子は、セルの値がなければコントロールの値を読む（UI テストはコントロールに設定した識別子で見つけられる）
+            let control = (child as? NSCell)?.controlView as? NSAccessibilityProtocol
             return [Element(
                 object: child,
                 role: element.accessibilityRole(),
-                label: element.accessibilityLabel(),
-                title: element.accessibilityTitle(),
-                identifier: element.accessibilityIdentifier(),
+                label: element.accessibilityLabel()?.nonEmpty ?? control?.accessibilityLabel(),
+                title: element.accessibilityTitle()?.nonEmpty ?? control?.accessibilityTitle(),
+                identifier: element.accessibilityIdentifier()?.nonEmpty ?? control?.accessibilityIdentifier()?.nonEmpty,
                 children: grandchildren
             )]
         }
@@ -132,26 +138,140 @@ final class AccessibilityHierarchyTests {
 
     // MARK: - 操作できる要素の名前
 
+    /// 名前が要る役割。操作できる要素（ボタン、タブ、欄、一覧など）と、要素にした画像
+    private static let rolesNeedingNames: Set<NSAccessibility.Role> = [
+        .button, .radioButton, .checkBox, .popUpButton, .menuButton, .textField, .textArea, .outline, .table,
+        .tabGroup, .slider, .incrementor, .image,
+    ]
+
+    /// 名前が要るのに名前のない要素
+    private static func unnamedControls(in elements: [Element]) -> [Element] {
+        elements.filter { element in
+            // ウインドウの閉じる・しまう・拡大のボタンは AppKit のもので、VoiceOver は役割の説明（「閉じるボタン」など）で読む
+            guard !String(describing: type(of: element.object)).hasPrefix("_NSTheme") else { return false }
+            guard let role = element.role, rolesNeedingNames.contains(role) else { return false }
+            return element.name == nil
+        }
+    }
+
     /// 操作できる要素（ボタン、タブ、欄、一覧など）には、読み上げる名前がある。画像は要素なら名前がある
     @Test(.timeLimit(.minutes(5))) func everyControlHasAName() async throws {
         let controller = try await openWindow()
         let window = try #require(controller.window)
         let elements = Self.children(of: window).flatMap(\.flattened)
-        let named: Set<NSAccessibility.Role> = [
-            .button, .radioButton, .checkBox, .popUpButton, .menuButton, .textField, .textArea, .outline, .table,
-            .tabGroup, .slider, .incrementor, .image,
-        ]
-        let unnamed = elements.filter { element in
-            // ウインドウの閉じる・しまう・拡大のボタンは AppKit のもので、VoiceOver は役割の説明（「閉じるボタン」など）で読む
-            guard !String(describing: type(of: element.object)).hasPrefix("_NSTheme") else { return false }
-            guard let role = element.role, named.contains(role) else { return false }
-            return element.name == nil
-        }
+        let unnamed = Self.unnamedControls(in: elements)
         #expect(unnamed.isEmpty, "\(unnamed)")
         // 確かめた範囲に、独自のビューと標準の部品が入っている
         let roles = Set(elements.compactMap(\.role))
         #expect(roles.isSuperset(of: [.tabGroup, .radioButton, .textArea, .outline, .group, .button]))
         await tearDown()
+    }
+
+    // MARK: - フェーズ 2 の画面の名前（T53）
+
+    /// `view` の中で、名前が要るのに名前のない要素。`view` を `window` に入れてレイアウトしてからたどる
+    private static func unnamedControls(in view: NSView, size: NSSize = NSSize(width: 600, height: 400)) -> (all: [Element], unnamed: [Element]) {
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        view.frame = NSRect(origin: .zero, size: size)
+        window.contentView = view
+        window.layoutIfNeeded()
+        let elements = children(of: window).flatMap(\.flattened)
+        return (elements, unnamedControls(in: elements))
+    }
+
+    private static let zero = ObjectID(hex: String(repeating: "0", count: 40))!
+
+    /// 「変更」ナビゲータ（T40）: 一覧、状態の表示のボタン、コミットの入力欄（T47）の操作できる要素に名前がある。
+    /// 一覧は「変更」と読む
+    @Test func changesNavigatorControlsHaveNames() throws {
+        let folder = temporaryDirectory.appending(path: "Changes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let session = WorkspaceSession(rootURL: folder, host: try LocalWorkspaceHost(folder: folder))
+        defer { session.close() }
+        let navigator = ChangesNavigatorViewController(session: session, commands: .live(), settings: EditorTestSupport.makeSettings())
+        navigator.loadViewIfNeeded()
+        let mapping = try #require(RepositoryPathMapping(workspaceRoot: folder, workTree: folder))
+        let entry = StatusEntry.tracked(TrackedChange(
+            path: RepoPath("a.txt"), originalPath: nil, staged: .modified, unstaged: .modified,
+            headMode: .regular, indexMode: .regular, worktreeMode: .regular, headID: Self.zero, indexID: Self.zero
+        ))
+        let status = RepositoryStatus(branch: BranchStatus(head: .branch("main"), commit: Self.zero), entries: [entry, .untracked(RepoPath("n.txt"))])
+        navigator.apply(.list(ChangeList(status: status, mapping: mapping), refreshFailed: true))
+        // コミットの入力欄は読み込み済みのときだけ出るので、ここでは隠したまま別に確かめる
+        navigator.commitController.view.isHidden = false
+
+        let list = Self.unnamedControls(in: navigator.view)
+        #expect(list.unnamed.isEmpty, "\(list.unnamed)")
+        let outline = try #require(list.all.first { $0.identifier == ChangesNavigatorViewController.outlineAccessibilityIdentifier })
+        #expect(outline.role == .outline)
+        #expect(outline.label == ChangesPresentation.navigatorTitle)
+        // コミットの入力欄: 件名、本文、Amend、Sign-off、コミットのボタン
+        let commitIdentifiers = [
+            CommitViewController.Identifier.subject, CommitViewController.Identifier.body, CommitViewController.Identifier.amend,
+            CommitViewController.Identifier.signOff, CommitViewController.Identifier.commit,
+        ]
+        for identifier in commitIdentifiers {
+            let element = try #require(list.all.first { $0.identifier == identifier }, "\(identifier)")
+            #expect(element.name != nil, "\(identifier)")
+        }
+
+        // 状態の表示（リポジトリでないときの git init の提案）のボタン
+        navigator.apply(.placeholder(try #require(ChangesPresentation.placeholder(for: .notRepository))))
+        let placeholder = Self.unnamedControls(in: navigator.view)
+        #expect(placeholder.unnamed.isEmpty, "\(placeholder.unnamed)")
+        #expect(placeholder.all.contains { $0.identifier == ChangesNavigatorViewController.createRepositoryButtonAccessibilityIdentifier })
+    }
+
+    /// 進行中の操作のバナー（T49）: 本文を名前にしたグループで、ボタンに名前がある
+    @Test func operationBannerControlsHaveNames() throws {
+        let banner = OperationBannerViewController()
+        banner.loadViewIfNeeded()
+        let content = try #require(OperationBannerContent.make(
+            status: InProgressOperationStatus(operation: .rebase, conflictCount: 1),
+            blocker: { _ in nil }, canCommit: true
+        ))
+        banner.apply(content)
+        let result = Self.unnamedControls(in: banner.view, size: NSSize(width: 600, height: 80))
+        #expect(result.unnamed.isEmpty, "\(result.unnamed)")
+        let group = try #require(result.all.first { $0.identifier == EditorBannerKind.inProgressOperation.accessibilityIdentifier })
+        #expect(group.role == .group)
+        #expect(group.label == content.message)
+        #expect(group.flattened.filter { $0.role == .button }.map(\.name) == content.buttons.map(\.title))
+    }
+
+    /// 差分のタブ（T42、T43）: 操作できる要素に名前がある。比較対象のポップアップボタンは「比較」の名前で、差分の表は表として読む
+    @Test(.timeLimit(.minutes(5))) func diffTabControlsHaveNames() async throws {
+        let fixture = try EditorTabsFixture(files: ["a.txt": Data("one\ntwo\n".utf8)], in: temporaryDirectory)
+        defer { fixture.tearDown() }
+        let loader = FakeDiffLoader()
+        fixture.documents.diffLoader = loader
+        let content = try await DiffViewContent.make(title: "a.txt", old: "one\ntwo\n", new: "one\nTWO\n")
+        loader.results[.workingTreeToIndex] = .loaded(DiffTabContent(
+            body: .text(TextDiff(diff: content.diff, oldLines: content.oldLines, newLines: content.newLines))
+        ))
+        fixture.documents.openDiff(WorkspacePath("a.txt")!, comparison: .workingTreeToIndex, presentation: .pinned)
+        fixture.tabs.applyModelChanges()
+        let controller = try #require(fixture.tabs.selectedDiffTabViewController)
+        _ = controller.view
+        controller.applyModelChanges()
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+
+        let elements = Self.children(of: fixture.window).flatMap(\.flattened)
+        let unnamed = Self.unnamedControls(in: elements)
+        #expect(unnamed.isEmpty, "\(unnamed)")
+        let popUp = try #require(elements.first { $0.identifier == DiffTabViewController.comparisonAccessibilityIdentifier })
+        #expect(popUp.role == .popUpButton)
+        #expect(popUp.label == DiffTabPresentation.comparisonLabel)
+        let table = try #require(elements.first { $0.identifier == DiffViewController.tableAccessibilityIdentifier })
+        #expect(table.role == .table)
+        // 差分のタブもタブバーのラジオボタンで、名前はファイル名と差分であること（エディタのタブと聞き分ける）
+        let tabBar = try #require(elements.first { $0.identifier == EditorTabBarView.accessibilityIdentifierValue })
+        #expect(tabBar.children.map(\.role) == [.radioButton])
+        let tabName = try #require(tabBar.children.first?.label)
+        #expect(tabName.hasPrefix("a.txt"))
+        #expect(tabName != "a.txt")
     }
 
     // MARK: - 独自のビュー
@@ -275,4 +395,9 @@ final class AccessibilityHierarchyTests {
         #expect(notifications == [.valueChanged, .titleChanged, .titleChanged])
         #expect(tab.accessibilityLabel() == String(localized: "\("a.txt"), Edited", comment: "Accessibility label of an editor tab with unsaved changes. The argument is the file name"))
     }
+}
+
+private extension String {
+    /// 空なら nil
+    var nonEmpty: String? { isEmpty ? nil : self }
 }
