@@ -25,12 +25,14 @@ public enum ReviewCommentSource: Sendable, Hashable {
     case diskComparison(WorkspacePath)
     /// ターンの差分（T70）
     case turnChange(TurnChangeTarget, DiffTabLocation)
+    /// エディタ（T72）。側は新側（バッファの行）
+    case editor(WorkspacePath)
 
     /// 指すファイル
     public var location: DiffTabLocation {
         switch self {
         case .diff(let location, _), .turnChange(_, let location): location
-        case .diskComparison(let path): .workspace(path)
+        case .diskComparison(let path), .editor(let path): .workspace(path)
         }
     }
 
@@ -119,6 +121,11 @@ public final class ReviewComments {
         drafts.removeAll { $0.id == id }
     }
 
+    /// まとめて消す（送った下書き。T72）
+    public func remove(_ ids: Set<ReviewCommentID>) {
+        drafts.removeAll { ids.contains($0.id) }
+    }
+
     public func comment(_ id: ReviewCommentID) -> ReviewComment? {
         drafts.first { $0.id == id }
     }
@@ -130,5 +137,91 @@ public final class ReviewComments {
 
     static func isBlank(_ body: String) -> Bool {
         body.allSatisfy(\.isWhitespace)
+    }
+}
+
+/// レビューコメントの送信のプロンプト（T72。設計 2.5 の「プロンプトの形」。仕様 RV-02。計画 3 の N9）
+public enum ReviewPrompt {
+    /// プロンプトの文言。アプリの言語に合わせて渡す
+    public struct Labels: Sendable, Hashable {
+        /// 先頭の 1 文
+        public var introduction: String
+        /// 旧側の行の見出しに添える語
+        public var oldSide: String
+
+        public init(introduction: String, oldSide: String) {
+            self.introduction = introduction
+            self.oldSide = oldSide
+        }
+
+        public static let english = Labels(introduction: "Please address the following review comments.", oldSide: "(old version)")
+    }
+
+    /// コメントをまとめたプロンプト。ファイルごとにまとめ（ファイルの順はそのファイルの最初のコメントの順）、ファイルの中は渡した順。
+    /// 見出しは `パス:行`（範囲は `パス:12-14`。行は 1 始まり）、続けて抜粋のコードブロックと本文
+    ///
+    /// - Parameter workspacePrefix: リポジトリの根からワークスペースの根までのパスの要素（ワークスペースの外のファイルのパスに使う）
+    public static func text(for comments: [ReviewComment], workspacePrefix: [String], labels: Labels = .english) -> String {
+        var order: [DiffTabLocation] = []
+        var groups: [DiffTabLocation: [ReviewComment]] = [:]
+        for comment in comments {
+            let location = comment.source.location
+            if groups[location] == nil { order.append(location) }
+            groups[location, default: []].append(comment)
+        }
+        var sections: [String] = [labels.introduction]
+        for location in order {
+            let path = path(of: location, workspacePrefix: workspacePrefix)
+            for comment in groups[location] ?? [] {
+                sections.append(section(for: comment, path: path, labels: labels))
+            }
+        }
+        return sections.joined(separator: "\n\n") + "\n"
+    }
+
+    /// コメント 1 つの見出し、抜粋、本文
+    static func section(for comment: ReviewComment, path: String, labels: Labels) -> String {
+        let first = comment.lines.lowerBound + 1
+        let last = comment.lines.upperBound + 1
+        let place = first == last ? "\(path):\(first)" : "\(path):\(first)-\(last)"
+        var heading = "## `\(place)`"
+        if comment.side == .old {
+            heading += " " + labels.oldSide
+        }
+        var parts = [heading]
+        let excerpt = comment.excerpt.map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
+        if !excerpt.isEmpty {
+            let fence = String(repeating: "`", count: max(3, longestBacktickRun(in: excerpt) + 1))
+            parts.append(([fence] + excerpt + [fence]).joined(separator: "\n"))
+        }
+        parts.append(comment.body.trimmingCharacters(in: .whitespacesAndNewlines))
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// エージェントに渡すパス。ワークスペースの根からの相対パスで、ワークスペースの外のファイルは `../` でリポジトリの根までさかのぼる
+    public static func path(of location: DiffTabLocation, workspacePrefix: [String]) -> String {
+        switch location {
+        case .workspace(let path):
+            return path.description
+        case .outsideWorkspace(let path):
+            return String(repeating: "../", count: workspacePrefix.count) + path.string
+        }
+    }
+
+    /// 行の中のバッククォートの並びの最長
+    static func longestBacktickRun(in lines: [String]) -> Int {
+        var longest = 0
+        for line in lines {
+            var run = 0
+            for character in line {
+                if character == "`" {
+                    run += 1
+                    longest = max(longest, run)
+                } else {
+                    run = 0
+                }
+            }
+        }
+        return longest
     }
 }

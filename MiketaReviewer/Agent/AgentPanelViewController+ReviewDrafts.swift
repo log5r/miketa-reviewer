@@ -1,3 +1,4 @@
+import AgentKit
 import AppKit
 import WorkspaceKit
 
@@ -44,12 +45,47 @@ extension AgentPanelViewController {
         list.onDelete = { [weak self] id in
             self?.deleteReviewDraft(id)
         }
+        list.onSend = { [weak self] target in
+            self?.sendReviewDrafts(to: target)
+        }
+        list.sendableTargets = sendableReviewTargets
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = list
         popover.delegate = self
         reviewDraftsPopover = popover
+        reviewDraftsList = list
         popover.show(relativeTo: reviewDraftsButton.bounds, of: reviewDraftsButton, preferredEdge: .maxY)
+    }
+
+    /// 送れる送信先。ターンの間は送れず（AG-04）、新しいセッションは始められるときだけ
+    var sendableReviewTargets: Set<ReviewSendTarget> {
+        let state = model.state
+        guard model.area != nil, state.canSend else { return [] }
+        return state.canStartSession ? [.currentSession, .newSession] : [.currentSession]
+    }
+
+    /// 状態が変わった。開いている一覧の送れる送信先を直す
+    func updateReviewSending() {
+        reviewDraftsList?.sendableTargets = sendableReviewTargets
+    }
+
+    /// 「すべて送信」。すべての下書きを 1 つの発言にして送り、送れたら送った下書きを消す（送っている間に足した下書きは残す）。
+    /// 送れなければ下書きを残す（失敗はパネルの知らせに出る）
+    func sendReviewDrafts(to target: ReviewSendTarget) {
+        guard let reviewComments, !reviewComments.drafts.isEmpty, sendableReviewTargets.contains(target) else {
+            NSSound.beep()
+            return
+        }
+        let drafts = reviewComments.drafts
+        let text = reviewPromptBuilder(drafts)
+        reviewDraftsPopover?.close()
+        let model = model
+        reviewSendTask = Task {
+            if await model.send([.text(text)], inNewSession: target == .newSession) {
+                reviewComments.remove(Set(drafts.map(\.id)))
+            }
+        }
     }
 
     /// 一覧の「削除…」。確かめてから消す
@@ -72,6 +108,7 @@ extension AgentPanelViewController: NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         if (notification.object as? NSPopover) === reviewDraftsPopover {
             reviewDraftsPopover = nil
+            reviewDraftsList = nil
         }
     }
 }

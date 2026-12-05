@@ -320,17 +320,19 @@ final class AgentPanelModel {
     }
 
     /// 送る（参照を含む。T66）。セッションがなければ、先に新しいセッションを始める。送れたら true
+    ///
+    /// - Parameter inNewSession: 今のセッションがあっても、新しいセッションを始めてから送る（レビューコメントの送信先。T72、M14）
     @discardableResult
-    func send(_ contents: [PromptContent]) async -> Bool {
+    func send(_ contents: [PromptContent], inNewSession: Bool = false) async -> Bool {
         let isEmpty = contents.allSatisfy { content in
             if case .text(let text) = content { return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             return false
         }
-        guard let area, !isEmpty, state.canSend else { return false }
+        guard let area, !isEmpty, state.canSend, !inNewSession || state.canStartSession else { return false }
         failure = nil
         isSending = true
         defer { isSending = false }
-        if area.session == nil {
+        if inNewSession || area.session == nil {
             do {
                 try await area.startNewSession(provider: providerID)
             } catch {

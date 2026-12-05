@@ -10,6 +10,8 @@ import WorkspaceKit
 /// 右端の列に、HEAD との差の印（T50。仕様 ED-07）を描く。追加は塗った帯、変更は枠の帯、削除は境界を指す三角で、
 /// 色だけでなく形でも区別する。印をクリックすると `onMarkerClick` に知らせる（ポップオーバーはエディタの画面が出す）。
 ///
+/// 左端の列に、レビューコメントの印（T72。仕様 RV-02）を、コメントの範囲の最後の行に描く。クリックすると `onCommentClick` に知らせる。
+///
 /// アクセシビリティ: 行番号は本文の NSTextView が読み上げに出す情報（挿入位置の行番号）と重なる飾りなので、
 /// VoiceOver の要素にしない（HIG。読み上げの対象を本文に絞る）。
 final class LineNumberGutter: NSRulerView {
@@ -24,6 +26,10 @@ final class LineNumberGutter: NSRulerView {
     static let markerColumnWidth: CGFloat = 7
     /// 変更マーカーの帯の幅
     private static let markerBarWidth: CGFloat = 4
+    /// レビューコメントの印の列の幅（左端。T72）
+    static let commentColumnWidth: CGFloat = 12
+    /// レビューコメントの印の大きさ
+    private static let commentMarkSize: CGFloat = 10
     private var digitCount = 0
     /// 行番号の数字のグリフ。スクロールと入力のたびに描くので、文字列の組版を避けてグリフを直接描く
     private var digitGlyphs: DigitGlyphs
@@ -35,6 +41,14 @@ final class LineNumberGutter: NSRulerView {
     }
     /// 印をクリックした。印と、ガターの座標での印の矩形
     var onMarkerClick: (@MainActor (ChangeMarker, NSRect) -> Void)?
+    /// レビューコメントの印を描く行（0 始まり。T72）。変わったら描き直す
+    var commentLines: Set<Int> = [] {
+        didSet {
+            if commentLines != oldValue { needsDisplay = true }
+        }
+    }
+    /// レビューコメントの印をクリックした。行（0 始まり）と、ガターの座標での印の矩形
+    var onCommentClick: (@MainActor (Int, NSRect) -> Void)?
 
     /// スクロールビューには、`NSScrollView.verticalRulerView` に設定したときに結び付く
     init(textView: CodeTextView) {
@@ -69,7 +83,7 @@ final class LineNumberGutter: NSRulerView {
         let digits = max(String(lineCount).count, Self.minimumDigits)
         guard digits != digitCount else { return }
         digitCount = digits
-        ruleThickness = ceil(Self.leadingPadding + digitGlyphs.advance * CGFloat(digits) + Self.trailingPadding + Self.markerColumnWidth)
+        ruleThickness = ceil(Self.commentColumnWidth + Self.leadingPadding + digitGlyphs.advance * CGFloat(digits) + Self.trailingPadding + Self.markerColumnWidth)
     }
 
     /// 本文のフォントが変わったときに呼ぶ
@@ -112,6 +126,47 @@ final class LineNumberGutter: NSRulerView {
             digitGlyphs.draw(line + 1, rightEdge: right, baseline: top + ascender, in: context)
         }
         drawChangeMarkers(lines: lines, in: rect)
+        drawCommentMarks(lines: lines, in: rect)
+    }
+
+    // MARK: - レビューコメントの印（T72）
+
+    private static let commentImage: NSImage? = NSImage(systemSymbolName: "text.bubble.fill", accessibilityDescription: nil)?
+        .withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: 9, weight: .regular)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [.controlAccentColor]))
+        )
+
+    private func drawCommentMarks(lines: ClosedRange<Int>, in rect: NSRect) {
+        guard !commentLines.isEmpty, let image = Self.commentImage else { return }
+        for line in commentLines where lines.contains(line) {
+            guard let markRect = commentRect(forLine: line), markRect.intersects(rect) else { continue }
+            image.draw(in: markRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+    }
+
+    /// 行のコメントの印の矩形（ガターの座標）。表示範囲の外の行や、行の数を超えた行は nil
+    func commentRect(forLine line: Int) -> NSRect? {
+        guard let textView = codeTextView, let lineIndex = textView.document?.lineIndex, line < lineIndex.lineCount,
+              let fragment = textView.engine.lineRect(forLine: line)
+        else { return nil }
+        let top = convert(NSPoint(x: 0, y: fragment.minY), from: textView).y
+        let size = Self.commentMarkSize
+        let height = min(fragment.height, size)
+        return NSRect(x: (Self.commentColumnWidth - size) / 2, y: top + (fragment.height - height) / 2, width: size, height: height)
+    }
+
+    /// 点（ガターの座標）にあるコメントの印の行
+    func commentLine(at point: NSPoint) -> (line: Int, rect: NSRect)? {
+        guard point.x < Self.commentColumnWidth + 2, !commentLines.isEmpty, let textView = codeTextView,
+              let lineIndex = textView.document?.lineIndex
+        else { return nil }
+        let lines = GutterLines.lines(in: textView.engine.visibleCharacterRange(), lineIndex: lineIndex)
+        for line in commentLines.sorted() where lines.contains(line) {
+            guard let rect = commentRect(forLine: line), point.y >= rect.minY - 3, point.y <= rect.maxY + 3 else { continue }
+            return (line, rect)
+        }
+        return nil
     }
 
     // MARK: - 変更マーカー（T50）
@@ -172,6 +227,10 @@ final class LineNumberGutter: NSRulerView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if let comment = commentLine(at: point), let onCommentClick {
+            onCommentClick(comment.line, comment.rect)
+            return
+        }
         guard let hit = marker(at: point), let onMarkerClick else {
             super.mouseDown(with: event)
             return

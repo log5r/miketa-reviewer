@@ -253,6 +253,57 @@ final class AgentPanelUITests: XCTestCase {
         XCTAssertEqual(blocks.compactMap { $0["text"] as? String }, ["Explain ", "@Sources/main.swift"])
     }
 
+    /// エディタの行に「コメントを追加…」（⌃⌘C）でコメントを書き、下書きの一覧の「すべて送信」で送ると、CLI に
+    /// パスと行と本文を含む 1 つのメッセージが届き、下書きが消える（T72。RV-02、AG-05）
+    @MainActor
+    func testSendingReviewCommentsDeliversPathsAndBodies() throws {
+        let launch = try UITestLaunch(for: self)
+        launch.agentScenario = Self.scenario
+        try launch.createItem("notes.txt")
+        let app = launch.makeApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)"]
+        app.launch()
+        let window = UITestLaunch.workspaceWindows(of: app).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+
+        app.menuBars.menuBarItems["Agent"].click()
+        app.menuItems["New Session"].click()
+        let send = window.buttons.element(identifiedBy: Self.sendButtonIdentifier)
+        XCTAssertTrue(send.waitForEnabled(timeout: 10))
+
+        let row = window.outlines.element(identifiedBy: "file-tree").descendant(identifiedBy: "notes.txt")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.doubleClick()
+        let editor = window.textViews.element(identifiedBy: Self.codeTextViewIdentifier)
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.click()
+        app.typeKey("c", modifierFlags: [.control, .command])
+        let popover = app.descendant(identifiedBy: "editor-comment-popover")
+        XCTAssertTrue(popover.waitForExistence(timeout: 5))
+        let text = popover.textViews.element(identifiedBy: "diff-comment-text")
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        text.typeText("Explain this line.")
+        app.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5))
+
+        let drafts = window.buttons.element(identifiedBy: "agent-review-drafts")
+        XCTAssertTrue(drafts.waitForExistence(timeout: 5))
+        XCTAssertEqual(drafts.title, "Comment Drafts (1)")
+        drafts.click()
+        let sendAll = app.buttons.element(identifiedBy: "agent-review-drafts-send")
+        XCTAssertTrue(sendAll.waitForEnabled(timeout: 5))
+        sendAll.click()
+
+        let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        let message = try XCTUnwrap(launch.receivedAgentLines.first { $0["type"] as? String == "user" }?["message"] as? [String: Any])
+        let blocks = try XCTUnwrap(message["content"] as? [[String: Any]])
+        let sent = blocks.compactMap { $0["text"] as? String }.joined()
+        XCTAssertTrue(sent.contains("## `notes.txt:1`"), sent)
+        XCTAssertTrue(sent.contains("Explain this line."), sent)
+        XCTAssertTrue(drafts.waitForNonExistence(timeout: 5))
+    }
+
     /// ターン中は送るボタンの代わりに停止のボタンが出て、押すと CLI に中断を送り、ターンが止まる（T66。AG-03）
     @MainActor
     func testStopEndsTheTurn() throws {

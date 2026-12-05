@@ -206,6 +206,17 @@
         }
       }
     },
+    "(old version)" : {
+      "comment" : "Added after the file and lines of a review comment on the old side of a diff in the prompt sent to the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（変更前）"
+          }
+        }
+      }
+    },
     "(Old: %@, New: %@)" : {
       "comment" : "Sizes of the two sides of a diff. The arguments are file sizes such as 1.2 MB",
       "localizations" : {
@@ -1306,6 +1317,17 @@
         }
       }
     },
+    "Current Session" : {
+      "comment" : "Item of the pop-up button that sends review comments to the current agent session",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今のセッション"
+          }
+        }
+      }
+    },
     "Dark" : {
       "comment" : "Appearance option in Settings",
       "localizations" : {
@@ -2363,7 +2385,7 @@
       }
     },
     "New Session" : {
-      "comment" : "Agent menu item and button that start a new agent session",
+      "comment" : "Agent menu item and button that start a new agent session\nItem of the pop-up button that sends review comments to a new agent session",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -2661,6 +2683,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "計画モード"
+          }
+        }
+      }
+    },
+    "Please address the following review comments." : {
+      "comment" : "First sentence of the prompt that sends review comments to the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次のレビューコメントに対応してください。"
           }
         }
       }
@@ -3035,6 +3068,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "送信"
+          }
+        }
+      }
+    },
+    "Send All" : {
+      "comment" : "Button that sends all review comment drafts to the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべて送信"
+          }
+        }
+      }
+    },
+    "Send To" : {
+      "comment" : "Accessibility label of the pop-up button that chooses the session that receives the review comments",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送信先"
           }
         }
       }
@@ -4300,6 +4355,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ブランチにいないため、プッシュするものがありません。コミットはしていません。"
+          }
+        }
+      }
+    },
+    "You can send comments when the agent isn’t working." : {
+      "comment" : "Tooltip of the disabled Send All button for review comments while the agent can't receive a message",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが作業していないときに送信できます。"
           }
         }
       }

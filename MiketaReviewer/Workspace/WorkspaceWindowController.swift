@@ -173,6 +173,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         agentPanel.onOpenReviewComment = { [weak self] id in
             self?.openReviewComment(id)
         }
+        // 送信のプロンプトのパスは、ワークスペースの根から（外のファイルはリポジトリの根までさかのぼる。T72）
+        agentPanel.reviewPromptBuilder = { [weak session] comments in
+            var prefix: [String] = []
+            if let session, case .loaded(let snapshot) = session.repository.state {
+                prefix = snapshot.mapping.workspacePrefix
+            }
+            return ReviewPrompt.text(for: comments, workspacePrefix: prefix, labels: ReviewDraftsPresentation.promptLabels)
+        }
         editorTabs.onCloseRequest = { [weak self] document in
             self?.closeEditorTab(document)
         }
