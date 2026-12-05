@@ -41,6 +41,13 @@ struct DiskComparisonComputerTests {
         if case .identical = try await compute(disk: nil, buffer: "").body {} else { Issue.record("両側が空なのに変更なしにならない") }
     }
 
+    /// Unicode の正規化だけが違う本文（合成済みと分解）は、保存の内容が違うので変更として出す
+    @Test func normalizationDifferenceIsAChange() async throws {
+        let content = try await compute(disk: "caf\u{E9}\n", buffer: "cafe\u{301}\n")
+        let diff = try #require(text(content))
+        #expect(diff.diff.lines.changes == [LineChange(old: 0..<1, new: 0..<1)])
+    }
+
     /// 本文が同じでも、保存の形式がディスクと違えば注記に出す
     @Test func formatDifferenceIsNotedEvenWhenTextIsSame() async throws {
         let disk = Data([0xEF, 0xBB, 0xBF] + Array("a\n".utf8))
@@ -328,5 +335,26 @@ struct DiskComparisonTabTests {
         #expect(comparison.path == path("c.txt"))
         #expect(lines(comparison)?.new == ["mine"])
         #expect(documents.diskComparisonDocument(at: path("c.txt")) === comparison)
+    }
+
+    /// 一覧で比較のタブがエディタのタブより前にあっても、付け替えた後のエディタと比べる
+    @Test func relocationComparesWithTheRelocatedEditorAhead() async throws {
+        let documents = makeDocuments()
+        contents.setFile("a.txt", "one\n")
+        let gitDiff = documents.openDiff(path("a.txt"), comparison: .workingTreeToIndex, presentation: .pinned)
+        let (editor, buffer) = try await open("a.txt", "one\n", in: documents)
+        edit(buffer, editor, in: documents, 0..<3, with: "mine")
+        documents.select(gitDiff)
+        let comparison = try #require(documents.openDiskComparison(for: editor))
+        await documents.waitForPendingDiskComparisons()
+        #expect(documents.documents.map { ObjectIdentifier($0) } == [gitDiff, comparison, editor].map { ObjectIdentifier($0) })
+        contents.setFile("c.txt", "one\n")
+
+        documents.relocate(for: PathMove(source: path("a.txt"), destination: path("c.txt")))
+        await documents.waitForPendingDiskComparisons()
+
+        #expect(comparison.path == path("c.txt"))
+        #expect(lines(comparison)?.old == ["one"])
+        #expect(lines(comparison)?.new == ["mine"])
     }
 }

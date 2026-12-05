@@ -58,7 +58,8 @@ public enum DiskComparisonComputer {
         if let diskFormat, diskFormat != input.bufferFormat {
             notes.append(.encodingDiffers(old: diskFormat, new: input.bufferFormat))
         }
-        if diskString == input.buffer {
+        // `String` の == は Unicode の正規化で等しいものを同じとみなすので、保存の内容（UTF-8 の並び）で比べる
+        if diskString.utf8.elementsEqual(input.buffer.utf8) {
             return DiffTabContent(body: .identical, notes: notes)
         }
         let oldText = DiffText(diskString)

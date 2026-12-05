@@ -360,12 +360,18 @@ public final class OpenDocuments: FileOpenRequestHandling {
         for document in stale where !document.hasUnsavedChanges && !document.isSaving {
             close(document)
         }
-        for document in moving {
-            guard let destination = move.relocated(document.path) else { continue }
+        // パスをすべて付け替えてから読み直す。ディスクとの比較は同じパスのエディタのタブを探すので、
+        // 一覧でエディタより前にあっても、エディタの付け替えを済ませてから計算する
+        let relocated = moving.compactMap { document in move.relocated(document.path).map { (document, $0) } }
+        for (document, destination) in relocated {
             document.path = destination
             if let diff = document.diff {
                 cancelDiffContent(of: document)
                 diff.content = .notLoaded
+            }
+        }
+        for (document, _) in relocated {
+            if document.diff != nil {
                 if selected === document {
                     loadDiffContent(of: document)
                 }
