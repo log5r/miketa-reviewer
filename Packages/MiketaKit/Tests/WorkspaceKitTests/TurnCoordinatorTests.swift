@@ -212,7 +212,7 @@ final class TurnCoordinatorTests {
         let choice = choice
         let environment = TurnEnvironment(
             isTrusted: { trusted },
-            snapshots: repository ? snapshots : nil,
+            snapshots: { [snapshots] in repository ? snapshots : nil },
             documents: documents,
             savesBeforeAgentMessage: { saves },
             askAboutUnsavedDocuments: { [self] paths in

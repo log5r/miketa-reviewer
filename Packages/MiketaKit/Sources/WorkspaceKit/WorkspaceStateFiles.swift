@@ -43,7 +43,8 @@ public struct WorkspaceMetadata: PersistedState {
 /// `window-state.json`（WS-05、設計書 7.1）。
 ///
 /// レイアウト（ナビゲータの種類、分割の幅、サイドバーとインスペクタの開閉。T03）、ツリーの展開状態（T08）、
-/// 開いているタブ（並び、選択中のタブ、プレビューか固定か、カーソルとスクロールの位置。T11）を持つ。
+/// 開いているタブ（並び、選択中のタブ、プレビューか固定か、カーソルとスクロールの位置。T11）、
+/// エージェントのセッションの参照（T63）を持つ。
 /// 項目を足すときは、`CodingKeys`、`init(from:)`（`decodeLeniently` で既定値を与える）、`encode(to:)` に足し、
 /// 版は上げない（設計書 7.2）。ツリーの選択とスクロール位置は保存しない（WS-05）。
 public struct WindowState: PersistedState {
@@ -55,6 +56,8 @@ public struct WindowState: PersistedState {
     public var fileTree: FileTreeState
     /// 開いているタブ（T11）
     public var openDocuments: OpenDocumentsState
+    /// エージェントの領域（T63）。今のセッションの参照
+    public var agent: AgentAreaState
 
     public init() {
         self.init(layout: WindowLayout())
@@ -63,15 +66,17 @@ public struct WindowState: PersistedState {
     public init(
         layout: WindowLayout,
         fileTree: FileTreeState = FileTreeState(),
-        openDocuments: OpenDocumentsState = OpenDocumentsState()
+        openDocuments: OpenDocumentsState = OpenDocumentsState(),
+        agent: AgentAreaState = AgentAreaState()
     ) {
         self.layout = layout
         self.fileTree = fileTree
         self.openDocuments = openDocuments
+        self.agent = agent
     }
 
     private enum CodingKeys: String, CodingKey {
-        case layout, fileTree, openDocuments
+        case layout, fileTree, openDocuments, agent
     }
 
     public init(from decoder: any Decoder) throws {
@@ -79,6 +84,7 @@ public struct WindowState: PersistedState {
         layout = container.decodeLeniently(WindowLayout.self, forKey: .layout, default: WindowLayout())
         fileTree = container.decodeLeniently(FileTreeState.self, forKey: .fileTree, default: FileTreeState())
         openDocuments = container.decodeLeniently(OpenDocumentsState.self, forKey: .openDocuments, default: OpenDocumentsState())
+        agent = container.decodeLeniently(AgentAreaState.self, forKey: .agent, default: AgentAreaState())
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -86,6 +92,7 @@ public struct WindowState: PersistedState {
         try container.encode(layout, forKey: .layout)
         try container.encode(fileTree, forKey: .fileTree)
         try container.encode(openDocuments, forKey: .openDocuments)
+        try container.encode(agent, forKey: .agent)
     }
 }
 

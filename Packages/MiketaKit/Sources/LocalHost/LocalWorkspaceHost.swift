@@ -28,6 +28,8 @@ public struct LocalWorkspaceHost: WorkspaceHost {
     public let gitConfiguration: LocalGitConfiguration?
     /// スナップショットのアプリ専用の除外のファイル（設計 5.4、7.1。T36）。nil なら使わない
     public let snapshotExcludeFile: URL?
+    /// エージェントの CLI の設定（T63。設計 2.5、6.7）。nil ならエージェントを使えない
+    public let agentConfiguration: LocalAgentConfiguration?
 
     /// `folder` を正規化して、ホストを作る。
     ///
@@ -36,7 +38,14 @@ public struct LocalWorkspaceHost: WorkspaceHost {
     ///     （テストと UI テストが、ユーザーのゴミ箱に項目を残さないため）
     ///   - git: git の実行の設定。省くと git を使えない（ファイル系だけを使うテストのホスト）
     ///   - snapshotExcludeFile: スナップショットのアプリ専用の除外（ワークスペースの状態の `snapshot-exclude`）
-    public init(folder: URL, trashDirectory: URL? = nil, git: LocalGitConfiguration? = nil, snapshotExcludeFile: URL? = nil) throws {
+    ///   - agents: エージェントの CLI の設定。省くとエージェントを使えない
+    public init(
+        folder: URL,
+        trashDirectory: URL? = nil,
+        git: LocalGitConfiguration? = nil,
+        snapshotExcludeFile: URL? = nil,
+        agents: LocalAgentConfiguration? = nil
+    ) throws {
         let normalizedPath = try WorkspaceID.normalizedPath(of: folder)
         rootPath = normalizedPath
         rootURL = URL(filePath: normalizedPath, directoryHint: .isDirectory)
@@ -45,6 +54,7 @@ public struct LocalWorkspaceHost: WorkspaceHost {
         self.trashDirectory = trashDirectory
         gitConfiguration = git
         self.snapshotExcludeFile = snapshotExcludeFile
+        agentConfiguration = agents
     }
 
     // MARK: - パスの変換

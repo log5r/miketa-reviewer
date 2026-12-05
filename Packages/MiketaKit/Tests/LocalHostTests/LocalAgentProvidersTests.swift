@@ -4,6 +4,7 @@ import Foundation
 import LocalHost
 import ProcessKit
 import Testing
+import WorkspaceKit
 
 /// ローカルのホストでのプロバイダの組み立てと、`claude` の検出（設計書 6.7、6.8。T59、T60）。
 /// 一時ディレクトリに置いた偽の `claude`（シェルスクリプト）を使う
@@ -167,5 +168,26 @@ struct LocalAgentProvidersTests {
         try "text".write(to: notExecutable, atomically: true, encoding: .utf8)
         #expect(await Self.provider(path: Self.searchPath(directory), override: notExecutable).detect().problem
             == .invalidOverride(.overrideNotRunnable(notExecutable)))
+    }
+
+    // MARK: ホストの口（T63）
+
+    /// エージェントの設定を渡したホストだけが Claude Code のプロバイダを返す。作業ディレクトリは正規化したルート
+    @Test func hostProvidesClaudeCode() async throws {
+        let directory = try FakeClaude().install()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let environment = ProcessEnvironment(["PATH": Self.searchPath(directory), "HOME": NSHomeDirectory()])
+        let host = try LocalWorkspaceHost(
+            folder: directory,
+            agents: LocalAgentConfiguration(shellEnvironment: ShellEnvironment(fixed: environment))
+        )
+        #expect(host.agentWorkingDirectory == host.rootURL)
+        let provider = try #require(host.agentProvider(.claudeCode))
+        #expect(provider.id == .claudeCode)
+        #expect(await provider.detect().isUsable)
+        #expect(host.agentProvider(.codex) == nil)
+
+        let withoutAgents = try LocalWorkspaceHost(folder: directory)
+        #expect(withoutAgents.agentProvider(.claudeCode) == nil)
     }
 }

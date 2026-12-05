@@ -73,7 +73,7 @@ public struct AgentSessionSummary: Sendable, Hashable {
 // MARK: - プロンプト
 
 /// 送る内容の 1 つ（ACP の ContentBlock の text と resource_link に当たる）
-public enum PromptContent: Sendable, Hashable {
+public enum PromptContent: Sendable, Hashable, Codable {
     /// 本文
     case text(String)
     /// ファイルやフォルダの参照（AG-05、FT-07、DF-16）
@@ -343,5 +343,37 @@ public struct AgentVersion: Sendable, Hashable, Comparable, CustomStringConverti
 
     public var description: String {
         components.map(String.init).joined(separator: ".")
+    }
+}
+
+// MARK: - 記録の形（設計書 6.5）
+
+extension FileReference: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case path, firstLine, lastLine, isDirectory
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let path = try container.decode(String.self, forKey: .path)
+        let isDirectory = try container.decodeIfPresent(Bool.self, forKey: .isDirectory) ?? false
+        let first = try container.decodeIfPresent(Int.self, forKey: .firstLine)
+        let last = try container.decodeIfPresent(Int.self, forKey: .lastLine)
+        // 行の範囲が正しくなければ、ファイル全体の参照として読む
+        var lines: ClosedRange<Int>?
+        if let first, let last, first >= 1, first <= last {
+            lines = first...last
+        }
+        self.init(path: path, lines: lines, isDirectory: isDirectory)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(path, forKey: .path)
+        try container.encodeIfPresent(lines?.lowerBound, forKey: .firstLine)
+        try container.encodeIfPresent(lines?.upperBound, forKey: .lastLine)
+        if isDirectory {
+            try container.encode(true, forKey: .isDirectory)
+        }
     }
 }

@@ -95,6 +95,11 @@ public final class RepositoryModel {
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.repository")
 
+    /// スナップショットの記録先（ターンの境界。設計 6.4）。信頼済みで、リポジトリを開けたときだけ持つ
+    public var snapshotStore: (any SnapshotStore)? {
+        client
+    }
+
     /// - Parameters:
     ///   - workspaceRoot: ワークスペースのルート（`WorkspaceSession.rootURL`）。パスの変換に使う
     ///   - opener: リポジトリを開く口（ワークスペースのホスト）
