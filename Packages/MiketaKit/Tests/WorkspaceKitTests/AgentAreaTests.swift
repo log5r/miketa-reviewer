@@ -201,6 +201,8 @@ final class AgentAreaTests {
     let documents = Documents()
     let notifier = Notifier()
     var trusted = true
+    /// 設定の既定の権限モード（T75）
+    var defaultMode: AgentModeID?
     /// 2026-12-03T01:02:03Z
     nonisolated static let date = Date(timeIntervalSince1970: 1_796_259_723)
 
@@ -224,6 +226,7 @@ final class AgentAreaTests {
                     notifier: notifier
                 )
             },
+            defaultMode: { [unowned self] in defaultMode },
             now: { Self.date }
         ))
     }
@@ -462,6 +465,23 @@ final class AgentAreaTests {
     // MARK: 復元と再開
 
     /// 保存した状態から戻すと、記録から会話を出す。CLI は起動しない。次の送信で保存した ID の再開を呼ぶ
+    /// 開始と再開は、そのときの設定の既定の権限モードで CLI を起動する（T75。AG-08、SET-06）
+    @Test func defaultModeIsReadAtEachStartAndResume() async throws {
+        let area = makeArea()
+        try await area.startNewSession(provider: .claudeCode)
+        defaultMode = "plan"
+        try await area.startNewSession(provider: .claudeCode)
+        #expect(provider.calls.withLock { $0.started.map(\.mode) } == [nil, "plan"])
+        await area.close()
+
+        let resumedArea = makeArea()
+        await resumedArea.restore(AgentAreaState(session: Self.reference))
+        defaultMode = "acceptEdits"
+        _ = try await resumedArea.send([.text("続き")])
+        #expect(provider.calls.withLock { $0.resumed.map(\.1.mode) } == ["acceptEdits"])
+        await resumedArea.close()
+    }
+
     @Test func restoreThenResumeWithTheSavedID() async throws {
         let recorder = try #require(store.recorder(for: Self.reference))
         recorder.append(TranscriptRecord(date: Self.date, entry: .turnStarted("turn-1", prompt: [.text("前の話")])))

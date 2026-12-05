@@ -45,6 +45,8 @@ final class WorkspaceWindowManager {
     private var closingSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// git の実行ファイルの設定の購読（T52）
     private var gitPathObservation: Task<Void, Never>?
+    /// `claude` の実行ファイルの設定の購読（T75）
+    private var claudePathObservation: Task<Void, Never>?
     /// エージェントのターンの終わりと権限要求を知らせる先（T74。アプリ全体で 1 つ）
     let attention: AgentAttentionCenter?
 
@@ -71,10 +73,36 @@ final class WorkspaceWindowManager {
         self.unsavedChangesPrompter = unsavedChangesPrompter
         self.presentWindow = presentWindow
         observeGitExecutablePath()
+        observeClaudeExecutablePath()
     }
 
     isolated deinit {
         gitPathObservation?.cancel()
+        claudePathObservation?.cancel()
+    }
+
+    /// `claude` の実行ファイルの設定（SET-06）が変わったら、すでに探した対話パネルを探し直す（T75。設計書 2.3）。
+    /// 動いているセッションはそのまま使い、次の開始と再開から新しいパスで起動する
+    private func observeClaudeExecutablePath() {
+        let settings = settings
+        claudePathObservation = Task { [weak self] in
+            var isFirst = true
+            for await _ in Observations({ settings.claudeExecutablePath }) {
+                guard let self else { return }
+                if isFirst {
+                    isFirst = false
+                    continue
+                }
+                self.claudeExecutableDidChange()
+            }
+        }
+    }
+
+    /// 探した対話パネルを探し直す（購読から。テストからも呼ぶ）
+    func claudeExecutableDidChange() {
+        for controller in windowControllers where controller.agentPanel.model.detection != .notStarted {
+            controller.agentPanel.model.detect()
+        }
     }
 
     /// git の実行ファイルの設定（SET-05）が変わったら、開いているワークスペースのリポジトリを開き直す（T52。設計書 2.3）。

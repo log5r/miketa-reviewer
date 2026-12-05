@@ -478,6 +478,48 @@ final class AgentPanelUITests: XCTestCase {
         return arguments[index + 1]
     }
 
+    /// 設定の「エージェント」のペインで送信キーを ⌘Return にすると、入力欄の Return は改行になり、⌘Return で送る
+    /// （T75。AG-04、SET-06。計画 3 の Q3）
+    @MainActor
+    func testSendKeySettingChangesTheReturnKey() throws {
+        let launch = try UITestLaunch(for: self)
+        launch.agentScenario = Self.scenario
+        let app = launch.makeApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)"]
+        app.launch()
+        let window = UITestLaunch.workspaceWindows(of: app).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        app.menuBars.menuBarItems["Agent"].click()
+        app.menuItems["New Session"].click()
+        let field = window.textViews.element(identifiedBy: Self.messageFieldIdentifier)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(window.buttons.element(identifiedBy: Self.sendButtonIdentifier).waitForEnabled(timeout: 10))
+
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.windows.matching(exactIdentifier: "settings-window").firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.toolbars.buttons["Agent"].click()
+        let sendKey = settings.popUpButtons.element(identifiedBy: "settings-agent-send-key")
+        XCTAssertTrue(sendKey.waitForExistence(timeout: 5))
+        sendKey.click()
+        settings.menuItems["Command-Return"].click()
+        app.typeKey("w", modifierFlags: .command)
+
+        window.click()
+        field.click()
+        field.typeText("First line")
+        field.typeKey(.return, modifierFlags: [])
+        field.typeText("Second line")
+        XCTAssertEqual(field.value as? String, "First line\nSecond line")
+        XCTAssertFalse(launch.receivedAgentLines.contains { $0["type"] as? String == "user" })
+
+        field.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(window.textViews.element(identifiedBy: Self.userRowIdentifier).waitForExistence(timeout: 10))
+        let message = try XCTUnwrap(launch.receivedAgentLines.first { $0["type"] as? String == "user" }?["message"] as? [String: Any])
+        let blocks = try XCTUnwrap(message["content"] as? [[String: Any]])
+        XCTAssertEqual(blocks.compactMap { $0["text"] as? String }, ["First line\nSecond line"])
+    }
+
     /// 新しいセッションを始めて本文を送る
     @MainActor
     private func startAndSend(_ text: String, launch: UITestLaunch) throws -> (XCUIApplication, XCUIElement) {

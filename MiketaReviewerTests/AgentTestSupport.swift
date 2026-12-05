@@ -76,6 +76,8 @@ enum AgentTestSupport {
         let detection: Mutex<AgentDetection>
         let sessions = Mutex<[FakeSession]>([])
         let detectCount = Mutex(0)
+        /// 開始と再開で受けた指定（T75。既定の権限モード）
+        let configs = Mutex<[AgentSessionConfig]>([])
         /// 始めたセッションの能力（T67）
         let sessionCapabilities = Mutex(AgentCapabilities())
         /// 探す前に呼ぶ（探している間の操作を試すために待たせる）
@@ -106,6 +108,7 @@ enum AgentTestSupport {
         func listSessions(cwd: URL) async throws -> [AgentSessionSummary] { external.withLock { $0 } }
 
         func startSession(_ config: AgentSessionConfig) async throws -> any AgentSession {
+            configs.withLock { $0.append(config) }
             let session = sessions.withLock { sessions in
                 let session = FakeSession(id: AgentSessionID("session-\(sessions.count + 1)"))
                 sessions.append(session)
@@ -117,6 +120,7 @@ enum AgentTestSupport {
         }
 
         func resumeSession(_ id: AgentSessionID, config: AgentSessionConfig) async throws -> any AgentSession {
+            configs.withLock { $0.append(config) }
             let session = FakeSession(id: id)
             sessions.withLock { $0.append(session) }
             return session

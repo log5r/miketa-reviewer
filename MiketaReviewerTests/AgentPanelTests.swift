@@ -224,7 +224,11 @@ final class AgentPanelTests {
 
     // MARK: - ウィンドウ
 
-    private func makeWindowController(provider: FakeProvider?, trust: WorkspaceTrustPolicy = .assumeTrusted) throws -> WorkspaceWindowController {
+    private func makeWindowController(
+        provider: FakeProvider?,
+        trust: WorkspaceTrustPolicy = .assumeTrusted,
+        prompter: any UnsavedChangesPrompting = UnsavedChangesAlert()
+    ) throws -> WorkspaceWindowController {
         let folder = try WorkspaceFolder(resolving: temporaryDirectory)
         let session = WorkspaceSession(rootURL: folder.url, host: try LocalWorkspaceHost(folder: folder.url))
         let storage = StateStorage(rootURL: temporaryDirectory.appending(path: "State", directoryHint: .isDirectory))
@@ -233,6 +237,7 @@ final class AgentPanelTests {
             stateKeeper: WorkspaceStateKeeper(storage: storage, workspaceID: folder.workspaceID),
             trustPolicy: trust,
             settings: EditorTestSupport.makeSettings(),
+            unsavedChangesPrompter: prompter,
             agentHosting: FakeHosting(provider: provider)
         )
         controllers.append(controller)
@@ -383,6 +388,49 @@ final class AgentPanelTests {
         #expect(controller.validateMenuItem(addItem))
         controller.addSelectionToAgent(nil)
         #expect(controller.agentPanel.inputView.string == "@a.swift#L2-3 ")
+    }
+
+    // MARK: - 設定（T75。SET-02、SET-06、AG-08、ED-08）
+
+    /// 開始は設定の既定の権限モードで CLI を起動する。送る前の保存を切ると、未保存の文書があれば送る前に尋ね、
+    /// キャンセルなら送らず、保存せずに送るなら保存しないで送る
+    @Test func agentSettingsReachTheSession() async throws {
+        defer { closeAll() }
+        try Data("let a = 1\n".utf8).write(to: temporaryDirectory.appending(path: "a.swift"))
+        let prompter = FakeUnsavedChangesPrompter()
+        let provider = FakeProvider()
+        let controller = try makeWindowController(provider: provider, prompter: prompter)
+        await controller.prepare()
+        let model = controller.agentPanel.model
+        await model.waitForDetection()
+        controller.settings.agentDefaultMode = .plan
+        controller.startNewAgentSession(nil)
+        await controller.agentCommandTask?.value
+        #expect(provider.configs.withLock { $0.map(\.mode) } == ["plan"])
+        let session = try #require(provider.lastSession)
+
+        _ = controller.window?.contentView
+        let document = controller.session.documents.open(WorkspacePath("a.swift")!, presentation: .pinned)
+        await controller.session.documents.waitForPendingLoads()
+        controller.editorTabs.applyModelChanges()
+        let documentController = try #require(controller.editorTabs.documentViewController(for: document))
+        documentController.view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        documentController.applyModelChanges()
+        let textView = try #require(controller.selectedEditorTextView)
+        textView.insertText("// x\n", replacementRange: NSRange(location: 0, length: 0))
+        #expect(!controller.session.documents.unsavedDocumentPaths.isEmpty)
+
+        controller.settings.autosavesBeforeAgentMessage = false
+        prompter.sendAnswers = [.cancel, .sendWithoutSaving]
+        #expect(await !model.send("Hello"))
+        #expect(prompter.events == [.sendWithUnsaved(["a.swift"])])
+        #expect(session.prompts.isEmpty)
+
+        #expect(await model.send("Hello"))
+        #expect(prompter.events.count == 2)
+        #expect(session.prompts.count == 1)
+        #expect(!controller.session.documents.unsavedDocumentPaths.isEmpty)
+        await controller.closeAgentArea()?.value
     }
 
     // MARK: - レビューコメント（T72。RV-02、M13、M14）

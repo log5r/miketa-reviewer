@@ -1,3 +1,4 @@
+import AgentKit
 import AppKit
 import DiffCore
 import Observation
@@ -30,6 +31,10 @@ final class AppSettings {
         static let confirmsDiscardingChanges = "GitConfirmsDiscard"
         static let lineStagingOrder = "GitLineStagingOrder"
         static let agentSendKey = "AgentSendKey"
+        static let autosavesBeforeAgentMessage = "AutosaveBeforeAgentMessage"
+        static let claudeExecutablePath = "AgentClaudeExecutablePath"
+        static let agentDefaultMode = "AgentDefaultPermissionMode"
+        static let notifiesAgentEvents = "AgentNotifications"
     }
 
     // MARK: - 一般（SET-02）
@@ -83,9 +88,14 @@ final class AppSettings {
         didSet { defaults.set(autosavesWhenInactive, forKey: Key.autosavesWhenInactive) }
     }
 
+    /// エージェントへ送る前に保存するか（T75。計画 3 の M7）。切ると、未保存の文書があれば送る前に尋ねる
+    var autosavesBeforeAgentMessage: Bool {
+        didSet { defaults.set(autosavesBeforeAgentMessage, forKey: Key.autosavesBeforeAgentMessage) }
+    }
+
     /// 自動保存の方針（`OpenDocuments.autosave(on:policy:)` に渡す）
     var autosavePolicy: AutosavePolicy {
-        AutosavePolicy(savesWhenInactive: autosavesWhenInactive)
+        AutosavePolicy(savesWhenInactive: autosavesWhenInactive, savesBeforeAgentMessage: autosavesBeforeAgentMessage)
     }
 
     // MARK: - 差分（SET-04。T52）
@@ -140,11 +150,37 @@ final class AppSettings {
         didSet { defaults.set(lineStagingOrder.storageValue, forKey: Key.lineStagingOrder) }
     }
 
-    // MARK: - エージェント（SET-06。T66。設定画面の項目は T75）
+    // MARK: - エージェント（SET-06。T66、T75）
 
     /// 対話パネルの入力欄で送るキー（AG-04）
     var agentSendKey: AgentSendKey {
         didSet { defaults.set(agentSendKey.rawValue, forKey: Key.agentSendKey) }
+    }
+
+    /// `claude` の実行ファイルの手動指定。nil なら探す（設計書 4.3）。ホストが開始と再開のたびに読む
+    var claudeExecutablePath: URL? {
+        didSet {
+            let sanitized = claudeExecutablePath.flatMap(Self.sanitizedExecutablePath)
+            guard sanitized == claudeExecutablePath else {
+                claudeExecutablePath = sanitized
+                return
+            }
+            if let claudeExecutablePath {
+                defaults.set(claudeExecutablePath.path(percentEncoded: false), forKey: Key.claudeExecutablePath)
+            } else {
+                defaults.removeObject(forKey: Key.claudeExecutablePath)
+            }
+        }
+    }
+
+    /// 新しいセッションと再開したセッションの最初の権限モード（AG-08。計画 3 の Q5）
+    var agentDefaultMode: AgentDefaultMode {
+        didSet { defaults.set(agentDefaultMode.rawValue, forKey: Key.agentDefaultMode) }
+    }
+
+    /// アプリが背面のとき、ターンの終わりと権限要求を通知するか（AG-11）
+    var notifiesAgentEvents: Bool {
+        didSet { defaults.set(notifiesAgentEvents, forKey: Key.notifiesAgentEvents) }
     }
 
     // MARK: - 既定値と範囲
@@ -160,6 +196,9 @@ final class AppSettings {
     static let defaultConfirmsDiscardingChanges = true
     static let defaultLineStagingOrder = IndexEdit.LineOrder.paired
     static let defaultAgentSendKey = AgentSendKey.return
+    static let defaultAutosavesBeforeAgentMessage = AutosavePolicy.default.savesBeforeAgentMessage
+    static let defaultAgentMode = AgentDefaultMode.default
+    static let defaultNotifiesAgentEvents = true
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -195,6 +234,16 @@ final class AppSettings {
             ?? Self.defaultLineStagingOrder
         agentSendKey = userDefaults.string(forKey: Key.agentSendKey).flatMap(AgentSendKey.init(rawValue:))
             ?? Self.defaultAgentSendKey
+        autosavesBeforeAgentMessage = (userDefaults.object(forKey: Key.autosavesBeforeAgentMessage) as? NSNumber)?.boolValue
+            ?? Self.defaultAutosavesBeforeAgentMessage
+        // git と同じく、見つからないときは保存したパスを消さずに探す
+        claudeExecutablePath = userDefaults.string(forKey: Key.claudeExecutablePath)
+            .flatMap { Self.sanitizedExecutablePath(URL(filePath: $0)) }
+        // 知らない値と、権限確認を省略するモードは既定にする（Q5）
+        agentDefaultMode = userDefaults.string(forKey: Key.agentDefaultMode).flatMap(AgentDefaultMode.init(rawValue:))
+            ?? Self.defaultAgentMode
+        notifiesAgentEvents = (userDefaults.object(forKey: Key.notifiesAgentEvents) as? NSNumber)?.boolValue
+            ?? Self.defaultNotifiesAgentEvents
     }
 
     /// 範囲外のタブ幅を範囲に収める
@@ -207,9 +256,14 @@ final class AppSettings {
         min(max(lines, diffContextLinesRange.lowerBound), diffContextLinesRange.upperBound)
     }
 
-    /// 使える git のパスか。絶対パスのファイルの URL で、何かが存在するときだけ（実行できるか、版は探すときに確かめる）。
-    /// 使えなければ nil
+    /// 使える git のパスか（`sanitizedExecutablePath(_:)`）
     static func sanitizedGitExecutablePath(_ url: URL) -> URL? {
+        sanitizedExecutablePath(url)
+    }
+
+    /// 使える実行ファイルのパスか。絶対パスのファイルの URL で、何かが存在するときだけ（実行できるか、版は探すときに確かめる）。
+    /// 使えなければ nil
+    static func sanitizedExecutablePath(_ url: URL) -> URL? {
         guard url.isFileURL else { return nil }
         let path = url.standardizedFileURL.path(percentEncoded: false)
         guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { return nil }
@@ -219,6 +273,20 @@ final class AppSettings {
     /// エディタが使う値の写し。`Observations` で変化を受け取るのに使う
     var editorSnapshot: EditorSettingsSnapshot {
         EditorSettingsSnapshot(font: editorFont, tabWidth: tabWidth, wrapsLines: wrapsLines)
+    }
+}
+
+/// 既定の権限モード（T75。AG-08、SET-06。計画 3 の Q5）。値は Claude Code のモードの ID。
+/// 権限確認を省略するモード（`auto`、`bypassPermissions`）は、警告なしで有効になるので入れない
+nonisolated enum AgentDefaultMode: String, Sendable, CaseIterable {
+    case `default`
+    case acceptEdits
+    case plan
+    case dontAsk
+
+    /// CLI に渡すモード
+    var modeID: AgentModeID {
+        AgentModeID(rawValue: rawValue)
     }
 }
 

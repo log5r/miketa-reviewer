@@ -53,6 +53,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     let sourceControlPrompter: any SourceControlPrompting
     /// ウィンドウのエージェントのセッションと会話（T63、T64）。ホストがエージェントを持たなければ nil
     let agentArea: AgentArea?
+    /// 送る前の未保存の確認（T75）。ウィンドウができる前にエージェントの領域へ渡すので、ウィンドウは後から入れる
+    let unsavedSendPrompt: UnsavedSendPrompt
     /// インスペクタの対話パネル（T64）
     let agentPanel: AgentPanelViewController
     /// エージェントの領域の状態の保存の購読（T64。`+Agent`）
@@ -115,8 +117,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         let notifier = AgentTurnNotifier(
             center: attention, workspaceID: stateKeeper.workspaceID.hexDigest, folderName: session.rootURL.lastPathComponent
         )
+        let unsavedSendPrompt = UnsavedSendPrompt(prompter: unsavedChangesPrompter)
+        self.unsavedSendPrompt = unsavedSendPrompt
         let agentArea = Self.makeAgentArea(
-            session: session, hosting: hosting, stateDirectory: stateKeeper.directoryURL, notifier: notifier
+            session: session, hosting: hosting, stateDirectory: stateKeeper.directoryURL, notifier: notifier,
+            settings: settings, unsavedSendPrompt: unsavedSendPrompt
         )
         self.agentArea = agentArea
         let agentPanel = AgentPanelViewController(
@@ -175,6 +180,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         window.identifier = Self.restorationIdentifier
         window.restorationClass = WorkspaceWindowRestoration.self
         super.init(window: window)
+        unsavedSendPrompt.window = window
         window.delegate = self
         toolbar.branchMenuDelegate = self
         Self.applyTitle(of: session.rootURL, to: window)

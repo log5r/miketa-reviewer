@@ -21,9 +21,18 @@ enum SettingsIdentifier {
     static let useDefaultGit = "settings-git-use-default"
     static let confirmDiscard = "settings-git-confirm-discard"
     static let lineStagingOrder = "settings-git-line-staging-order"
+    static let autosaveBeforeAgentMessage = "settings-autosave-before-agent-message"
+    static let claudeStatus = "settings-agent-claude-status"
+    static let chooseClaude = "settings-agent-claude-choose"
+    static let useDefaultClaude = "settings-agent-claude-use-default"
+    static let shellEnvironment = "settings-agent-shell-environment"
+    static let reloadShellEnvironment = "settings-agent-reload-shell-environment"
+    static let defaultMode = "settings-agent-default-mode"
+    static let sendKey = "settings-agent-send-key"
+    static let agentNotifications = "settings-agent-notifications"
 }
 
-/// 「一般」のペイン（SET-02）: 外観、自動保存（ED-08。計画 8.3 の G42 の暫定で「非アクティブになったとき」の 1 項目）
+/// 「一般」のペイン（SET-02）: 外観、自動保存（ED-08。「非アクティブになったとき」と「エージェントへ送る前」（T75。計画 3 の M7））
 struct GeneralSettingsView: View {
     @Bindable var settings: AppSettings
 
@@ -43,6 +52,10 @@ struct GeneralSettingsView: View {
                     Toggle(SettingsStrings.autosaveWhenInactive, isOn: $settings.autosavesWhenInactive)
                         .accessibilityIdentifier(SettingsIdentifier.autosaveWhenInactive)
                     SettingsExplanation(text: SettingsStrings.autosaveExplanation)
+                    Toggle(SettingsStrings.autosaveBeforeAgentMessage, isOn: $settings.autosavesBeforeAgentMessage)
+                        .accessibilityIdentifier(SettingsIdentifier.autosaveBeforeAgentMessage)
+                        .padding(.top, 6)
+                    SettingsExplanation(text: SettingsStrings.autosaveBeforeAgentMessageExplanation)
                 }
             }
             .padding(.top, 8)
@@ -306,5 +319,149 @@ private struct SettingsExplanation: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 320, alignment: .leading)
+    }
+}
+
+/// 「エージェント」のペイン（SET-06。T75）: Claude Code の実行ファイル、シェル環境、既定の権限モード、送信キー、通知。
+/// 既定のプロバイダはフェーズ 4（Codex）で足す
+struct AgentSettingsView: View {
+    @Bindable var settings: AppSettings
+    let status: AgentExecutableStatus
+    /// 「選択…」。`claude` の実行ファイルを選ぶパネルを出す
+    let chooseClaude: () -> Void
+
+    var body: some View {
+        Form {
+            LabeledContent(SettingsStrings.claudeExecutableLabel) {
+                VStack(alignment: .leading, spacing: 6) {
+                    AgentDetectionText(state: status.state)
+                    HStack(spacing: 8) {
+                        Button(SettingsStrings.chooseGit, action: chooseClaude)
+                            .accessibilityIdentifier(SettingsIdentifier.chooseClaude)
+                        Button(SettingsStrings.useDefaultGit) {
+                            settings.claudeExecutablePath = nil
+                        }
+                        .disabled(settings.claudeExecutablePath == nil)
+                        .accessibilityIdentifier(SettingsIdentifier.useDefaultClaude)
+                    }
+                    SettingsExplanation(text: SettingsStrings.claudeExecutableExplanation)
+                }
+            }
+            .onAppear { status.refresh() }
+
+            LabeledContent(SettingsStrings.shellEnvironmentLabel) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let environment = status.environment {
+                        Text(AgentSettingsPresentation.environmentText(environment))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: 320, alignment: .leading)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier(SettingsIdentifier.shellEnvironment)
+                    }
+                    HStack(spacing: 8) {
+                        Button(SettingsStrings.reloadShellEnvironment) {
+                            status.reloadEnvironment()
+                        }
+                        .disabled(status.isReloadingEnvironment || status.state == .unavailable)
+                        .accessibilityIdentifier(SettingsIdentifier.reloadShellEnvironment)
+                        if status.isReloadingEnvironment {
+                            ProgressView().controlSize(.small)
+                                .accessibilityLabel(SettingsStrings.reloadingShellEnvironment)
+                        }
+                    }
+                    SettingsExplanation(text: SettingsStrings.shellEnvironmentExplanation)
+                }
+            }
+            .padding(.top, 8)
+
+            LabeledContent(SettingsStrings.defaultModeLabel) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker(SettingsStrings.defaultModeLabel, selection: $settings.agentDefaultMode) {
+                        ForEach(AgentDefaultMode.allCases, id: \.self) { mode in
+                            Text(AgentSettingsPresentation.modeTitle(mode)).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier(SettingsIdentifier.defaultMode)
+                    SettingsExplanation(text: SettingsStrings.defaultModeExplanation)
+                }
+            }
+            .padding(.top, 8)
+
+            LabeledContent(SettingsStrings.sendKeyLabel) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker(SettingsStrings.sendKeyLabel, selection: $settings.agentSendKey) {
+                        ForEach(AgentSendKey.allCases, id: \.self) { key in
+                            Text(AgentSettingsPresentation.sendKeyTitle(key)).tag(key)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier(SettingsIdentifier.sendKey)
+                    SettingsExplanation(text: AgentSettingsPresentation.sendKeyExplanation(settings.agentSendKey))
+                }
+            }
+            .padding(.top, 8)
+
+            LabeledContent(SettingsStrings.notificationsLabel) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(SettingsStrings.notifyAgentEvents, isOn: $settings.notifiesAgentEvents)
+                        .accessibilityIdentifier(SettingsIdentifier.agentNotifications)
+                    SettingsExplanation(text: SettingsStrings.notificationsExplanation)
+                }
+            }
+            .padding(.top, 8)
+        }
+        .formStyle(.columns)
+    }
+}
+
+/// 解決した `claude` のパス、版、使えない理由。選択でき、読み上げは 1 つの要素にする
+private struct AgentDetectionText: View {
+    let state: AgentExecutableStatus.State
+
+    var body: some View {
+        Group {
+            switch state {
+            case .locating:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(SettingsStrings.locatingClaude)
+                        .foregroundStyle(.secondary)
+                }
+            case .unavailable:
+                Text(AgentStrings.unavailableMessage)
+                    .foregroundStyle(.secondary)
+            case .detected(let detection):
+                let text = AgentSettingsPresentation.text(for: detection)
+                VStack(alignment: .leading, spacing: 2) {
+                    if let path = text.path {
+                        Text(path)
+                    }
+                    if let version = text.version {
+                        Text(version)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let message = text.problem ?? text.warning {
+                        Label {
+                            Text(message)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.yellow)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: 320, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(SettingsIdentifier.claudeStatus)
     }
 }

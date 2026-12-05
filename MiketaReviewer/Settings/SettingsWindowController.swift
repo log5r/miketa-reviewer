@@ -1,3 +1,4 @@
+import AgentKit
 import AppKit
 import SwiftUI
 
@@ -24,17 +25,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let settings: AppSettings
     /// 解決した git（「Git」のペイン。T52）
     let gitStatus: GitExecutableStatus
+    /// 解決した `claude` とシェル環境（「エージェント」のペイン。T75）
+    let agentStatus: AgentExecutableStatus
     let tabViewController: SettingsTabViewController
     private let userDefaults: UserDefaults
     /// 解決した git の表示が変わったら、「Git」のペインの高さに合わせ直す
     private var gitStatusObservation: Task<Void, Never>?
+    /// 「エージェント」のペインの表示が変わったら、高さに合わせ直す
+    private var agentStatusObservation: Task<Void, Never>?
 
     /// - Parameters:
     ///   - gitStatus: 「Git」のペインに出す、解決した git（T52）
+    ///   - agentStatus: 「エージェント」のペインに出す、解決した `claude` とシェル環境（T75）。nil なら「使えない」を出す
     ///   - animatesResize: ペインの切り替えで大きさをアニメーションで変えるか（ユニットテストでは偽）
-    init(settings: AppSettings, userDefaults: UserDefaults, gitStatus: GitExecutableStatus, animatesResize: Bool = true) {
+    init(
+        settings: AppSettings,
+        userDefaults: UserDefaults,
+        gitStatus: GitExecutableStatus,
+        agentStatus: AgentExecutableStatus? = nil,
+        animatesResize: Bool = true
+    ) {
         self.settings = settings
         self.gitStatus = gitStatus
+        self.agentStatus = agentStatus ?? AgentExecutableStatus(settings: settings, detect: nil, shellEnvironment: nil)
         self.userDefaults = userDefaults
         tabViewController = SettingsTabViewController()
         tabViewController.tabStyle = .toolbar
@@ -56,7 +69,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             settings: settings,
             chooseFont: { [weak self] in self?.chooseFont(nil) },
             gitStatus: gitStatus,
-            chooseGit: { [weak self] in self?.chooseGitExecutable(nil) }
+            chooseGit: { [weak self] in self?.chooseGitExecutable(nil) },
+            agentStatus: self.agentStatus,
+            chooseClaude: { [weak self] in self?.chooseClaudeExecutable(nil) }
         )
         for pane in SettingsPane.allCases {
             let item = NSTabViewItem(viewController: SettingsPaneHostingController(pane: pane, context: context))
@@ -74,6 +89,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         tabViewController.fitWindowToSelectedPane(animated: false)
         observeGitStatus()
+        observeAgentStatus()
         if let descriptor = userDefaults.string(forKey: DefaultsKey.windowFrame) {
             window.setFrame(from: descriptor)
             tabViewController.fitWindowToSelectedPane(animated: false)
@@ -132,6 +148,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     isolated deinit {
         gitStatusObservation?.cancel()
+        agentStatusObservation?.cancel()
     }
 
     /// 理由の文は行数が変わるので、表示が変わるたびに「Git」のペインを選んでいればウィンドウの高さを合わせ直す
@@ -179,6 +196,43 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         } else if case .found(let path, _) = located {
             panel.directoryURL = URL(filePath: path).deletingLastPathComponent()
         }
+        return panel
+    }
+
+    // MARK: - claude の実行ファイル（SET-06。T75。設計書 2.3）
+
+    /// 理由の文と取得中の表示で高さが変わるので、「エージェント」のペインを選んでいればウィンドウの高さを合わせ直す
+    private func observeAgentStatus() {
+        let agentStatus = agentStatus
+        agentStatusObservation = Task { [weak self] in
+            for await _ in Observations({ (agentStatus.state, agentStatus.environment, agentStatus.isReloadingEnvironment) }) {
+                guard let self else { return }
+                if self.tabViewController.selectedPane == .agent {
+                    self.tabViewController.fitWindowToSelectedPane(animated: true)
+                }
+            }
+        }
+    }
+
+    /// 「選択…」。`claude` を選ぶパネルをシートで出し、選んだパスを設定に入れる
+    @objc func chooseClaudeExecutable(_ sender: Any?) {
+        guard let window else { return }
+        let panel = Self.makeClaudePanel(current: settings.claudeExecutablePath, located: agentStatus.state)
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.settings.claudeExecutablePath = url
+        }
+    }
+
+    /// `claude` を選ぶパネル。git と同じ体裁で、最初のディレクトリは今の手動指定か解決した `claude` のディレクトリ
+    static func makeClaudePanel(current: URL?, located: AgentExecutableStatus.State) -> NSOpenPanel {
+        let resolved: GitExecutableStatus.State = if case .detected(let detection) = located, let url = detection.executable {
+            .found(path: url.path(percentEncoded: false), version: "")
+        } else {
+            .locating
+        }
+        let panel = makeGitPanel(current: current, located: resolved)
+        panel.message = SettingsStrings.chooseClaudePanelMessage
         return panel
     }
 
