@@ -10,17 +10,24 @@ enum ChatRowLayout {
     /// 利用者の発言の背景の内側の余白
     static let bubblePadding: CGFloat = 8
     static let bubbleCornerRadius: CGFloat = 8
+    /// 折りたためる行の、開閉の三角の幅（本文はその右から）
+    static let disclosureWidth: CGFloat = 16
+
+    /// 本文の左の余白（行の左右の余白の内側）
+    static func textLeading(_ content: ChatRowContent) -> CGFloat {
+        (content.style == .user ? bubblePadding : 0) + (content.disclosure != nil ? disclosureWidth : 0)
+    }
 
     /// 本文の幅
-    static func textWidth(rowWidth: CGFloat, style: ChatRowContent.Style) -> CGFloat {
-        let padding = style == .user ? bubblePadding * 2 : 0
-        return max(rowWidth - horizontalInset * 2 - padding, 20)
+    static func textWidth(rowWidth: CGFloat, content: ChatRowContent) -> CGFloat {
+        let trailing = content.style == .user ? bubblePadding : 0
+        return max(rowWidth - horizontalInset * 2 - textLeading(content) - trailing, 20)
     }
 
     /// 行の高さ
-    static func height(of text: NSAttributedString, style: ChatRowContent.Style, rowWidth: CGFloat) -> CGFloat {
-        let padding = style == .user ? bubblePadding * 2 : 0
-        return ceil(textHeight(text, width: textWidth(rowWidth: rowWidth, style: style))) + padding + verticalInset * 2
+    static func height(of content: ChatRowContent, rowWidth: CGFloat) -> CGFloat {
+        let padding = content.style == .user ? bubblePadding * 2 : 0
+        return ceil(textHeight(content.text, width: textWidth(rowWidth: rowWidth, content: content))) + padding + verticalInset * 2
     }
 
     private static let storage = NSTextStorage()
@@ -89,16 +96,29 @@ final class ChatRowCellView: NSTableCellView {
         }
     }
 
+    static let disclosureAccessibilityIdentifier = "agent-row-disclosure"
+
     let bodyView = ChatTextView()
+    /// 折りたためる行の開閉の三角（標準の開閉ボタン）。押すと `onToggleDisclosure` を呼ぶ
+    let disclosureButton = NSButton(title: "", target: nil, action: nil)
     private let bubble = NSView()
-    private(set) var style: ChatRowContent.Style = .agent
+    private(set) var content = ChatRowContent(style: .agent, text: NSAttributedString())
+    var style: ChatRowContent.Style { content.style }
+    var onToggleDisclosure: (@MainActor () -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         identifier = Self.identifier
         bubble.wantsLayer = true
         bubble.layer?.cornerRadius = ChatRowLayout.bubbleCornerRadius
+        disclosureButton.bezelStyle = .disclosure
+        disclosureButton.setButtonType(.pushOnPushOff)
+        disclosureButton.imagePosition = .imageOnly
+        disclosureButton.target = self
+        disclosureButton.action = #selector(toggleDisclosure(_:))
+        disclosureButton.setAccessibilityIdentifier(Self.disclosureAccessibilityIdentifier)
         addSubview(bubble)
+        addSubview(disclosureButton)
         addSubview(bodyView)
     }
 
@@ -108,8 +128,11 @@ final class ChatRowCellView: NSTableCellView {
     }
 
     func configure(_ content: ChatRowContent) {
-        style = content.style
+        self.content = content
         bubble.isHidden = content.style != .user
+        disclosureButton.isHidden = content.disclosure == nil
+        disclosureButton.state = content.disclosure == .expanded ? .on : .off
+        disclosureButton.setAccessibilityLabel(content.disclosure == .expanded ? AgentStrings.hideDetails : AgentStrings.showDetails)
         bodyView.setText(content.text)
         bodyView.setAccessibilityIdentifier(Self.accessibilityIdentifier(content.style))
         if content.style == .user {
@@ -118,6 +141,10 @@ final class ChatRowCellView: NSTableCellView {
             bodyView.setAccessibilityLabel(nil)
         }
         needsLayout = true
+    }
+
+    @objc private func toggleDisclosure(_ sender: Any?) {
+        onToggleDisclosure?()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -139,7 +166,15 @@ final class ChatRowCellView: NSTableCellView {
             }
             bodyView.frame = outer.insetBy(dx: ChatRowLayout.bubblePadding, dy: ChatRowLayout.bubblePadding)
         } else {
-            bodyView.frame = outer
+            let leading = ChatRowLayout.textLeading(content)
+            bodyView.frame = NSRect(x: outer.minX + leading, y: outer.minY, width: max(outer.width - leading, 0), height: outer.height)
+        }
+        if !disclosureButton.isHidden {
+            // 三角は本文の 1 行目の中ほどに置く
+            let size = disclosureButton.intrinsicContentSize
+            let lineHeight = ChatRowPresentation.secondaryFont.boundingRectForFont.height
+            let y = isFlipped ? outer.minY + (lineHeight - size.height) / 2 : outer.maxY - (lineHeight + size.height) / 2
+            disclosureButton.frame = NSRect(x: outer.minX, y: y, width: size.width, height: size.height)
         }
     }
 }

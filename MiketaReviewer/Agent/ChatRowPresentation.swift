@@ -4,8 +4,9 @@ import WorkspaceKit
 
 /// 対話パネルの 1 行の中身（設計書 2.3 の「エージェントの対話パネル」。AG-02）。
 ///
-/// 会話の項目から、行の体裁と本文を作る。純粋な関数で、ビューに依存しない。ツール呼び出し、思考、計画（T65）、
-/// 権限要求（T67）、ターンの要約（T70）は、それぞれのタスクで仕上げるまで、1 行の控えめな文で出す。
+/// 会話の項目から、行の体裁と本文を作る。純粋な関数で、ビューに依存しない。思考とツール呼び出しは折りたためる行にし
+/// （既定は畳む。T65）、計画は状態の印つきの一覧にする。権限要求（T67）とターンの要約（T70）は、それぞれのタスクで
+/// 仕上げるまで、1 行の控えめな文で出す。
 struct ChatRowContent {
     enum Style: Hashable {
         /// 利用者の発言。背景を付ける
@@ -18,28 +19,45 @@ struct ChatRowContent {
         case notice
     }
 
+    /// 折りたたみ（T65）
+    enum Disclosure: Hashable {
+        case collapsed
+        case expanded
+    }
+
     var style: Style
     var text: NSAttributedString
     /// 塗るコードブロック（エージェントの応答だけ）
     var codeBlocks: [ChatMarkdown.CodeBlock] = []
+    /// 折りたためる行なら、その状態。折りたためない行は nil
+    var disclosure: Disclosure?
 }
 
 enum ChatRowPresentation {
-    static func content(for content: ConversationItem.Content) -> ChatRowContent {
+    /// 詳細に出すツールの出力と編集の長さの上限（文字数）。超えた分は省く
+    static let detailLimit = 4000
+    /// 要約に出すコマンドの長さの上限
+    static let summaryLimit = 80
+
+    static var secondaryFont: NSFont { .systemFont(ofSize: NSFont.smallSystemFontSize) }
+    static var detailFont: NSFont { .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular) }
+
+    /// - Parameters:
+    ///   - isExpanded: 折りたためる行（思考、ツール呼び出し）を開いているか
+    ///   - links: ファイルの参照をリンクにする（T65）。nil ならリンクにしない
+    static func content(for content: ConversationItem.Content, isExpanded: Bool = false, links: ChatFileLinks? = nil) -> ChatRowContent {
         switch content {
         case .userMessage(_, let prompt):
             return ChatRowContent(style: .user, text: plain(userText(prompt), font: ChatMarkdown.bodyFont, color: .textColor))
         case .agentMessage(let text, _):
-            let rendered = ChatMarkdown.render(text)
+            let rendered = ChatMarkdown.render(text, links: links)
             return ChatRowContent(style: .agent, text: rendered.text, codeBlocks: rendered.codeBlocks)
         case .thought(let text, _):
-            let font = NSFontManager.shared.convert(ChatMarkdown.bodyFont, toHaveTrait: .italicFontMask)
-            return ChatRowContent(style: .secondary, text: plain(text, font: font, color: .secondaryLabelColor))
+            return thought(text, isExpanded: isExpanded)
         case .toolCall(let call):
-            return secondary(AgentStrings.toolCall(name: call.name, title: call.title))
+            return toolCall(call, isExpanded: isExpanded, links: links)
         case .plan(let plan):
-            let lines = plan.entries.map { entry in "\(planMarker(entry.status)) \(entry.content)" }
-            return secondary(lines.joined(separator: "\n"))
+            return ChatRowContent(style: .secondary, text: planText(plan))
         case .permissionRequest(let request, _):
             return secondary(AgentStrings.permissionRequested(title: request.toolCall.title))
         case .turnSummary(let summary):
@@ -85,16 +103,184 @@ enum ChatRowPresentation {
         }
     }
 
-    private static func planMarker(_ status: AgentPlan.Status) -> String {
-        switch status {
-        case .pending: "○"
-        case .inProgress: "◐"
-        case .completed: "●"
+    // MARK: - 思考
+
+    /// 思考。畳んでいれば題だけ、開いていれば題と本文（斜体）
+    static func thought(_ text: String, isExpanded: Bool) -> ChatRowContent {
+        let output = NSMutableAttributedString(attributedString: plain(AgentStrings.thought, font: secondaryFont, color: .secondaryLabelColor))
+        if isExpanded {
+            let font = NSFontManager.shared.convert(secondaryFont, toHaveTrait: .italicFontMask)
+            output.append(plain("\n" + text.trimmingCharacters(in: .whitespacesAndNewlines), font: font, color: .secondaryLabelColor))
+        }
+        return ChatRowContent(style: .secondary, text: output, disclosure: isExpanded ? .expanded : .collapsed)
+    }
+
+    // MARK: - ツール呼び出し
+
+    /// ツール呼び出しの要約の対象（パス、コマンド、検索の語など）。ワークスペースの中のパスは相対パスにする
+    static func toolSubject(_ call: ToolCall, links: ChatFileLinks?) -> String {
+        switch call.kind {
+        case .read, .edit, .delete, .move:
+            if let path = links?.resolver.workspacePath(for: call.title) {
+                return path.description
+            }
+            return call.title
+        case .execute:
+            let firstLine = call.title.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            let isShortened = firstLine.count > summaryLimit || firstLine.count < call.title.count
+            return isShortened ? String(firstLine.prefix(summaryLimit)) + "…" : firstLine
+        default:
+            return call.title
         }
     }
 
+    /// ツール呼び出しの要約の文。状態が進行中なら「…」を、失敗なら「失敗」を添える
+    static func toolSummary(_ call: ToolCall, links: ChatFileLinks?) -> String {
+        let summary = AgentStrings.toolSummary(call.kind, name: call.name, subject: toolSubject(call, links: links))
+        switch call.status {
+        case .pending, .inProgress: return summary + "…"
+        case .completed: return summary
+        case .failed: return summary + " — " + AgentStrings.toolFailed
+        }
+    }
+
+    /// ツール呼び出しの行。要約の 1 行と、開いたときの詳細（場所、コマンド、編集、出力）。
+    /// 要約の中のパスは、場所の最初の参照へのリンクにする
+    static func toolCall(_ call: ToolCall, isExpanded: Bool, links: ChatFileLinks?) -> ChatRowContent {
+        let summary = toolSummary(call, links: links)
+        let output = NSMutableAttributedString(attributedString: plain(summary, font: secondaryFont, color: .secondaryLabelColor))
+        if call.status == .failed, let range = summary.range(of: AgentStrings.toolFailed, options: .backwards) {
+            output.addAttribute(.foregroundColor, value: NSColor.systemRed, range: NSRange(range, in: summary))
+        }
+        let references = call.locations.compactMap { location -> (FileLocation, URL)? in
+            guard let reference = links?.resolver.location(path: location.path, line: location.line),
+                  let url = links?.linkURL(for: reference) else { return nil }
+            return (reference, url)
+        }
+        if let (reference, url) = references.first, let range = summary.range(of: reference.path.description) {
+            output.addAttribute(.link, value: url, range: NSRange(range, in: summary))
+        }
+        let details = toolDetails(call, references: references, links: links)
+        guard details.length > 0 else {
+            return ChatRowContent(style: .secondary, text: output)
+        }
+        if isExpanded {
+            output.append(NSAttributedString(string: "\n", attributes: [.font: secondaryFont]))
+            output.append(details)
+        }
+        return ChatRowContent(style: .secondary, text: output, disclosure: isExpanded ? .expanded : .collapsed)
+    }
+
+    /// 開いたときの詳細。なければ空
+    static func toolDetails(_ call: ToolCall, references: [(FileLocation, URL)], links: ChatFileLinks?) -> NSAttributedString {
+        var sections: [NSAttributedString] = []
+        // 場所が 2 つ以上あるか、要約がパスでない（検索の範囲など）ときは、場所を並べる
+        let summaryIsPath = [.read, .edit, .delete, .move].contains(call.kind)
+        if references.count > 1 || (!summaryIsPath && !references.isEmpty) {
+            let list = NSMutableAttributedString()
+            for (index, (reference, url)) in references.enumerated() {
+                if index > 0 { list.append(detail("\n")) }
+                let label = reference.line.map { "\(reference.path):\($0)" } ?? reference.path.description
+                let item = NSMutableAttributedString(attributedString: detail(label))
+                item.addAttribute(.link, value: url, range: NSRange(location: 0, length: item.length))
+                list.append(item)
+            }
+            sections.append(list)
+        }
+        if call.kind == .execute, toolSubject(call, links: links) != call.title {
+            sections.append(detail(truncated(call.title)))
+        }
+        for content in call.content {
+            switch content {
+            case .text(let text):
+                let trimmed = text.trimmingCharacters(in: .newlines)
+                if !trimmed.isEmpty {
+                    sections.append(detail(truncated(trimmed)))
+                }
+            case .edit(.replace(_, let oldString, let newString, _)):
+                let edit = NSMutableAttributedString()
+                edit.append(detail(prefixed(oldString, with: "− "), color: .systemRed))
+                edit.append(detail("\n"))
+                edit.append(detail(prefixed(newString, with: "+ "), color: .systemGreen))
+                sections.append(edit)
+            case .edit(.write(_, let content)):
+                sections.append(detail(prefixed(content, with: "+ "), color: .systemGreen))
+            }
+        }
+        let output = NSMutableAttributedString()
+        for (index, section) in sections.enumerated() {
+            if index > 0 { output.append(detail("\n")) }
+            output.append(section)
+        }
+        return output
+    }
+
+    /// 長い文字列を上限（文字数）で切り、省いたことを添える
+    static func truncated(_ text: String) -> String {
+        guard text.utf16.count > detailLimit, text.count > detailLimit else { return text }
+        return String(text.prefix(detailLimit)) + "\n" + AgentStrings.truncated
+    }
+
+    /// 行ごとに印を付ける（編集の差分の − と +）
+    private static func prefixed(_ text: String, with marker: String) -> String {
+        truncated(text).split(separator: "\n", omittingEmptySubsequences: false).map { marker + $0 }.joined(separator: "\n")
+    }
+
+    private static func detail(_ text: String, color: NSColor = .secondaryLabelColor) -> NSAttributedString {
+        plain(text, font: detailFont, color: color)
+    }
+
+    // MARK: - 計画
+
+    /// 計画の一覧。題と、状態の印（SF Symbols）つきの項目。進行中は太字、済んだものは淡くする
+    static func planText(_ plan: AgentPlan) -> NSAttributedString {
+        let output = NSMutableAttributedString(string: AgentStrings.plan, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        let style = NSMutableParagraphStyle()
+        style.headIndent = 18
+        style.tabStops = [NSTextTab(textAlignment: .left, location: 18)]
+        for entry in plan.entries {
+            let font: NSFont = entry.status == .inProgress
+                ? .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+                : secondaryFont
+            let color: NSColor = entry.status == .completed ? .tertiaryLabelColor : .labelColor
+            let line = NSMutableAttributedString(string: "\n", attributes: [.font: font])
+            line.append(planMarker(entry.status, font: font))
+            line.append(NSAttributedString(string: "\t" + entry.content, attributes: [.font: font, .foregroundColor: color]))
+            line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
+            output.append(line)
+        }
+        return output
+    }
+
+    /// 計画の項目の状態の印。読み上げでは状態の名前になる
+    static func planMarker(_ status: AgentPlan.Status, font: NSFont) -> NSAttributedString {
+        let symbol = switch status {
+        case .pending: "circle"
+        case .inProgress: "circle.lefthalf.filled"
+        case .completed: "checkmark.circle.fill"
+        }
+        let configuration = NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular)
+        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: AgentStrings.planStatus(status))?
+            .withSymbolConfiguration(configuration)
+        else {
+            return NSAttributedString(string: AgentStrings.planStatus(status), attributes: [.font: font])
+        }
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        // 文字の中心に揃える
+        let y = (font.capHeight - image.size.height) / 2
+        attachment.bounds = NSRect(x: 0, y: y, width: image.size.width, height: image.size.height)
+        let marker = NSMutableAttributedString(attachment: attachment)
+        marker.addAttributes([.font: font, .foregroundColor: status == .completed ? NSColor.systemGreen : NSColor.secondaryLabelColor],
+                             range: NSRange(location: 0, length: marker.length))
+        return marker
+    }
+
     private static func secondary(_ text: String) -> ChatRowContent {
-        ChatRowContent(style: .secondary, text: plain(text, font: .systemFont(ofSize: NSFont.smallSystemFontSize), color: .secondaryLabelColor))
+        ChatRowContent(style: .secondary, text: plain(text, font: secondaryFont, color: .secondaryLabelColor))
     }
 
     private static func plain(_ text: String, font: NSFont, color: NSColor) -> NSAttributedString {

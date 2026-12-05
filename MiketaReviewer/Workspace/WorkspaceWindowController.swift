@@ -101,7 +101,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         let hosting = agentHosting ?? (session.host as? any AgentHosting)
         let agentArea = Self.makeAgentArea(session: session, hosting: hosting, stateDirectory: stateKeeper.directoryURL)
         self.agentArea = agentArea
-        let agentPanel = AgentPanelViewController(model: Self.makeAgentPanelModel(session: session, area: agentArea, hosting: hosting))
+        let agentPanel = AgentPanelViewController(
+            model: Self.makeAgentPanelModel(session: session, area: agentArea, hosting: hosting),
+            links: ChatFileLinks(rootURL: session.rootURL)
+        )
+        // 会話のファイルの参照は、プレビュータブで開いてその行へ移る（T65。ツリーのクリックと同じ開き方）
+        agentPanel.onOpenLocation = { [weak session] location in
+            session?.requestOpen(FileOpenRequest(
+                path: location.path, presentation: .preview, movesFocusToEditor: true,
+                line: location.line, column: location.column
+            ))
+        }
         self.agentPanel = agentPanel
         splitViewController = WorkspaceSplitViewController(
             navigator: NavigatorViewController(

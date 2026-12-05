@@ -184,6 +184,17 @@
         }
       }
     },
+    "(truncated)" : {
+      "comment" : "Shown at the end of a long tool output in the agent conversation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（以下省略）"
+          }
+        }
+      }
+    },
     ", No Newline at End" : {
       "comment" : "Appended to the VoiceOver label of a diff line that has no line break at the end of the file. Starts with a comma",
       "localizations" : {
@@ -569,6 +580,17 @@
         }
       }
     },
+    "Changed the mode (%@)" : {
+      "comment" : "A tool call in the agent conversation that changes the mode. The argument is the tool name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モードを変更（%@）"
+          }
+        }
+      }
+    },
     "Changes from HEAD" : {
       "comment" : "Title of the popover that shows the diff of a change marker in the editor gutter",
       "localizations" : {
@@ -811,6 +833,17 @@
         }
       }
     },
+    "Completed" : {
+      "comment" : "Accessibility description of a completed plan item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完了"
+          }
+        }
+      }
+    },
     "Conflict" : {
       "comment" : "Git status of a file with a merge conflict, read by VoiceOver in the file tree",
       "localizations" : {
@@ -976,6 +1009,17 @@
         }
       }
     },
+    "Deleted %@" : {
+      "comment" : "A tool call in the agent conversation. The argument is a file path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を削除"
+          }
+        }
+      }
+    },
     "Description" : {
       "comment" : "Placeholder of the commit message body in the Changes navigator",
       "localizations" : {
@@ -1038,6 +1082,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更内容の破棄:"
+          }
+        }
+      }
+    },
+    "Edited %@" : {
+      "comment" : "A tool call in the agent conversation. The argument is a file path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を編集"
           }
         }
       }
@@ -1115,6 +1170,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上へ展開"
+          }
+        }
+      }
+    },
+    "Failed" : {
+      "comment" : "Appended to a tool call in the agent conversation when it failed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "失敗"
+          }
+        }
+      }
+    },
+    "Fetched %@" : {
+      "comment" : "A tool call in the agent conversation. The argument is a URL or a search query",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を取得"
           }
         }
       }
@@ -1383,6 +1460,17 @@
         }
       }
     },
+    "Hide Details" : {
+      "comment" : "Accessibility label of the disclosure button of an expanded row in the agent conversation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詳細を隠す"
+          }
+        }
+      }
+    },
     "Highlight changes by:" : {
       "comment" : "Label of the inline diff granularity pop-up button in Settings",
       "localizations" : {
@@ -1445,6 +1533,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無視"
+          }
+        }
+      }
+    },
+    "In Progress" : {
+      "comment" : "Accessibility description of a plan item in progress",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "進行中"
           }
         }
       }
@@ -1724,6 +1823,17 @@
         }
       }
     },
+    "Moved %@" : {
+      "comment" : "A tool call in the agent conversation. The argument is a file path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を移動"
+          }
+        }
+      }
+    },
     "New Session" : {
       "comment" : "Agent menu item and button that start a new agent session",
       "localizations" : {
@@ -1884,6 +1994,17 @@
         }
       }
     },
+    "Pending" : {
+      "comment" : "Accessibility description of a plan item that hasn't started",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未着手"
+          }
+        }
+      }
+    },
     "Permission requested: %@" : {
       "comment" : "A permission request in the agent conversation. The argument is a short description of the tool call",
       "localizations" : {
@@ -1891,6 +2012,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "許可を求めています: %@"
+          }
+        }
+      }
+    },
+    "Plan" : {
+      "comment" : "Title of the plan (to-do list) in the agent conversation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "計画"
           }
         }
       }
@@ -1957,6 +2089,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "プッシュ中…"
+          }
+        }
+      }
+    },
+    "Ran %@" : {
+      "comment" : "A tool call in the agent conversation. The argument is a shell command",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を実行"
+          }
+        }
+      }
+    },
+    "Read %@" : {
+      "comment" : "A tool call in the agent conversation. The argument is a file path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を読み取り"
           }
         }
       }
@@ -2148,6 +2302,17 @@
         }
       }
     },
+    "Searched for %@" : {
+      "comment" : "A tool call in the agent conversation. The argument is a search pattern",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を検索"
+          }
+        }
+      }
+    },
     "Send" : {
       "comment" : "Button that sends the message to the agent",
       "localizations" : {
@@ -2193,7 +2358,7 @@
       }
     },
     "Show Details" : {
-      "comment" : "Disclosure button in an error alert that shows Git's output",
+      "comment" : "Disclosure button that shows more details (Git's output in an error alert, a row in the agent conversation)",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -2474,6 +2639,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "サブモジュールは、全体としてステージまたはアンステージすることしかできません。"
+          }
+        }
+      }
+    },
+    "Subtask: %@" : {
+      "comment" : "A tool call that runs a subagent in the agent conversation. The argument is its description",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブタスク: %@"
           }
         }
       }
@@ -2984,6 +3160,17 @@
         }
       }
     },
+    "Thinking" : {
+      "comment" : "Title of a collapsed thinking row in the agent conversation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "思考"
+          }
+        }
+      }
+    },
     "This diff is approximate because computing it took too long." : {
       "comment" : "Note in a diff tab when the diff computation was cut short",
       "localizations" : {
@@ -3123,6 +3310,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選択部分を検索に使用"
+          }
+        }
+      }
+    },
+    "Used %@" : {
+      "comment" : "A tool call in the agent conversation. The argument is the tool name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を使用"
           }
         }
       }

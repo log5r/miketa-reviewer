@@ -20,6 +20,12 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
 
     let model: AgentPanelModel
     private let highlighter: any SyntaxHighlighting
+    /// ファイルの参照をリンクにする（T65）。nil ならリンクにしない
+    private let links: ChatFileLinks?
+    /// ファイルの参照のリンクが押されたとき（T65）。ウィンドウがエディタでその行を開く
+    var onOpenLocation: (@MainActor (FileLocation) -> Void)?
+    /// 開いている折りたたみの行（項目の ID）。既定は畳む（T65）
+    private(set) var expandedItems: Set<Int> = []
 
     /// 表示している行
     private struct Row {
@@ -57,9 +63,10 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     let sendButton = NSButton(title: AgentStrings.send, target: nil, action: nil)
     private var bannerAction: AgentPanelState.Action?
 
-    init(model: AgentPanelModel, highlighter: any SyntaxHighlighting = SyntaxHighlighter()) {
+    init(model: AgentPanelModel, highlighter: any SyntaxHighlighting = SyntaxHighlighter(), links: ChatFileLinks? = nil) {
         self.model = model
         self.highlighter = highlighter
+        self.links = links
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -332,6 +339,8 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     private func reloadAll(_ items: [ConversationItem]) {
         highlightTasks.values.forEach { $0.cancel() }
         highlightTasks.removeAll()
+        // 読み直すのは別の会話になったとき（新しいセッション、復元）。項目の ID は会話ごとに振り直すので、開いていた行を忘れる
+        expandedItems.removeAll()
         rows = items.map(makeRow)
         lastRebuiltRows = IndexSet(integersIn: 0..<rows.count)
         tableView.reloadData()
@@ -343,7 +352,48 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     }
 
     private func makeRow(_ item: ConversationItem) -> Row {
-        Row(id: item.id, content: item.content, presentation: ChatRowPresentation.content(for: item.content))
+        makeRow(id: item.id, content: item.content)
+    }
+
+    private func makeRow(id: Int, content: ConversationItem.Content) -> Row {
+        let presentation = ChatRowPresentation.content(for: content, isExpanded: expandedItems.contains(id), links: links)
+        return Row(id: id, content: content, presentation: presentation)
+    }
+
+    // MARK: - 折りたたみ（T65）
+
+    /// 行の折りたたみを開閉する。行を作り直して高さを知らせる
+    func toggleExpansion(ofItemWithID id: Int) {
+        guard let index = rows.firstIndex(where: { $0.id == id }), rows[index].presentation.disclosure != nil else { return }
+        if expandedItems.contains(id) {
+            expandedItems.remove(id)
+        } else {
+            expandedItems.insert(id)
+        }
+        rows[index] = makeRow(id: id, content: rows[index].content)
+        lastRebuiltRows = [index]
+        tableView.reloadData(forRowIndexes: [index], columnIndexes: IndexSet(integer: 0))
+        tableView.noteHeightOfRows(withIndexesChanged: [index])
+    }
+
+    /// 行の折りたたみの状態（テスト用）
+    func disclosure(at index: Int) -> ChatRowContent.Disclosure? {
+        rows[index].presentation.disclosure
+    }
+
+    // MARK: - ファイルの参照（T65）
+
+    /// リンクがワークスペースのファイルの参照なら、エディタで開く。開いたら真
+    @discardableResult
+    func openLink(_ link: Any) -> Bool {
+        guard let location = links?.location(forLink: link) else { return false }
+        onOpenLocation?(location)
+        return true
+    }
+
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        // ファイルの参照でなければ（https など）、標準の扱い（既定のアプリで開く）に任せる
+        openLink(link)
     }
 
     private var isScrolledToBottom: Bool {
@@ -422,8 +472,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         if let cached = rows[row].height, cached.width == width {
             return cached.value
         }
-        let presentation = rows[row].presentation
-        let height = ChatRowLayout.height(of: presentation.text, style: presentation.style, rowWidth: width)
+        let height = ChatRowLayout.height(of: rows[row].presentation, rowWidth: width)
         rows[row].height = (width, height)
         return height
     }
@@ -437,6 +486,11 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: ChatRowCellView.identifier, owner: self) as? ChatRowCellView ?? ChatRowCellView()
         cell.configure(rows[row].presentation)
+        cell.bodyView.delegate = self
+        let id = rows[row].id
+        cell.onToggleDisclosure = { [weak self] in
+            self?.toggleExpansion(ofItemWithID: id)
+        }
         return cell
     }
 

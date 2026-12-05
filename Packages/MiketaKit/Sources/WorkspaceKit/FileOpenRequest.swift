@@ -21,11 +21,17 @@ public struct FileOpenRequest: Sendable, Hashable {
     /// 開いた後に、そのタブのエディタへフォーカスを移すか（クイックオープン。T20）。
     /// ツリーから開くときはフォーカスをツリーに残す（既定）
     public var movesFocusToEditor: Bool
+    /// 開いた後に挿入位置を置く行（1 始まり）。指定すると、エディタへフォーカスも移す（会話のファイルの参照。T65）
+    public var line: Int?
+    /// 挿入位置を置く桁（1 始まり。UTF-16 の単位）。`line` があるときだけ使う
+    public var column: Int?
 
-    public init(path: WorkspacePath, presentation: Presentation, movesFocusToEditor: Bool = false) {
+    public init(path: WorkspacePath, presentation: Presentation, movesFocusToEditor: Bool = false, line: Int? = nil, column: Int? = nil) {
         self.path = path
         self.presentation = presentation
         self.movesFocusToEditor = movesFocusToEditor
+        self.line = line
+        self.column = column
     }
 }
 

@@ -257,9 +257,18 @@ AppDelegate
 - 復元（WS-05）: `prepare()` の最後（信頼を読んだ後）に `AgentArea.restore(_:)` で保存したセッションの記録を読み、会話を出す。CLI は起動しない（次に送るときに再開する。2.5）。その後 `Observations { agentArea.state }` を購読して `stateKeeper.update { $0.agent = … }` で写す。ウィンドウを閉じるときは `AgentArea.close()` を始める（終了の流れでの待ち方は T76）。
 - CLI の検出（6.8）: 信頼済みで、インスペクタを開いているときに 1 回だけ行う（`AgentPanelModel.detectIfNeeded()`。信頼の変化とレイアウトの変化のたびに確かめる）。ウィンドウを開くたびに、隠れたパネルのために CLI を起動しないため。知らせの「もう一度確認」で探し直す。
 - 状態の表示（`AgentPanelState`。純粋な値）: 上端の知らせは、優先の順に、エージェントを使えない（ホストがプロバイダを返さない）、制限モード（説明と「フォルダを信頼…」。`trustWorkspace(_:)` を送る）、検出中、使えない理由（T60 の `AgentDetection.Problem` ごとの題と対処。対処のボタンは「もう一度確認」）、検証済みより新しい版の警告（使える）、開始中・再開中、直前の開始・送信の失敗。Git リポジトリでないとき（`RepositoryState.notRepository`）は、ターンの変更を記録できないことを小さな文で添える。送れるのは、信頼済み、検出で問題がない、開始・再開・ターン・送信の最中でないとき。
-- 会話: view-based の `NSTableView`（列は 1 つ、見出しなし、選択なし）。行の中身は `ChatRowPresentation` が項目から作る（利用者の発言は背景つき、応答は Markdown、ツール呼び出し・思考・計画・権限要求・ターンの要約は T65、T67、T70 で仕上げるまで 1 行の控えめな文、エラーの知らせは赤）。本文は選択できる読み取り専用の `NSTextView`（TextKit 1）。行の高さは `tableView(_:heightOfRow:)` で、セルと同じ設定の TextKit 1 で本文を測って返し、幅ごとに覚える（自動の行の高さは、幅で高さが変わるテキストビューと合わないので使わない）。表の幅が変わったら全行の高さを知らせ直す。
+- 会話: view-based の `NSTableView`（列は 1 つ、見出しなし、選択なし）。行の中身は `ChatRowPresentation` が項目から作る（利用者の発言は背景つき、応答は Markdown、ツール呼び出し・思考・計画は下の「ツール呼び出し、思考、計画」、権限要求・ターンの要約は T67、T70 で仕上げるまで 1 行の控えめな文、エラーの知らせは赤）。本文は選択できる読み取り専用の `NSTextView`（TextKit 1）。行の高さは `tableView(_:heightOfRow:)` で、セルと同じ設定の TextKit 1 で本文を測って返し、幅ごとに覚える（自動の行の高さは、幅で高さが変わるテキストビューと合わないので使わない）。表の幅が変わったら全行の高さを知らせ直す。
 - 更新: `Observations { agentArea.conversation }` を購読し、表示している行と比べる。先頭からの項目の ID が同じなら、増えた行を `insertRows` で足し、中身が変わった行だけを作り直して `reloadData(forRowIndexes:)` と `noteHeightOfRows(withIndexesChanged:)` を呼ぶ（ストリーミング中は最後の行だけ）。項目が減ったか ID が違えば（新しいセッション、復元）全体を読み直す。末尾を見ていたら、更新の後も末尾に送る。
 - Markdown（`ChatMarkdown`）: ブロック（見出し、リスト、引用、コードブロック、段落）は行単位で自前で分け、行の中の書式（強調、斜体、取り消し線、インラインコード、リンク）は `AttributedString(markdown:)` の `.inlineOnlyPreservingWhitespace` に任せて、その結果の `inlinePresentationIntent` と `link` を NSAttributedString の属性に写す。Foundation の完全な解析（`PresentationIntent`）を使わないのは、ストリーミング中の閉じていないコードブロックを最後までコードとして扱いたいこと、ブロックの間の空行と字下げを自分で決めたいことのためである。コードブロックの言語は情報文字列を拡張子とみなして `LanguageRegistry.language(forFileName:)` で引き、拡張子でない名前（`python`、`bash` など）は別名の表で直す。
+- ツール呼び出し、思考、計画（T65。AG-02）: 思考とツール呼び出しは折りたためる行にし、既定で畳む。行の左に標準の開閉ボタン（`NSButton` の `.disclosure`。読み上げは「詳細を表示」「詳細を隠す」）を置き、本文はその右から始める。開いている行は項目の ID で覚え、開閉したらその行だけを作り直して高さを知らせる。別の会話を読み直したら（新しいセッション、復元）忘れる。
+  - 思考: 畳むと題（「思考」）だけ、開くと題と本文（斜体）。
+  - ツール呼び出し: 要約の 1 行は種類（`ToolKind`）ごとの言い方（「src/a.swift を読み取り」「swift test を実行」「TODO を検索」など。対象がツールの名前と同じなら「LS を使用」）で、進行中は「…」、失敗は赤の「失敗」を添える。読み取り・編集・削除・移動の対象は、ワークスペースの中なら相対パスで出す。コマンドは 1 行目を 80 文字で切る。開くと詳細（2 つ以上の場所か、検索の範囲の場所、切ったコマンドの全体、出力、編集の − と + の行）を等幅で出す。出力と編集は 4,000 文字で切って「（以下省略）」を添える。詳細がなければ折りたためない行にする。
+  - 計画: 題（「計画」）と、状態の印（SF Symbols の `circle`、`circle.lefthalf.filled`、`checkmark.circle.fill`。読み上げは状態の名前）つきの項目。進行中は太字、済んだものは淡くする。届くたびに新しい行にする（6.5）。Claude Code の `-p` では計画の材料が届かないことがある（計画 3 の 8.5 の Q1）。
+- ファイルの参照（T65。AG-12）: 検出とワークスペースのパスへの変換は `WorkspaceKit` の `FileLocationResolver`（純粋。ルートはエージェントの作業ディレクトリ）が行い、アプリの `ChatFileLinks` がファイルの有無（ディレクトリでない）を確かめて `.link` の属性を付ける。
+  - 応答の本文: コードブロックの外の `path:line`、`path:line:col`、`path:line-line`、`path#L12`、行番号なしのパス（`/` を含むか、文字で始まる拡張子がある）をリンクにする。前後がパスの文字のもの（URL の途中など）は除く。Markdown のリンクの行き先がファイル（スキームなし、`file`）なら、ワークスペースのあるファイルのときだけ参照のリンクに直し、そうでなければリンクを外す。ほかのスキームはそのまま（既定のアプリで開く）。
+  - ツール呼び出し: 要約の中のパスを、場所（`ToolCallLocation`）の最初の参照へのリンクにする。
+  - ワークスペースの外（絶対パス、`~/`、`..` で出るもの）と、ないファイルはリンクにしない（計画 3 の M15）。
+  - リンクの値はファイルの URL（行と桁は断片の `L12`、`L12C3`）。押されたら（`textView(_:clickedOnLink:at:)`）参照に戻し、`FileOpenRequest(path:presentation: .preview, movesFocusToEditor: true, line:column:)` で開く。ツリーのクリックと同じプレビュータブで、エディタにフォーカスを移してその行へ移る。
 - コードブロックの塗り分け（`ChatCodeHighlighter`）: 作り直した行に言語の分かるコードブロックがあれば、150 ms 待ってから（ストリーミング中に塗り直しを重ねない）メインアクターの外でパースとハイライトのクエリを行い、色（エディタと同じ `SyntaxTheme`）を当てる。待つ間に行が作り直されたら、前の塗りはやめる。
 - 入力欄（T66 で仕上げる）: `ChatInputTextView`（NSTextView のサブクラス）。Return で送り、⇧Return と ⌥Return で改行する。変換中（`hasMarkedText()`）の Return は送らない（AG-04）。セッションがなければ、送るときに新しいセッションを始める。送れなければ本文を戻す（送っている間に書いた下書きは消さず、戻した本文の後に空行を挟んで続ける）。
 - 「エージェント」のメニュー（N7）: 「表示」の後の「ソース管理」と「ウインドウ」の間。項目は「新しいセッション」（⌃⌘N。⌘N は新規ファイル。受け手はワークスペースのウィンドウの `startNewAgentSession(_:)`）。インスペクタを開き、検出を待ってから始め、入力欄にフォーカスを移す。今のセッションは閉じる（記録は残る）。有効なのは、信頼済みで、エージェントがあり、開始・再開の最中でないとき。エージェントのコマンドを足すタスク（T66 以降）は、このメニューに項目を足す。
@@ -736,7 +745,9 @@ public struct FileOpenRequest: Sendable, Hashable {
     public var path: WorkspacePath
     public var presentation: Presentation
     public var movesFocusToEditor: Bool   // 開いた後にエディタへフォーカスを移す（クイックオープン。T20）。既定は偽
-    public init(path: WorkspacePath, presentation: Presentation, movesFocusToEditor: Bool = false)
+    public var line: Int?                 // 挿入位置を置く行（1 始まり。会話のファイルの参照。T65）。指定すればフォーカスも移す
+    public var column: Int?               // 桁（1 始まり。UTF-16 の単位）。line があるときだけ使う
+    public init(path: WorkspacePath, presentation: Presentation, movesFocusToEditor: Bool = false, line: Int? = nil, column: Int? = nil)
 }
 @MainActor public protocol FileOpenRequestHandling: AnyObject {
     func handleOpenRequest(_ request: FileOpenRequest)
@@ -933,10 +944,13 @@ public struct TextViewState: Codable, Sendable, Hashable {
     public var selection: Range<Int>  // UTF-16。開き直すときは本文の長さに収める
     public var firstVisibleLine: Int  // 表示の先頭の行（0 始まり。LineIndex の行）
 }
-/// movesFocusToEditor の要求で開いた文書。UI は serial が前に処理した番号と違えば、そのタブのエディタを最初の応答者にする
+/// movesFocusToEditor か line の要求で開いた文書。UI は serial が前に処理した番号と違えば、そのタブのエディタを最初の応答者にする。
+/// line があれば、読み込みと表示の状態の復元を待ってから、その行と桁に挿入位置を置く（行と桁は行の範囲に収める。T65）
 @MainActor public struct EditorFocusRequest {
     public let document: OpenDocument
     public let serial: UInt64          // 求めるたびに増える
+    public let line: Int?              // 1 始まり
+    public let column: Int?            // 1 始まり
 }
 ```
 
