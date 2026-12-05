@@ -257,7 +257,7 @@ AppDelegate
 - 復元（WS-05）: `prepare()` の最後（信頼を読んだ後）に `AgentArea.restore(_:)` で保存したセッションの記録を読み、会話を出す。CLI は起動しない（次に送るときに再開する。2.5）。その後 `Observations { agentArea.state }` を購読して `stateKeeper.update { $0.agent = … }` で写す。ウィンドウを閉じるときは `AgentArea.close()` を始める（終了の流れでの待ち方は T76）。
 - CLI の検出（6.8）: 信頼済みで、インスペクタを開いているときに 1 回だけ行う（`AgentPanelModel.detectIfNeeded()`。信頼の変化とレイアウトの変化のたびに確かめる）。ウィンドウを開くたびに、隠れたパネルのために CLI を起動しないため。知らせの「もう一度確認」で探し直す。
 - 状態の表示（`AgentPanelState`。純粋な値）: 上端の知らせは、優先の順に、エージェントを使えない（ホストがプロバイダを返さない）、制限モード（説明と「フォルダを信頼…」。`trustWorkspace(_:)` を送る）、検出中、使えない理由（T60 の `AgentDetection.Problem` ごとの題と対処。対処のボタンは「もう一度確認」）、検証済みより新しい版の警告（使える）、開始中・再開中、直前の開始・送信の失敗。Git リポジトリでないとき（`RepositoryState.notRepository`）は、ターンの変更を記録できないことを小さな文で添える。送れるのは、信頼済み、検出で問題がない、開始・再開・ターン・送信の最中でないとき。
-- 会話: view-based の `NSTableView`（列は 1 つ、見出しなし、選択なし）。行の中身は `ChatRowPresentation` が項目から作る（利用者の発言は背景つき、応答は Markdown、ツール呼び出し・思考・計画は下の「ツール呼び出し、思考、計画」、権限要求・ターンの要約は T67、T70 で仕上げるまで 1 行の控えめな文、エラーの知らせは赤）。本文は選択できる読み取り専用の `NSTextView`（TextKit 1）。行の高さは `tableView(_:heightOfRow:)` で、セルと同じ設定の TextKit 1 で本文を測って返し、幅ごとに覚える（自動の行の高さは、幅で高さが変わるテキストビューと合わないので使わない）。表の幅が変わったら全行の高さを知らせ直す。
+- 会話: view-based の `NSTableView`（列は 1 つ、見出しなし、選択なし）。行の中身は `ChatRowPresentation` が項目から作る（利用者の発言は背景つき、応答は Markdown、ツール呼び出し・思考・計画は下の「ツール呼び出し、思考、計画」、権限要求は下の「権限要求」、ターンの要約は T70 で仕上げるまで 1 行の控えめな文、エラーの知らせは赤）。本文は選択できる読み取り専用の `NSTextView`（TextKit 1）。行の高さは `tableView(_:heightOfRow:)` で、セルと同じ設定の TextKit 1 で本文を測って返し、幅ごとに覚える（自動の行の高さは、幅で高さが変わるテキストビューと合わないので使わない）。表の幅が変わったら全行の高さを知らせ直す。
 - 更新: `Observations { agentArea.conversation }` を購読し、表示している行と比べる。先頭からの項目の ID が同じなら、増えた行を `insertRows` で足し、中身が変わった行だけを作り直して `reloadData(forRowIndexes:)` と `noteHeightOfRows(withIndexesChanged:)` を呼ぶ（ストリーミング中は最後の行だけ）。項目が減ったか ID が違えば（新しいセッション、復元）全体を読み直す。末尾を見ていたら、更新の後も末尾に送る。
 - Markdown（`ChatMarkdown`）: ブロック（見出し、リスト、引用、コードブロック、段落）は行単位で自前で分け、行の中の書式（強調、斜体、取り消し線、インラインコード、リンク）は `AttributedString(markdown:)` の `.inlineOnlyPreservingWhitespace` に任せて、その結果の `inlinePresentationIntent` と `link` を NSAttributedString の属性に写す。Foundation の完全な解析（`PresentationIntent`）を使わないのは、ストリーミング中の閉じていないコードブロックを最後までコードとして扱いたいこと、ブロックの間の空行と字下げを自分で決めたいことのためである。コードブロックの言語は情報文字列を拡張子とみなして `LanguageRegistry.language(forFileName:)` で引き、拡張子でない名前（`python`、`bash` など）は別名の表で直す。
 - ツール呼び出し、思考、計画（T65。AG-02）: 思考とツール呼び出しは折りたためる行にし、既定で畳む。行の左に標準の開閉ボタン（`NSButton` の `.disclosure`。読み上げは「詳細を表示」「詳細を隠す」）を置き、本文はその右から始める。開いている行は項目の ID で覚え、開閉したらその行だけを作り直して高さを知らせる。別の会話を読み直したら（新しいセッション、復元）忘れる。
@@ -269,6 +269,8 @@ AppDelegate
   - ツール呼び出し: 要約の中のパスを、場所（`ToolCallLocation`）の最初の参照へのリンクにする。
   - ワークスペースの外（絶対パス、`~/`、`..` で出るもの）と、ないファイルはリンクにしない（計画 3 の M15）。
   - リンクの値はファイルの URL（行と桁は断片の `L12`、`L12C3`）。押されたら（`textView(_:clickedOnLink:at:)`）参照に戻し、`FileOpenRequest(path:presentation: .preview, movesFocusToEditor: true, line:column:)` で開く。ツリーのクリックと同じプレビュータブで、エディタにフォーカスを移してその行へ移る。
+- 権限要求（T67。AG-06、M9）: 行の題は「許可を求めています: 」とツール呼び出しの要約（`swift test を実行` など）で、応答を待つ間は詳細（コマンド、編集の − と +）を開いたまま出し、本文の下に標準のプッシュボタン（小）を「今回だけ許可」「常に許可」「拒否…」の順に並べる。「常に許可」は CLI が選択肢に含めたとき（Claude Code では `permission_suggestions` があるとき）だけ出し、範囲はセッションの間（CLI の設定ファイルには書かない）。「拒否…」はウィンドウのシートの警告で理由（省略可。欄にフォーカス）を尋ね、「拒否」で `reject(always: false, reason:)` を送る。取りやめたら送らない。応えた後はボタンを消し、状態（「今回だけ許可しました」「このセッションの間は許可しました」「拒否しました: 理由」、CLI が取り下げたら「取り下げられました」）を添え、詳細は折りたためる行にする。キーボードでは「エージェント」のメニューの項目で、応答を待っている最初の要求に応える。応答に失敗したら、知らせに「エージェントに応答を送れませんでした。」を出す。
+- 権限モード、モデル、推論の強さ（T67。AG-08、AG-09、AG-28、NFR-11）: 送るボタンの左に、小さい標準のポップアップボタンを 3 つ並べる（狭ければ名前を切る）。候補は動いているセッションの能力（`AgentArea.capabilities`）から作り（`AgentControlsState`。純粋な値）、候補がない選択とセッションがないときは出さない。今の値が候補にない（CLI が解決したモデルの ID など）ときは先頭に足して選ぶ。ターン（送信の最中を含む）の間、能力が切り替えを許さないとき、候補が 1 つのときは無効にし、モードと推論の強さはツールチップで理由を出す。推論の強さの候補は今のモデルのもので、モデルを変えるときは、新しいモデルにある今の強さだけを渡す。モードの名前は、知っている Claude Code のモードは訳し（`default`「権限を確認」、`acceptEdits`「編集を自動で許可」、`plan`「計画モード」、`auto`「自動」、`dontAsk`「確認しない」、`bypassPermissions`「権限の確認を省略」）、知らないものは CLI の名前か ID にする。権限確認を省略するモード（`AgentMode.skipsPermissionPrompts`。Claude Code の `auto` と `bypassPermissions`。M9）は、項目に警告の記号を付け、選ぶとシートの警告（既定のボタンは「キャンセル」、「切り替える」は破壊的な操作の体裁）で確かめてから切り替える。取りやめたら選択を戻す。切り替えに失敗したら知らせに出す。既定の権限モードは CLI の既定（`default`。設定は T75）。
 - コードブロックの塗り分け（`ChatCodeHighlighter`）: 作り直した行に言語の分かるコードブロックがあれば、150 ms 待ってから（ストリーミング中に塗り直しを重ねない）メインアクターの外でパースとハイライトのクエリを行い、色（エディタと同じ `SyntaxTheme`）を当てる。待つ間に行が作り直されたら、前の塗りはやめる。
 - 入力欄（T64、T66。AG-04）: `ChatInputTextView`（NSTextView のサブクラス）。送るキーは設定（`AppSettings.agentSendKey`。7.1。設定画面の項目は T75）の 2 つから選ぶ。`return`（既定）は Return と ⌘Return で送り、⇧Return と ⌥Return で改行する。`commandReturn` は ⌘Return で送り、Return と ⇧Return で改行する（計画 3 の 8.5 の Q3）。変換中（`hasMarkedText()`）の Return は、どちらの設定でも送らない（確定に使う）。⌘Return はキーの割り当てがなく `insertNewline(_:)` に届かないので、`performKeyEquivalent(with:)` で、入力欄が最初の応答者のときだけ受ける。セッションがなければ、送るときに新しいセッションを始める。送れなければ本文を戻す（送っている間に書いた下書きは消さず、戻した本文の後に空行を挟んで続ける）。ターン中も入力欄には書けるが送れない（AG-04）。
 - 停止（T66。AG-03）: CLI がターンを進めている間（`TurnCoordinator.currentTurn` がある間）は、送るボタンの場所に停止のボタン（`agent-stop-button`）を出す。押すか、メニューの「停止」で `AgentArea.interrupt()` を呼ぶ。ターンは CLI の中断の結果（`StopReason.cancelled`）で終わり、ターンの境界の記録は通常と同じ（6.4）。送信を始めてからターンが始まるまで（保存と記録の最中）は止められない。中断に失敗したら、知らせに「ターンを止められませんでした。」を出す。
@@ -279,8 +281,8 @@ AppDelegate
   - ツリーのコンテキストメニューの「エージェントのコンテキストに追加」（FT-07）: 選んだ項目（右クリックした行が選択の外なら、その行）を入れる。ツリーはウィンドウのコントローラを `AgentReferenceReceiving` として見て送る。
   - メニューの「選択範囲をエージェントに追加」（DF-16）: 選択中のタブがエディタなら選択した行（選択の終わりが行の先頭なら、その行は含めない。選択がなければファイル全体）、差分なら選択した行（行の選択がなければ文字の選択にかかる行。終わりが行の先頭なら、その行は含めない）の新しい側の行番号（新しい側の行がなければファイル全体）の参照を入れる。ワークスペースの外の差分のタブでは無効。
   - どれも、信頼済みで、エージェントがあるときだけ有効。
-- 「エージェント」のメニュー（N7）: 「表示」の後の「ソース管理」と「ウインドウ」の間。項目は「新しいセッション」（⌃⌘N。⌘N は新規ファイル。受け手はワークスペースのウィンドウの `startNewAgentSession(_:)`）。インスペクタを開き、検出を待ってから始め、入力欄にフォーカスを移す。今のセッションは閉じる（記録は残る）。有効なのは、信頼済みで、エージェントがあり、開始・再開の最中でないとき。ほかの項目は「停止」（⌘.。進行中の操作を止める標準のキー。`stopAgentTurn(_:)`。有効なのは止められるとき）、区切り、「選択範囲をエージェントに追加」（⌃⌘A。`addSelectionToAgent(_:)`）（T66）。エージェントのコマンドを足すタスク（T67 以降）は、このメニューに項目を足す。
-- 識別子（NFR-09）: パネル `agent-panel`、会話 `agent-conversation`、入力欄 `agent-message-field`、送信 `agent-send-button`、停止 `agent-stop-button`、新しいセッション `agent-new-session-button`、知らせ `agent-banner`、行の本文 `agent-row-user` / `agent-row-agent` / `agent-row-secondary` / `agent-row-notice`。
+- 「エージェント」のメニュー（N7）: 「表示」の後の「ソース管理」と「ウインドウ」の間。項目は「新しいセッション」（⌃⌘N。⌘N は新規ファイル。受け手はワークスペースのウィンドウの `startNewAgentSession(_:)`）。インスペクタを開き、検出を待ってから始め、入力欄にフォーカスを移す。今のセッションは閉じる（記録は残る）。有効なのは、信頼済みで、エージェントがあり、開始・再開の最中でないとき。ほかの項目は「停止」（⌘.。進行中の操作を止める標準のキー。`stopAgentTurn(_:)`。有効なのは止められるとき）、区切り、「今回だけ許可」（⌃⌘Y。`allowAgentPermissionOnce(_:)`）、「常に許可」（⌃⌥⌘Y。`allowAgentPermissionAlways(_:)`）、「拒否…」（⌃⌘⌫。`denyAgentPermission(_:)`）（T67。応答を待っている要求があるときだけ有効。「常に許可」は選択肢にあるときだけ）、区切り、「選択範囲をエージェントに追加」（⌃⌘A。`addSelectionToAgent(_:)`）（T66）。エージェントのコマンドを足すタスク（T68 以降）は、このメニューに項目を足す。
+- 識別子（NFR-09）: パネル `agent-panel`、会話 `agent-conversation`、入力欄 `agent-message-field`、送信 `agent-send-button`、停止 `agent-stop-button`、権限モード `agent-mode-popup`、モデル `agent-model-popup`、推論の強さ `agent-effort-popup`、権限要求のボタン `agent-permission-allow-once` / `agent-permission-allow-always` / `agent-permission-deny`、拒否の理由の欄 `agent-deny-reason-field`、新しいセッション `agent-new-session-button`、知らせ `agent-banner`、行の本文 `agent-row-user` / `agent-row-agent` / `agent-row-secondary` / `agent-row-notice` / `agent-row-permission`。
 
 ファイル内の検索と行へ移動（T19。仕様 ED-03）:
 
@@ -1314,12 +1316,15 @@ public protocol AgentHosting: Sendable {
     public private(set) var conversation: ConversationBuilder   // 会話の項目（6.5）
     public private(set) var lastConversationChange: ConversationChange   // 表示は変わった項目だけを作り直す
     public private(set) var coordinator: TurnCoordinator?     // 動いているセッションのターンの境界
+    public private(set) var capabilities: AgentCapabilities?  // 動いているセッションの能力（T67）。なければ nil
     public var state: AgentAreaState { get }                    // ウィンドウの状態に保存するもの（7.2）
     public func restore(_ state: AgentAreaState) async          // 記録を読んで会話を出す。CLI は起動しない
     public func startNewSession(provider: AgentProviderID) async throws(AgentAreaError)
     public func send(_ content: [PromptContent], withoutSnapshot: Bool = false) async throws(AgentAreaError) -> TurnID
     public func respond(to request: PermissionRequestID, with decision: PermissionDecision) async throws
     public func interrupt() async throws
+    public func setMode(_ mode: AgentModeID) async throws       // T67。警告は呼ぶ側が出す
+    public func setModel(_ model: AgentModelID, effort: ReasoningEffort?) async throws   // T67
     public func close() async                                  // CLI を終え、記録を書き終えるまで待つ
 }
 public struct AgentAreaEnvironment {
@@ -1345,6 +1350,7 @@ public enum AgentAreaError: Error {
 - 信頼（WS-07、NFR-11）: `startNewSession` と、保存したセッションの再開は、`isTrusted()` が偽なら `untrusted` で断り、プロバイダを呼ばない（CLI を起動しない）。`restore` は CLI を起動しないので、制限モードでも記録を読んで会話を出す。
 - 再開（WS-05、AG-03）: `restore` は保存した ID のセッションを `suspended` にし、記録を読んで会話を組み立てる。CLI は、次に送るときに `resumeSession(保存した ID)` で起動する（開くたびに CLI を起動しない）。起動の後のセッションの ID がプロバイダの返すものと違えば、それを今のセッションにする。セッションが終わった（`ended`）後に送るときも、同じ ID で再開する。
 - 出来事の列: セッションを得たら 1 つの Task で `events` を読み、各出来事を記録し（6.5）、会話に当て、`TurnCoordinator.handle` に渡す。`turnStarted` は、送った本文と組にして記録する（送信の前に本文を覚えて `turnStarted` で使う。送信が戻ってもまだ届いていなければ、ターンの ID と組にして残す）。送信（再開を含む）の最中の送信は、覚えた本文に触れる前に `send(.turnInProgress)` で断る。権限要求への応答（`respond`）も記録する。`terminated` を受けたら `ended` にして、`TurnCoordinator` を手放す。
+- 能力（T67）: セッションを付けたら、出来事を読む前に `AgentSession.capabilities` を読んで `capabilities` にする。`capabilitiesChanged` を受けたら置き換え、`setMode`、`setModel` が成功したら読み直す。セッションを閉じたとき、終わったときは nil にする。Claude Code のセッションは、応答を送る前に `permissionRequestResolved` を出すので、応答の記録より先に会話に当たることがあるが、会話の組み立ては応答（`permissionDecision`）で状態を上書きするので、最後は応えた状態になる。
 - ターンの要約: `turnEnvironment()` が返す環境の通知の受け手を `AgentArea` に差し替えて `TurnCoordinator` を作る。`AgentArea` は要約を記録してから元の受け手（アプリ）に渡す。権限要求の通知もそのまま渡す。
 - ホスト: `LocalWorkspaceHost` は `agents: LocalAgentConfiguration?`（6.7）を受け取り、`AgentHosting` を実装する。作業ディレクトリは正規化したルート、プロバイダは `.claudeCode` のときだけ `ClaudeCodeProvider.local(_:)` を返す（Codex はフェーズ 4）。設定がなければどのプロバイダも nil。
 - 索引（AG-10）: セッションを始めたら索引に足し（作成日時、更新日時）、最初の送信の本文から題名を作る（最初の文字列の内容の 1 行目。前後の空白を除き、80 文字までで切る）。ターンが終わるたびに更新日時を進める。

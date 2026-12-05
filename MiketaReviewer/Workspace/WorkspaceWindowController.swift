@@ -872,6 +872,10 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             canStartNewAgentSession
         case #selector(stopAgentTurn(_:)):
             agentPanel.model.state.canStop
+        case #selector(allowAgentPermissionOnce(_:)), #selector(denyAgentPermission(_:)):
+            agentPanel.model.pendingPermissionRequest != nil
+        case #selector(allowAgentPermissionAlways(_:)):
+            agentPanel.model.pendingPermissionRequest.map { PermissionChoice.choices(for: $0).contains(.allowAlways) } ?? false
         case #selector(addSelectionToAgent(_:)):
             canAddReferencesToAgent && agentSelectionReference != nil
         default:

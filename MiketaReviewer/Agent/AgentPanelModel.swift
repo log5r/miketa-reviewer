@@ -312,6 +312,59 @@ final class AgentPanelModel {
         }
     }
 
+    // MARK: - 権限要求（AG-06。T67）
+
+    /// 応答を待っている最初の権限要求（メニューの項目が応える）
+    var pendingPermissionRequest: PermissionRequest? {
+        for item in area?.conversation.items ?? [] {
+            if case .permissionRequest(let request, .pending) = item.content { return request }
+        }
+        return nil
+    }
+
+    /// 権限要求に応える。応えられなければ知らせに出す
+    func respond(to request: PermissionRequestID, with decision: PermissionDecision) async {
+        guard let area else { return }
+        do {
+            try await area.respond(to: request, with: decision)
+        } catch {
+            Self.logger.error("Answering the permission request failed: \(String(describing: error), privacy: .private)")
+            failure = AgentStrings.respondFailed
+        }
+    }
+
+    // MARK: - モードとモデル（AG-08、AG-09。T67）
+
+    /// 権限モード、モデル、推論の強さの選択の状態
+    var controls: AgentControlsState {
+        AgentControlsState(capabilities: area?.capabilities, isTurnActive: state.isBusy)
+    }
+
+    /// 権限モードを切り替える。権限確認を省略するモードの警告は、ビューが先に出す
+    func setMode(_ id: String) async {
+        guard let area, controls.mode.isEnabled else { return }
+        do {
+            try await area.setMode(AgentModeID(rawValue: id))
+        } catch {
+            Self.logger.error("Switching the permission mode failed: \(String(describing: error), privacy: .private)")
+            failure = AgentStrings.modeChangeFailed
+        }
+    }
+
+    /// モデルと推論の強さを切り替える。推論の強さは、新しいモデルの候補にあるときだけ渡す
+    func setModel(_ id: String, effort: String?) async {
+        guard let area, let capabilities = area.capabilities, controls.model.isEnabled || controls.effort.isEnabled else { return }
+        let model = AgentModelID(rawValue: id)
+        let efforts = capabilities.models.first { $0.id == model }?.efforts ?? []
+        let effort = effort.map(ReasoningEffort.init(rawValue:)).flatMap { efforts.contains($0) ? $0 : nil }
+        do {
+            try await area.setModel(model, effort: effort)
+        } catch {
+            Self.logger.error("Switching the model failed: \(String(describing: error), privacy: .private)")
+            failure = AgentStrings.modelChangeFailed
+        }
+    }
+
     private func report(_ error: AgentAreaError, fallback: String) {
         Self.logger.error("Agent operation failed: \(String(describing: error), privacy: .private)")
         switch error {

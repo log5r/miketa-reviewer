@@ -15,6 +15,10 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     static let conversationAccessibilityIdentifier = "agent-conversation"
     static let sendButtonAccessibilityIdentifier = "agent-send-button"
     static let stopButtonAccessibilityIdentifier = "agent-stop-button"
+    static let modePopupAccessibilityIdentifier = "agent-mode-popup"
+    static let modelPopupAccessibilityIdentifier = "agent-model-popup"
+    static let effortPopupAccessibilityIdentifier = "agent-effort-popup"
+    static let denyReasonFieldAccessibilityIdentifier = "agent-deny-reason-field"
     static let newSessionButtonAccessibilityIdentifier = "agent-new-session-button"
     static let bannerAccessibilityIdentifier = "agent-banner"
     /// コードブロックを塗るまでの待ち（ストリーミング中に塗り直しを重ねない）
@@ -67,6 +71,17 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     let stopButton = NSButton(title: AgentStrings.stop, target: nil, action: nil)
     /// メンションの補完と解決（T66）。nil なら本文を文字のまま送る
     let mentions: ChatMentionSource?
+    /// 権限モード、モデル、推論の強さの選択（T67。AG-08、AG-09）
+    let modePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let modelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let effortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let controlsStack = NSStackView()
+    private var controlsObservation: Task<Void, Never>?
+    /// 権限確認を省略するモードへの切り替えを確かめる（警告。M9）。引数はモードの名前、答えは切り替えるか。
+    /// テストは差し替える
+    var confirmsSkippingPermissions: @MainActor (String) async -> Bool = { _ in false }
+    /// 拒否の理由を尋ねる。nil は取りやめ。テストは差し替える
+    var asksDenyReason: @MainActor () async -> String? = { nil }
     private var bannerAction: AgentPanelState.Action?
 
     init(
@@ -82,6 +97,12 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         self.mentions = mentions
         inputView.sendKey = sendKey
         super.init(nibName: nil, bundle: nil)
+        confirmsSkippingPermissions = { [weak self] mode in
+            await Self.confirmSkippingPermissions(mode: mode, in: self?.view.window)
+        }
+        asksDenyReason = { [weak self] in
+            await Self.askDenyReason(in: self?.view.window)
+        }
     }
 
     @available(*, unavailable)
@@ -92,6 +113,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     isolated deinit {
         conversationObservation?.cancel()
         stateObservation?.cancel()
+        controlsObservation?.cancel()
         highlightTasks.values.forEach { $0.cancel() }
     }
 
@@ -237,9 +259,10 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         stopButton.action = #selector(stopTurn(_:))
         stopButton.isHidden = true
         stopButton.setAccessibilityIdentifier(Self.stopButtonAccessibilityIdentifier)
+        configureControls()
 
         let area = NSView()
-        for subview in [separator, inputScrollView, sendButton, stopButton] {
+        for subview in [separator, inputScrollView, controlsStack, sendButton, stopButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             area.addSubview(subview)
         }
@@ -256,14 +279,44 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
             sendButton.bottomAnchor.constraint(equalTo: area.bottomAnchor, constant: -10),
             stopButton.centerYAnchor.constraint(equalTo: sendButton.centerYAnchor),
             stopButton.trailingAnchor.constraint(equalTo: sendButton.trailingAnchor),
+            // 選択は送るボタンの左に並べる。狭ければ名前を切る
+            controlsStack.centerYAnchor.constraint(equalTo: sendButton.centerYAnchor),
+            controlsStack.leadingAnchor.constraint(equalTo: area.leadingAnchor, constant: 10),
+            controlsStack.trailingAnchor.constraint(lessThanOrEqualTo: sendButton.leadingAnchor, constant: -8),
+            controlsStack.trailingAnchor.constraint(lessThanOrEqualTo: stopButton.leadingAnchor, constant: -8),
         ])
         return area
+    }
+
+    /// 権限モード、モデル、推論の強さのポップアップボタン（小さい標準のポップアップボタン）
+    private func configureControls() {
+        let popups: [(NSPopUpButton, String, String, Selector)] = [
+            (modePopup, AgentStrings.permissionMode, Self.modePopupAccessibilityIdentifier, #selector(chooseMode(_:))),
+            (modelPopup, AgentStrings.model, Self.modelPopupAccessibilityIdentifier, #selector(chooseModel(_:))),
+            (effortPopup, AgentStrings.reasoningEffort, Self.effortPopupAccessibilityIdentifier, #selector(chooseEffort(_:))),
+        ]
+        for (popup, label, identifier, action) in popups {
+            popup.controlSize = .small
+            popup.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            popup.target = self
+            popup.action = action
+            popup.setAccessibilityLabel(label)
+            popup.setAccessibilityIdentifier(identifier)
+            popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            popup.isHidden = true
+            controlsStack.addArrangedSubview(popup)
+        }
+        controlsStack.orientation = .horizontal
+        controlsStack.spacing = 4
+        controlsStack.detachesHiddenViews = true
+        controlsStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         reloadAll(model.area?.conversation.items ?? [])
         apply(model.state)
+        apply(model.controls)
         observe()
     }
 
@@ -283,6 +336,12 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
             for await state in Observations({ model.state }) {
                 guard let self else { return }
                 self.apply(state)
+            }
+        }
+        controlsObservation = Task { [weak self] in
+            for await controls in Observations({ model.controls }) {
+                guard let self else { return }
+                self.apply(controls)
             }
         }
     }
@@ -516,6 +575,9 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         cell.onToggleDisclosure = { [weak self] in
             self?.toggleExpansion(ofItemWithID: id)
         }
+        cell.onPermissionChoice = { [weak self] choice in
+            self?.choose(choice, forItemWithID: id)
+        }
         return cell
     }
 
@@ -582,6 +644,153 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
 
     /// 動いている送信（テストで終わりを待つ）
     private(set) var sendTask: Task<Void, Never>?
+
+    // MARK: - 権限要求（AG-06。T67）
+
+    /// 権限要求の行のボタン。拒否は理由を尋ねてから送る
+    func choose(_ choice: PermissionChoice, forItemWithID id: Int) {
+        guard let row = rows.first(where: { $0.id == id }),
+              case .permissionRequest(let request, .pending) = row.content else { return }
+        respond(to: request, with: choice)
+    }
+
+    /// 応答を待っている最初の権限要求に応える（メニューの項目）
+    func respondToPendingPermission(_ choice: PermissionChoice) {
+        guard let request = model.pendingPermissionRequest, PermissionChoice.choices(for: request).contains(choice) else { return }
+        respond(to: request, with: choice)
+    }
+
+    private func respond(to request: PermissionRequest, with choice: PermissionChoice) {
+        let model = model
+        respondTask = Task { [weak self] in
+            var reason: String?
+            if choice == .deny {
+                guard let self, let answer = await self.asksDenyReason() else { return }
+                reason = answer
+            }
+            await model.respond(to: request.id, with: choice.decision(reason: reason))
+        }
+    }
+
+    /// 動いている応答（テストで終わりを待つ）
+    private(set) var respondTask: Task<Void, Never>?
+
+    /// 拒否の理由を、ウィンドウのシートの警告で尋ねる（理由の欄つき）。取りやめなら nil
+    static func askDenyReason(in window: NSWindow?) async -> String? {
+        let alert = NSAlert()
+        alert.messageText = AgentStrings.denyTitle
+        alert.informativeText = AgentStrings.denyMessage
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 22))
+        field.placeholderString = AgentStrings.denyReasonPlaceholder
+        field.setAccessibilityIdentifier(denyReasonFieldAccessibilityIdentifier)
+        alert.accessoryView = field
+        alert.addButton(withTitle: AgentStrings.denyConfirm)
+        alert.addButton(withTitle: AgentStrings.cancel)
+        alert.window.initialFirstResponder = field
+        let response: NSApplication.ModalResponse
+        if let window {
+            response = await alert.beginSheetModal(for: window)
+        } else {
+            response = alert.runModal()
+        }
+        return response == .alertFirstButtonReturn ? field.stringValue : nil
+    }
+
+    // MARK: - モードとモデル（AG-08、AG-09。T67）
+
+    /// 選択の状態を当てる
+    func apply(_ controls: AgentControlsState) {
+        fill(modePopup, with: controls.mode, disabledTip: AgentStrings.modeFixed)
+        fill(modelPopup, with: controls.model, disabledTip: nil)
+        fill(effortPopup, with: controls.effort, disabledTip: AgentStrings.effortFixed)
+    }
+
+    private func fill(_ popup: NSPopUpButton, with choice: AgentControlsState.Choice, disabledTip: String?) {
+        popup.isHidden = choice.isHidden
+        let titles = choice.items.map(\.title)
+        if popup.itemTitles != titles || popup.itemArray.map({ $0.representedObject as? String }) != choice.items.map(\.id) {
+            popup.removeAllItems()
+            for item in choice.items {
+                popup.addItem(withTitle: item.title)
+                popup.lastItem?.representedObject = item.id
+                if item.needsWarning {
+                    popup.lastItem?.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+                }
+            }
+        }
+        if let index = choice.items.firstIndex(where: { $0.id == choice.selected }) {
+            popup.selectItem(at: index)
+        }
+        popup.isEnabled = choice.isEnabled
+        popup.toolTip = choice.isEnabled ? nil : disabledTip
+    }
+
+    @objc func chooseMode(_ sender: NSPopUpButton) {
+        let controls = model.controls
+        let index = sender.indexOfSelectedItem
+        guard controls.mode.items.indices.contains(index) else { return }
+        let item = controls.mode.items[index]
+        guard item.id != controls.mode.selected else { return }
+        let model = model
+        controlTask = Task { [weak self] in
+            if item.needsWarning {
+                guard let self, await self.confirmsSkippingPermissions(item.title) else {
+                    self?.apply(model.controls)
+                    return
+                }
+            }
+            await model.setMode(item.id)
+            self?.apply(model.controls)
+        }
+    }
+
+    @objc func chooseModel(_ sender: NSPopUpButton) {
+        let controls = model.controls
+        guard controls.model.items.indices.contains(sender.indexOfSelectedItem) else { return }
+        let id = controls.model.items[sender.indexOfSelectedItem].id
+        guard id != controls.model.selected else { return }
+        let model = model
+        controlTask = Task { [weak self] in
+            await model.setModel(id, effort: controls.effort.selected)
+            self?.apply(model.controls)
+        }
+    }
+
+    @objc func chooseEffort(_ sender: NSPopUpButton) {
+        let controls = model.controls
+        guard controls.effort.items.indices.contains(sender.indexOfSelectedItem), let modelID = controls.model.selected else { return }
+        let effort = controls.effort.items[sender.indexOfSelectedItem].id
+        guard effort != controls.effort.selected else { return }
+        let model = model
+        controlTask = Task { [weak self] in
+            await model.setModel(modelID, effort: effort)
+            self?.apply(model.controls)
+        }
+    }
+
+    /// 動いている切り替え（テストで終わりを待つ）
+    private(set) var controlTask: Task<Void, Never>?
+
+    /// 権限確認を省略するモードの警告を、ウィンドウのシートで出す。切り替えるなら true
+    static func confirmSkippingPermissions(mode: String, in window: NSWindow?) async -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = AgentStrings.skipModeTitle(mode)
+        alert.informativeText = AgentStrings.skipModeMessage
+        let confirm = alert.addButton(withTitle: AgentStrings.skipModeConfirm)
+        confirm.hasDestructiveAction = true
+        let cancel = alert.addButton(withTitle: AgentStrings.cancel)
+        // 既定のボタンは取りやめ（Return で危ない方を選ばない）
+        confirm.keyEquivalent = ""
+        cancel.keyEquivalent = "\r"
+        let response: NSApplication.ModalResponse
+        if let window {
+            response = await alert.beginSheetModal(for: window)
+        } else {
+            response = alert.runModal()
+        }
+        return response == .alertFirstButtonReturn
+    }
 
     /// 入力欄にフォーカスを移す
     func focusInput() {

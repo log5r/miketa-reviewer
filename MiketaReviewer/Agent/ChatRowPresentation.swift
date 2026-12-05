@@ -17,6 +17,8 @@ struct ChatRowContent {
         case secondary
         /// エラーなどの知らせ
         case notice
+        /// 権限要求（T67）
+        case permission
     }
 
     /// 折りたたみ（T65）
@@ -31,6 +33,8 @@ struct ChatRowContent {
     var codeBlocks: [ChatMarkdown.CodeBlock] = []
     /// 折りたためる行なら、その状態。折りたためない行は nil
     var disclosure: Disclosure?
+    /// 本文の下に出すボタン（応答を待っている権限要求。T67）
+    var permissionChoices: [PermissionChoice] = []
 }
 
 enum ChatRowPresentation {
@@ -58,8 +62,8 @@ enum ChatRowPresentation {
             return toolCall(call, isExpanded: isExpanded, links: links)
         case .plan(let plan):
             return ChatRowContent(style: .secondary, text: planText(plan))
-        case .permissionRequest(let request, _):
-            return secondary(AgentStrings.permissionRequested(title: request.toolCall.title))
+        case .permissionRequest(let request, let state):
+            return permission(request, state: state, isExpanded: isExpanded, links: links)
         case .turnSummary(let summary):
             return secondary(turnSummaryText(summary))
         case .notice(let notice):
@@ -170,6 +174,49 @@ enum ChatRowPresentation {
             output.append(details)
         }
         return ChatRowContent(style: .secondary, text: output, disclosure: isExpanded ? .expanded : .collapsed)
+    }
+
+    /// 権限要求の行（T67。AG-06）。題（ツール呼び出しの要約）と、応答を待つ間は詳細（コマンド、編集）とボタンを出す。
+    /// 応えた後は状態を添え、詳細は折りたためる行にする
+    static func permission(_ request: PermissionRequest, state: PermissionRequestState, isExpanded: Bool, links: ChatFileLinks?) -> ChatRowContent {
+        let call = request.toolCall
+        let summary = AgentStrings.toolSummary(call.kind, name: call.name, subject: toolSubject(call, links: links))
+        let title = AgentStrings.permissionRequested(title: summary)
+        let output = NSMutableAttributedString(attributedString: plain(title, font: .boldSystemFont(ofSize: NSFont.systemFontSize), color: .labelColor))
+        let isPending = state == .pending
+        if let status = permissionStatus(state) {
+            output.append(plain("\n" + status, font: secondaryFont, color: .secondaryLabelColor))
+        }
+        let references = call.locations.compactMap { location -> (FileLocation, URL)? in
+            guard let reference = links?.resolver.location(path: location.path, line: location.line),
+                  let url = links?.linkURL(for: reference) else { return nil }
+            return (reference, url)
+        }
+        let details = toolDetails(call, references: references, links: links)
+        let showsDetails = details.length > 0 && (isPending || isExpanded)
+        if showsDetails {
+            output.append(NSAttributedString(string: "\n", attributes: [.font: secondaryFont]))
+            output.append(details)
+        }
+        let disclosure: ChatRowContent.Disclosure? = isPending || details.length == 0 ? nil : (isExpanded ? .expanded : .collapsed)
+        return ChatRowContent(
+            style: .permission, text: output, disclosure: disclosure,
+            permissionChoices: isPending ? PermissionChoice.choices(for: request) : []
+        )
+    }
+
+    /// 応えた後の状態の文。待っている間は nil
+    static func permissionStatus(_ state: PermissionRequestState) -> String? {
+        switch state {
+        case .pending:
+            nil
+        case .decided(.allow(let always, _)):
+            always ? AgentStrings.permissionAllowedAlways : AgentStrings.permissionAllowed
+        case .decided(.reject(_, let reason)):
+            reason.map(AgentStrings.permissionDenied(reason:)) ?? AgentStrings.permissionDenied
+        case .resolved:
+            AgentStrings.permissionWithdrawn
+        }
     }
 
     /// 開いたときの詳細。なければ空

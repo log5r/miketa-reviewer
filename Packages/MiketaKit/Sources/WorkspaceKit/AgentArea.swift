@@ -88,6 +88,9 @@ public final class AgentArea {
     public private(set) var lastConversationChange: ConversationChange = .none
     /// 動いているセッションのターンの境界
     public private(set) var coordinator: TurnCoordinator?
+    /// 動いているセッションの能力（権限モードとモデルの候補、今の値。AG-08、AG-09、AG-28）。動いている
+    /// セッションがなければ nil
+    public private(set) var capabilities: AgentCapabilities?
 
     /// ウィンドウの状態に保存するもの（設計 7.2）
     public var state: AgentAreaState {
@@ -222,8 +225,13 @@ public final class AgentArea {
         forwardNotifier = turnEnvironment.notifier
         turnEnvironment.notifier = self
         coordinator = TurnCoordinator(session: agentSession, environment: turnEnvironment)
+        capabilities = nil
         let events = agentSession.events
         eventTask = Task { [weak self] in
+            let initial = await agentSession.capabilities
+            if let self, self.agentSession === agentSession, self.capabilities == nil {
+                self.capabilities = initial
+            }
             for await event in events {
                 guard let self else { return }
                 await self.receive(event, from: agentSession)
@@ -285,6 +293,26 @@ public final class AgentArea {
         try await agentSession.interrupt()
     }
 
+    /// 権限モードを切り替える（AG-08）。権限確認を省略するモードの警告は呼ぶ側が出す。成功したら能力を読み直す
+    public func setMode(_ mode: AgentModeID) async throws {
+        guard let agentSession else { throw AgentAreaError.noSession }
+        try await agentSession.setMode(mode)
+        await refreshCapabilities(of: agentSession)
+    }
+
+    /// モデルと推論の強さを切り替える（AG-09）。成功したら能力を読み直す
+    public func setModel(_ model: AgentModelID, effort: ReasoningEffort?) async throws {
+        guard let agentSession else { throw AgentAreaError.noSession }
+        try await agentSession.setModel(model, effort: effort)
+        await refreshCapabilities(of: agentSession)
+    }
+
+    private func refreshCapabilities(of source: any AgentSession) async {
+        let updated = await source.capabilities
+        guard source === agentSession else { return }
+        capabilities = updated
+    }
+
     /// CLI を終え、出来事を読み終えて、記録を書き終えるまで待つ。開始・再開の最中なら、それが終わるのを待ち、
     /// できたセッションを付けずに閉じる
     public func close() async {
@@ -308,6 +336,7 @@ public final class AgentArea {
         agentSession = nil
         eventTask = nil
         coordinator = nil
+        capabilities = nil
         forwardNotifier = nil
         promptsAwaitingStart.removeAll()
         startedTurns.removeAll()
@@ -334,8 +363,12 @@ public final class AgentArea {
             session?.status = .ended(termination)
             agentSession = nil
             coordinator = nil
+            capabilities = nil
             forwardNotifier = nil
             return
+        }
+        if case .capabilitiesChanged(let changed) = event.kind {
+            capabilities = changed
         }
         if let entry {
             record(entry, raw: event.raw)
