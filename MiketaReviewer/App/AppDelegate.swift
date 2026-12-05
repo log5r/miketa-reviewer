@@ -330,13 +330,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: - 終了
 
-    /// 終了の流れの段階。未保存の確認（T12）の後、状態の保存の前に、エージェントの終了（フェーズ 3）を足す。
+    /// 終了の流れの段階。未保存の確認（T12）、エージェントの終了（T76）、状態の保存の順。
     /// 終了を許す直前に、確かめていない未保存の変更がないかをもう一度見る（あれば確認からやり直す）
     private func makeTerminationFlow() -> TerminationFlow {
         TerminationFlow(
             steps: [
                 TerminationFlow.reviewUnsavedChangesStep { [windowManager] in
                     await windowManager.reviewUnsavedChangesBeforeTermination()
+                },
+                TerminationFlow.stopAgentsStep { [windowManager] in
+                    await windowManager.confirmStoppingAgentsBeforeTermination()
+                } stop: { [windowManager] in
+                    await windowManager.stopAllAgentSessions()
                 },
                 TerminationFlow.savingStep { [windowManager] in
                     await windowManager.saveAllWorkspaceStates()

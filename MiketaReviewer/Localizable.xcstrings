@@ -580,6 +580,17 @@
         }
       }
     },
+    "Agents are working in %lld windows. Do you want to quit MiketaReviewer?" : {
+      "comment" : "Title of the alert shown when quitting while agents are working in two or more windows. The argument is the number of windows",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個のウインドウでエージェントが作業中です。MiketaReviewer を終了しますか?"
+          }
+        }
+      }
+    },
     "Allow Once" : {
       "comment" : "Button and Agent menu item that allows the agent's pending permission request this time only",
       "localizations" : {
@@ -3028,6 +3039,17 @@
         }
       }
     },
+    "Quit" : {
+      "comment" : "Button in the alert shown when quitting while the agent is working",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了"
+          }
+        }
+      }
+    },
     "Ran %@" : {
       "comment" : "A tool call in the agent conversation. The argument is a shell command",
       "localizations" : {
@@ -3974,6 +3996,28 @@
         }
       }
     },
+    "The agent is working. Do you want to close the window?" : {
+      "comment" : "Title of the alert shown when closing a window while the agent is working",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが作業中です。ウインドウを閉じますか?"
+          }
+        }
+      }
+    },
+    "The agent is working. Do you want to quit MiketaReviewer?" : {
+      "comment" : "Title of the alert shown when quitting while the agent is working",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが作業中です。MiketaReviewer を終了しますか?"
+          }
+        }
+      }
+    },
     "The Agent Isn't Available" : {
       "comment" : "Title of the agent panel notice when no agent can be used",
       "localizations" : {
@@ -3981,6 +4025,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "エージェントを使えません"
+          }
+        }
+      }
+    },
+    "The agent’s current turn is interrupted and the agent stops." : {
+      "comment" : "Added to the alert shown before revoking trust in a folder while the agent is working",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントの今のターンを中断し、エージェントを終了します。"
           }
         }
       }
@@ -4146,6 +4201,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "両側の内容は同じです。"
+          }
+        }
+      }
+    },
+    "The current turn is interrupted and the agent stops. You can resume the session the next time you open the folder." : {
+      "comment" : "Explanation in the alert shown when closing a window or quitting while the agent is working",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今のターンを中断し、エージェントを終了します。次にフォルダを開いたときに、セッションを再開できます。"
           }
         }
       }
@@ -5086,7 +5152,7 @@
       }
     },
     "Close" : {
-      "comment" : "Button that closes a banner above the editor",
+      "comment" : "Button that closes a banner above the editor\nButton in the alert shown when closing a window while the agent is working",
       "localizations" : {
         "ja" : {
           "stringUnit" : {

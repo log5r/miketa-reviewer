@@ -369,6 +369,44 @@ final class AgentPanelUITests: XCTestCase {
         })
     }
 
+    /// ターンの途中でウィンドウを閉じると、先に確かめる。「キャンセル」なら閉じず、「閉じる」なら閉じる（T76。NFR-05、AG-03）
+    @MainActor
+    func testClosingTheWindowDuringATurnAsksFirst() throws {
+        let launch = try UITestLaunch(for: self)
+        launch.agentScenario = Self.interruptScenario
+        let app = launch.makeApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)"]
+        app.launch()
+        let window = UITestLaunch.workspaceWindows(of: app).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+
+        app.menuBars.menuBarItems["Agent"].click()
+        app.menuItems["New Session"].click()
+        let field = window.textViews.element(identifiedBy: Self.messageFieldIdentifier)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let send = window.buttons.element(identifiedBy: Self.sendButtonIdentifier)
+        XCTAssertTrue(send.waitForEnabled(timeout: 10))
+        field.click()
+        field.typeText("Do something long")
+        send.click()
+        // 筋書きは中断の要求を待つので、ターンは終わらない
+        XCTAssertTrue(window.textViews.element(identifiedBy: Self.agentRowIdentifier).waitForExistence(timeout: 10))
+
+        app.typeKey("w", modifierFlags: [.command, .shift])
+        let cancel = window.sheets.buttons.element(identifiedBy: "agent-stop-cancel")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.click()
+        XCTAssertTrue(window.sheets.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(window.exists)
+        XCTAssertTrue(window.buttons.element(identifiedBy: Self.stopButtonIdentifier).exists)
+
+        app.typeKey("w", modifierFlags: [.command, .shift])
+        let close = window.sheets.buttons.element(identifiedBy: "agent-stop-confirm")
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.click()
+        XCTAssertTrue(window.waitForNonExistence(timeout: 10))
+    }
+
     /// 権限要求の行の「今回だけ許可」を押すと、CLI に許可が届き、ターンが続く（T67。AG-06）
     @MainActor
     func testAllowingAPermissionRequestContinuesTheTurn() throws {
