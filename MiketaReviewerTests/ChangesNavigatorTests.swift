@@ -218,6 +218,47 @@ struct ChangesNavigatorTests {
         #expect(documents.documents.count == count)
     }
 
+    /// サブフォルダを開いたとき、ワークスペースの外の行はリポジトリのパスで差分を開く。同じパスでは同じタブを選ぶ（T55。K6）
+    @Test func clickingOutsideRowOpensDiffByRepositoryPath() throws {
+        let (controller, folder) = try makeController()
+        defer {
+            controller.session.close()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let subfolder = try #require(RepositoryPathMapping(
+            workspaceRoot: URL(filePath: "/repo/app", directoryHint: .isDirectory),
+            workTree: URL(filePath: "/repo", directoryHint: .isDirectory)
+        ))
+        let invalid = RepoPath(bytes: [0x62, 0xFF, 0x2E, 0x74, 0x78, 0x74])
+        controller.apply(.list(ChangeList(status: RepositoryStatus(branch: BranchStatus(head: .branch("main"), commit: Self.zero), entries: [
+            Self.tracked("README.md", staged: nil, unstaged: .modified),
+            Self.tracked("app/a.txt", staged: nil, unstaged: .modified),
+            .untracked(invalid),
+        ]), mapping: subfolder), refreshFailed: false))
+        let outline = controller.outlineView
+        let documents = controller.session.documents
+        // 0: 未ステージ、1: README.md（外）、2: app/a.txt、3: 未追跡、4: UTF-8 でないパス
+        outline.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        controller.openDiff(atRow: 1, presentation: .preview)
+        let outside = try #require(documents.diffDocument(at: .outsideWorkspace(RepoPath("README.md"))))
+        #expect(outside.diff?.comparison == .workingTreeToIndex)
+        #expect(outside.isPreview)
+        #expect(documents.diffDocument(at: WorkspacePath("README.md")!) == nil)
+
+        controller.openDiff(atRow: 1, presentation: .pinned)
+        #expect(documents.documents.count == 1)
+        #expect(documents.selected === outside)
+        #expect(!outside.isPreview)
+
+        controller.openDiff(atRow: 2, presentation: .pinned)
+        #expect(documents.diffDocument(at: WorkspacePath("a.txt")!) != nil)
+
+        // UTF-8 でないパスは開けない
+        let count = documents.documents.count
+        controller.openDiff(atRow: 4, presentation: .pinned)
+        #expect(documents.documents.count == count)
+    }
+
     /// 次・前のファイルへ移ると、その行を選ぶ。差分は開かない（T45）
     @Test func selectingAnItemDoesNotOpenIt() throws {
         let (controller, folder) = try makeController()

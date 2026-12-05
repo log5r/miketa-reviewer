@@ -34,6 +34,17 @@
         }
       }
     },
+    "%@ — Outside Workspace" : {
+      "comment" : "Tooltip of a diff tab for a file outside the opened folder (in the same Git repository). The argument is the path from the repository root",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ — ワークスペースの外"
+          }
+        }
+      }
+    },
     "%@, %@" : {
       "comment" : "Accessibility label of a file in the Open Quickly panel. The arguments are the file name and the path of its folder",
       "localizations" : {
@@ -52,6 +63,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@、差分"
+          }
+        }
+      }
+    },
+    "%@, Diff, Outside Workspace" : {
+      "comment" : "Accessibility label of a diff tab for a file outside the opened folder (in the same Git repository). The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@、差分、ワークスペースの外"
           }
         }
       }

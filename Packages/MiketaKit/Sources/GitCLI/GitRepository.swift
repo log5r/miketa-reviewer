@@ -270,6 +270,89 @@ public struct GitRepository: GitStatusReading {
         }
     }
 
+    // MARK: - 作業ツリー（T55）
+
+    /// 作業ツリーの根からのパスのファイルを読む（設計書 2.5 の「ワークスペースの外の差分のタブ」）。
+    /// パスはバイト列のまま扱う（UTF-8 でない名前も読める）。`..` の要素と絶対パスは作業ツリーの外を指しうるので読まない（nil）。
+    /// 途中の要素がシンボリックリンクなら、git と同じくその下のファイルはないものとする（nil。リンク先を読まない）
+    @concurrent
+    public func readWorkingTreeFile(_ path: RepoPath, maxSize: Int64) async throws -> Data? {
+        guard let components = Self.workingTreeComponents(of: path) else { return nil }
+        let root = Darwin.open(location.workTree.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard root >= 0 else { throw Self.posixError(errno) }
+        defer { close(root) }
+        return try Self.readFile(components, under: root, maxSize: maxSize)
+    }
+
+    /// パスの要素（NUL で終わる）。空、NUL を含む、空の要素、`.`、`..` があれば nil
+    static func workingTreeComponents(of path: RepoPath) -> [[CChar]]? {
+        let components = path.bytes.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
+        guard !path.bytes.isEmpty, !path.bytes.contains(0),
+              components.allSatisfy({ !$0.isEmpty && !$0.elementsEqual([0x2E]) && !$0.elementsEqual([0x2E, 0x2E]) })
+        else { return nil }
+        return components.map { ($0 + [0]).map { CChar(bitPattern: $0) } }
+    }
+
+    /// `directory` から要素をたどって読む。途中の要素はリンクをたどらずにディレクトリとして開く（リンクか
+    /// ディレクトリでなければ、その下はないものとして nil）。最後の要素は、リンクならリンク先のパスの文字列、
+    /// 通常のファイルなら内容、ないかほかの種類なら nil
+    static func readFile(_ components: [[CChar]], under directory: Int32, maxSize: Int64) throws -> Data? {
+        guard let last = components.last else { return nil }
+        var parent = directory
+        var opened: [Int32] = []
+        defer { opened.forEach { close($0) } }
+        for component in components.dropLast() {
+            let fd = openat(parent, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else {
+                let code = errno
+                // ない、ディレクトリでない、シンボリックリンク（O_NOFOLLOW で ELOOP か、O_DIRECTORY で ENOTDIR）
+                if code == ENOENT || code == ENOTDIR || code == ELOOP { return nil }
+                throw posixError(code)
+            }
+            opened.append(fd)
+            parent = fd
+        }
+
+        var info = stat()
+        guard fstatat(parent, last, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+            let code = errno
+            if code == ENOENT || code == ENOTDIR { return nil }
+            throw posixError(code)
+        }
+        switch info.st_mode & S_IFMT {
+        case S_IFLNK:
+            var buffer = [UInt8](repeating: 0, count: max(Int(info.st_size), Int(PATH_MAX)) + 1)
+            let count = readlinkat(parent, last, &buffer, buffer.count)
+            guard count >= 0 else { throw posixError(errno) }
+            return Data(buffer[..<count])
+        case S_IFREG:
+            guard Int64(info.st_size) <= maxSize else { throw CocoaError(.fileReadTooLarge) }
+            let fd = openat(parent, last, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+            guard fd >= 0 else { throw posixError(errno) }
+            defer { close(fd) }
+            var data = Data()
+            var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+            while true {
+                try Task.checkCancellation()
+                let count = read(fd, &chunk, chunk.count)
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw posixError(errno)
+                }
+                if count == 0 { return data }
+                data.append(contentsOf: chunk[..<count])
+                // 読んでいる間に伸びたファイルも上限で止める
+                guard Int64(data.count) <= maxSize else { throw CocoaError(.fileReadTooLarge) }
+            }
+        default:
+            return nil
+        }
+    }
+
+    private static func posixError(_ code: Int32) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+
     // MARK: - 内部
 
     /// 改行で終わる行を `count` 個取る

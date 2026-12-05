@@ -6,7 +6,7 @@ struct EditorTabBarItem: Equatable {
     var id: ObjectIdentifier
     /// ファイル名
     var name: String
-    /// 相対パス（ツールチップと、UI テストの識別子）
+    /// 相対パス（ツールチップと、UI テストの識別子）。ワークスペースの外の差分のタブ（T55）ではリポジトリのパス
     var relativePath: String
     /// プレビュータブか（名前を斜体にする。仕様 ED-10）
     var isPreview: Bool
@@ -18,6 +18,13 @@ struct EditorTabBarItem: Equatable {
     var isDiff = false
     /// ディスクとの比較のタブか（T51。読み上げに「ディスクとの比較」を添え、識別子を分ける）
     var isDiskComparison = false
+    /// ワークスペースの外の差分のタブか（T55。ツールチップと読み上げに「ワークスペースの外」を添え、識別子を分ける）
+    var isOutsideWorkspace = false
+
+    /// ツールチップとアクセシビリティのヘルプ。ワークスペースの外なら、そのことを添える（T55）
+    var helpText: String {
+        isOutsideWorkspace ? DiffTabPresentation.outsideWorkspaceHelp(path: relativePath) : relativePath
+    }
 }
 
 /// 中央のタブバー（設計書 2.3）。Xcode に倣った軽いビュー。
@@ -37,6 +44,8 @@ final class EditorTabBarView: NSView {
     static let diffTabAccessibilityIdentifierPrefix = "editor-diff-tab:"
     /// ディスクとの比較のタブの識別子の接頭辞（T51）
     static let diskComparisonTabAccessibilityIdentifierPrefix = "editor-disk-comparison-tab:"
+    /// ワークスペースの外の差分のタブの識別子の接頭辞（T55）。後ろはリポジトリのパス
+    static let outsideDiffTabAccessibilityIdentifierPrefix = "editor-outside-diff-tab:"
 
     /// 差分のタブのアイコン
     static var diffIcon: NSImage {
@@ -357,7 +366,7 @@ final class EditorTabItemView: NSView {
             )
         } else {
             titleField.stringValue = item.name
-            toolTip = item.relativePath
+            toolTip = item.helpText
         }
         applyAppearance()
         applyCloseControls()
@@ -449,6 +458,9 @@ final class EditorTabItemView: NSView {
         if item.isDiskComparison {
             return DiffTabPresentation.diskComparisonTabAccessibilityLabel(name: item.name)
         }
+        if item.isOutsideWorkspace {
+            return DiffTabPresentation.outsideWorkspaceTabAccessibilityLabel(name: item.name)
+        }
         if item.isDiff {
             return DiffTabPresentation.tabAccessibilityLabel(name: item.name)
         }
@@ -481,11 +493,13 @@ final class EditorTabItemView: NSView {
         NSNumber(value: isSelected ? 1 : 0)
     }
 
-    override func accessibilityHelp() -> String? { item.relativePath }
+    override func accessibilityHelp() -> String? { item.helpText }
 
     override func accessibilityIdentifier() -> String {
         let prefix = if item.isDiskComparison {
             EditorTabBarView.diskComparisonTabAccessibilityIdentifierPrefix
+        } else if item.isOutsideWorkspace {
+            EditorTabBarView.outsideDiffTabAccessibilityIdentifierPrefix
         } else if item.isDiff {
             EditorTabBarView.diffTabAccessibilityIdentifierPrefix
         } else {

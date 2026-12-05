@@ -181,6 +181,14 @@ public final class RepositoryModel {
         return try await client.readBlob(source, path: path, form: form)
     }
 
+    /// 作業ツリーのファイルを、リポジトリのパスで読む（T55。ワークスペースの外の差分のタブ）。
+    /// 上限は開く文書と同じ（`OpenDocuments.defaultMaximumFileSize`）。信頼済みで開けているときだけ。
+    /// そうでなければ `RepositoryError.notAvailable`
+    public func readWorkingTreeFile(_ path: RepoPath) async throws -> Data? {
+        guard isTrustedNow, let client else { throw RepositoryError.notAvailable }
+        return try await client.readWorkingTreeFile(path, maxSize: OpenDocuments.defaultMaximumFileSize)
+    }
+
     /// リポジトリのパスをワークスペースのパスに変える。外のパスは捨てる。メインアクターの外で動く
     @concurrent
     nonisolated private static func workspacePaths(of paths: [RepoPath], mapping: RepositoryPathMapping) async throws -> [WorkspacePath] {

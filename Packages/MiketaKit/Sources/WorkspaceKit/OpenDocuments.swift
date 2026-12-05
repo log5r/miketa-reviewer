@@ -1,4 +1,5 @@
 import Foundation
+import GitKit
 import Observation
 import os
 
@@ -73,9 +74,14 @@ public final class OpenDocuments: FileOpenRequestHandling {
         documents.first { $0.kind == .file && $0.path == path }
     }
 
-    /// `path` の差分のタブ（T43）
+    /// `path`（ワークスペースの中）の差分のタブ（T43）
     public func diffDocument(at path: WorkspacePath) -> OpenDocument? {
-        documents.first { $0.kind == .diff && $0.path == path }
+        diffDocument(at: .workspace(path))
+    }
+
+    /// `location` の差分のタブ（T55。ワークスペースの外のタブも引ける）
+    public func diffDocument(at location: DiffTabLocation) -> OpenDocument? {
+        documents.first { $0.diffLocation == location }
     }
 
     // MARK: - 開く（仕様 ED-10、FT-01）
@@ -109,7 +115,14 @@ public final class OpenDocuments: FileOpenRequestHandling {
     /// （固定の要求なら固定にする）。プレビュー・固定の規則はエディタのタブと同じで、プレビュータブを共有する
     @discardableResult
     public func openDiff(_ path: WorkspacePath, comparison: DiffComparison, presentation: FileOpenRequest.Presentation) -> OpenDocument {
-        if let existing = diffDocument(at: path) {
+        openDiff(.workspace(path), comparison: comparison, presentation: presentation)
+    }
+
+    /// 差分のタブを開いて選ぶ。ワークスペースの外のファイル（T55。計画 2 の K6）はリポジトリのパスで開く。
+    /// 規則は `openDiff(_:comparison:presentation:)`（ワークスペースのパス）と同じ
+    @discardableResult
+    public func openDiff(_ location: DiffTabLocation, comparison: DiffComparison, presentation: FileOpenRequest.Presentation) -> OpenDocument {
+        if let existing = diffDocument(at: location) {
             if presentation == .pinned {
                 existing.isPreview = false
             }
@@ -120,7 +133,7 @@ public final class OpenDocuments: FileOpenRequestHandling {
             select(existing)
             return existing
         }
-        let document = OpenDocument(path: path, isPreview: presentation == .preview, comparison: comparison)
+        let document = OpenDocument(location: location, isPreview: presentation == .preview, comparison: comparison)
         insert(document, presentation: presentation)
         select(document)
         return document
@@ -351,7 +364,8 @@ public final class OpenDocuments: FileOpenRequestHandling {
     /// - 動かす前の保存の待ちは呼び出し側（`WorkspaceSession.moveItem(at:to:)`）が行う
     @discardableResult
     public func relocate(for move: PathMove) -> [OpenDocument] {
-        let moving = documents.filter { move.relocated($0.path) != nil }
+        // ワークスペースの外の差分のタブ（T55）はワークスペースのパスを持たないので付け替えない
+        let moving = documents.filter { $0.outsideWorkspacePath == nil && move.relocated($0.path) != nil }
         guard !moving.isEmpty else { return [] }
         let destinations = Set(moving.compactMap { document in move.relocated(document.path).map { TabKey(path: $0, kind: document.kind) } })
         let stale = documents.filter { document in
@@ -471,11 +485,19 @@ public final class OpenDocuments: FileOpenRequestHandling {
     public var state: OpenDocumentsState {
         let selection = selected?.kind == .diskComparison ? selected.flatMap { document(at: $0.path) } : selected
         return OpenDocumentsState(
-            tabs: documents.filter { $0.kind != .diskComparison }.map {
-                OpenDocumentTabState(path: $0.path, isPreview: $0.isPreview, viewState: $0.viewState, diff: $0.diff?.comparison)
+            tabs: documents.filter { $0.kind != .diskComparison }.map { document in
+                if let repositoryPath = document.outsideWorkspacePath, let comparison = document.diff?.comparison {
+                    // ワークスペースの外の差分のタブ（T55）
+                    OpenDocumentTabState(repositoryPath: repositoryPath, isPreview: document.isPreview, diff: comparison)
+                } else {
+                    OpenDocumentTabState(
+                        path: document.path, isPreview: document.isPreview, viewState: document.viewState, diff: document.diff?.comparison
+                    )
+                }
             },
-            selectedPath: selection?.path,
-            selectedIsDiff: selection?.kind == .diff
+            selectedPath: selection?.outsideWorkspacePath == nil ? selection?.path : nil,
+            selectedIsDiff: selection?.kind == .diff,
+            selectedRepositoryPath: selection?.outsideWorkspacePath
         )
     }
 
@@ -502,14 +524,16 @@ public final class OpenDocuments: FileOpenRequestHandling {
         documents = kept.map { entry in
             let isPreview = entry.tab.isPreview && !hasPreview
             hasPreview = hasPreview || isPreview
-            let document = OpenDocument(path: entry.tab.path, isPreview: isPreview, comparison: entry.tab.diff)
+            let document = if let location = entry.tab.diffLocation, let comparison = entry.tab.diff {
+                OpenDocument(location: location, isPreview: isPreview, comparison: comparison)
+            } else {
+                OpenDocument(path: entry.tab.path, isPreview: isPreview)
+            }
             document.viewState = entry.tab.viewState
             return document
         }
         // 選択中のタブ。除かれていたら、保存した並びで次にあったタブを、なければ最後のタブを選ぶ
-        let savedSelection = state.selectedPath.flatMap { path in
-            state.tabs.firstIndex { $0.path == path && ($0.diff != nil) == state.selectedIsDiff }
-        } ?? 0
+        let savedSelection = state.selectedIndex ?? 0
         let position = kept.firstIndex { $0.savedIndex >= savedSelection } ?? kept.count - 1
         select(documents[position])
     }
@@ -555,23 +579,52 @@ public final class OpenDocument {
     public let kind: OpenDocumentKind
     /// 差分のタブの状態。`kind` が `.diff` のときだけ（T43）
     public let diff: DiffDocument?
+    /// ワークスペースの外の差分のタブ（T55）のリポジトリのパス。ほかの文書では nil。
+    ///
+    /// このタブの `path` は `.root` にする。ルートはどのタブにもならないので、ワークスペースのパスで文書を探す処理
+    /// （`document(at:)`、外部変更、名前変更・移動の付け替え）はこのタブに結び付かない（設計 2.5）
+    public let outsideWorkspacePath: RepoPath?
 
     /// - Parameter comparison: 差分のタブなら比較対象。nil ならエディタのタブ
     convenience init(path: WorkspacePath, isPreview: Bool, comparison: DiffComparison? = nil) {
         self.init(path: path, isPreview: isPreview, kind: comparison == nil ? .file : .diff, comparison: comparison)
     }
 
+    /// 差分のタブ（T55）。ワークスペースの外ならリポジトリのパスで持つ
+    convenience init(location: DiffTabLocation, isPreview: Bool, comparison: DiffComparison) {
+        switch location {
+        case .workspace(let path):
+            self.init(path: path, isPreview: isPreview, kind: .diff, comparison: comparison)
+        case .outsideWorkspace(let repoPath):
+            self.init(path: .root, isPreview: isPreview, kind: .diff, comparison: comparison, outsideWorkspacePath: repoPath)
+        }
+    }
+
     /// - Parameter comparison: Git の差分のタブ（`.diff`）の比較対象。ほかの種類では nil
-    init(path: WorkspacePath, isPreview: Bool, kind: OpenDocumentKind, comparison: DiffComparison? = nil) {
+    init(path: WorkspacePath, isPreview: Bool, kind: OpenDocumentKind, comparison: DiffComparison? = nil, outsideWorkspacePath: RepoPath? = nil) {
+        precondition(outsideWorkspacePath == nil || kind == .diff, "ワークスペースの外に開けるのは差分のタブだけ")
         self.path = path
         self.isPreview = isPreview
         self.kind = kind
+        self.outsideWorkspacePath = outsideWorkspacePath
         diff = kind.showsDiff ? DiffDocument(comparison: comparison) : nil
     }
 
     /// ファイルの名前（パスの最後の要素）
     public var name: String {
-        path.name
+        outsideWorkspacePath.map(DiffTabLocation.name(of:)) ?? path.name
+    }
+
+    /// Git の差分のタブ（`.diff`）が指すファイル（T55）。ほかの種類では nil
+    public var diffLocation: DiffTabLocation? {
+        guard kind == .diff else { return nil }
+        return outsideWorkspacePath.map(DiffTabLocation.outsideWorkspace) ?? .workspace(path)
+    }
+
+    /// 表示するパス（タブのツールチップ、差分の見出し）。ワークスペースの外の差分のタブはリポジトリのパス、
+    /// ほかはワークスペースの相対パス
+    public var displayPath: String {
+        outsideWorkspacePath?.string ?? path.description
     }
 
     /// テキストとして読めた文書。ほかの中身なら nil

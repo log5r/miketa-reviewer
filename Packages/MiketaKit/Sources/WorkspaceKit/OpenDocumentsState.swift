@@ -1,4 +1,5 @@
 import Foundation
+import GitKit
 
 /// 開いているタブの保存する状態（仕様 WS-05、設計 7.2）。`window-state.json` の `openDocuments`。
 ///
@@ -7,34 +8,65 @@ import Foundation
 public struct OpenDocumentsState: Codable, Sendable, Equatable {
     /// タブの並び（先頭が左）
     public var tabs: [OpenDocumentTabState]
-    /// 選択中のタブのパス。どのタブにもなければ nil
+    /// 選択中のタブのパス。どのタブにもないか、選択中のタブがワークスペースの外の差分のタブなら nil
     public var selectedPath: WorkspacePath?
     /// 選択中のタブが差分のタブか（T43。同じパスのエディタのタブと区別する）
     public var selectedIsDiff: Bool
+    /// 選択中のタブがワークスペースの外の差分のタブ（T55）なら、そのリポジトリのパス
+    public var selectedRepositoryPath: RepoPath?
 
     private struct TabKey: Hashable {
         var path: WorkspacePath
+        var repositoryPath: RepoPath?
         var isDiff: Bool
+
+        init(_ tab: OpenDocumentTabState) {
+            path = tab.path
+            repositoryPath = tab.repositoryPath
+            isDiff = tab.diff != nil
+        }
     }
 
-    public init(tabs: [OpenDocumentTabState] = [], selectedPath: WorkspacePath? = nil, selectedIsDiff: Bool = false) {
+    public init(
+        tabs: [OpenDocumentTabState] = [],
+        selectedPath: WorkspacePath? = nil,
+        selectedIsDiff: Bool = false,
+        selectedRepositoryPath: RepoPath? = nil
+    ) {
         var seen: Set<TabKey> = []
         var hasPreview = false
         self.tabs = tabs.compactMap { tab in
-            guard !tab.path.isRoot, seen.insert(TabKey(path: tab.path, isDiff: tab.diff != nil)).inserted else { return nil }
+            guard tab.isValid, seen.insert(TabKey(tab)).inserted else { return nil }
             var tab = tab
             tab.isPreview = tab.isPreview && !hasPreview
             hasPreview = hasPreview || tab.isPreview
             return tab
         }
         let tabs = self.tabs
-        let selection = selectedPath.flatMap { path in tabs.first { $0.path == path && ($0.diff != nil) == selectedIsDiff } }
-        self.selectedPath = selection?.path
+        let selection: OpenDocumentTabState? = if let selectedRepositoryPath {
+            tabs.first { $0.repositoryPath == selectedRepositoryPath }
+        } else {
+            selectedPath.flatMap { path in
+                tabs.first { $0.repositoryPath == nil && $0.path == path && ($0.diff != nil) == selectedIsDiff }
+            }
+        }
+        self.selectedRepositoryPath = selection?.repositoryPath
+        self.selectedPath = selection?.repositoryPath == nil ? selection?.path : nil
         self.selectedIsDiff = selection?.diff != nil
     }
 
+    /// `selectedPath`、`selectedIsDiff`、`selectedRepositoryPath` が指すタブの位置
+    public var selectedIndex: Int? {
+        if let selectedRepositoryPath {
+            return tabs.firstIndex { $0.repositoryPath == selectedRepositoryPath }
+        }
+        return selectedPath.flatMap { path in
+            tabs.firstIndex { $0.repositoryPath == nil && $0.path == path && ($0.diff != nil) == selectedIsDiff }
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case tabs, selectedPath, selectedIsDiff
+        case tabs, selectedPath, selectedIsDiff, selectedRepositoryPath
     }
 
     public init(from decoder: any Decoder) throws {
@@ -42,7 +74,13 @@ public struct OpenDocumentsState: Codable, Sendable, Equatable {
         let tabs = container.decodeLeniently([Lenient<OpenDocumentTabState>].self, forKey: .tabs, default: [])
         let selected = container.decodeLeniently(String?.self, forKey: .selectedPath, default: nil)
         let selectedIsDiff = container.decodeLeniently(Bool.self, forKey: .selectedIsDiff, default: false)
-        self.init(tabs: tabs.compactMap(\.value), selectedPath: selected.flatMap(WorkspacePath.init), selectedIsDiff: selectedIsDiff)
+        let selectedRepository = container.decodeLeniently(String?.self, forKey: .selectedRepositoryPath, default: nil)
+        self.init(
+            tabs: tabs.compactMap(\.value),
+            selectedPath: selected.flatMap(WorkspacePath.init),
+            selectedIsDiff: selectedIsDiff,
+            selectedRepositoryPath: selectedRepository.flatMap(OpenDocumentTabState.repositoryPath(from:))
+        )
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -52,12 +90,13 @@ public struct OpenDocumentsState: Codable, Sendable, Equatable {
         if selectedIsDiff {
             try container.encode(selectedIsDiff, forKey: .selectedIsDiff)
         }
+        try container.encodeIfPresent(selectedRepositoryPath?.string, forKey: .selectedRepositoryPath)
     }
 }
 
 /// 1 つのタブの保存する状態
 public struct OpenDocumentTabState: Codable, Sendable, Equatable {
-    /// ファイルのパス
+    /// ファイルのパス。ワークスペースの外の差分のタブ（T55）では `.root`（書かない）
     public var path: WorkspacePath
     /// プレビュータブか（仕様 ED-10）
     public var isPreview: Bool
@@ -65,6 +104,8 @@ public struct OpenDocumentTabState: Codable, Sendable, Equatable {
     public var viewState: TextViewState?
     /// 差分のタブなら比較対象（T43）。エディタのタブは nil
     public var diff: DiffComparison?
+    /// ワークスペースの外の差分のタブ（T55）のリポジトリのパス。ほかのタブは nil
+    public var repositoryPath: RepoPath?
 
     public init(path: WorkspacePath, isPreview: Bool = false, viewState: TextViewState? = nil, diff: DiffComparison? = nil) {
         self.path = path
@@ -73,17 +114,58 @@ public struct OpenDocumentTabState: Codable, Sendable, Equatable {
         self.diff = diff
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case path, isPreview, viewState, diff
+    /// ワークスペースの外の差分のタブ（T55）
+    public init(repositoryPath: RepoPath, isPreview: Bool = false, diff: DiffComparison) {
+        path = .root
+        self.isPreview = isPreview
+        self.diff = diff
+        self.repositoryPath = repositoryPath
     }
 
-    /// パスか比較対象（あるとき）が読めなければ投げる（そのタブは捨てられる）。ほかの項目は読めなければ既定値にする
+    /// 開いている差分のタブの形。ワークスペースの外ならリポジトリのパス（T55）
+    public var diffLocation: DiffTabLocation? {
+        guard diff != nil else { return nil }
+        return repositoryPath.map(DiffTabLocation.outsideWorkspace) ?? .workspace(path)
+    }
+
+    /// 復元できる形か。ワークスペースのタブはルートでないパス、外の差分のタブは保存の形で表せるリポジトリのパスと比較対象を持つ
+    var isValid: Bool {
+        if let repositoryPath {
+            return diff != nil && path.isRoot && Self.repositoryPath(from: repositoryPath.string) == repositoryPath
+        }
+        return !path.isRoot
+    }
+
+    /// 保存したリポジトリのパスを読む。ワークスペースのパスと同じ規則（空でなく、空の要素、`.`、`..`、先頭や末尾の `/`、
+    /// NUL を含まない）で確かめる
+    static func repositoryPath(from string: String) -> RepoPath? {
+        guard let path = WorkspacePath(string), !path.isRoot else { return nil }
+        return RepoPath(path.description)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case path, isPreview, viewState, diff, repositoryPath
+    }
+
+    /// パスか比較対象（あるとき）が読めなければ投げる（そのタブは捨てられる）。ほかの項目は読めなければ既定値にする。
+    /// `repositoryPath` があればワークスペースの外の差分のタブで、比較対象がなければ投げる
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        guard let path = WorkspacePath(try container.decode(String.self, forKey: .path)), !path.isRoot else {
-            throw DecodingError.dataCorruptedError(forKey: .path, in: container, debugDescription: "相対パスとして不正")
+        if container.contains(.repositoryPath) {
+            guard let repositoryPath = Self.repositoryPath(from: try container.decode(String.self, forKey: .repositoryPath)) else {
+                throw DecodingError.dataCorruptedError(forKey: .repositoryPath, in: container, debugDescription: "リポジトリのパスとして不正")
+            }
+            guard container.contains(.diff) else {
+                throw DecodingError.dataCorruptedError(forKey: .diff, in: container, debugDescription: "外のタブに比較対象がない")
+            }
+            self.repositoryPath = repositoryPath
+            path = .root
+        } else {
+            guard let path = WorkspacePath(try container.decode(String.self, forKey: .path)), !path.isRoot else {
+                throw DecodingError.dataCorruptedError(forKey: .path, in: container, debugDescription: "相対パスとして不正")
+            }
+            self.path = path
         }
-        self.path = path
         isPreview = container.decodeLeniently(Bool.self, forKey: .isPreview, default: false)
         viewState = container.decodeLeniently(TextViewState?.self, forKey: .viewState, default: nil)
         if container.contains(.diff) {
@@ -98,7 +180,11 @@ public struct OpenDocumentTabState: Codable, Sendable, Equatable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(path.description, forKey: .path)
+        if let repositoryPath {
+            try container.encode(repositoryPath.string, forKey: .repositoryPath)
+        } else {
+            try container.encode(path.description, forKey: .path)
+        }
         try container.encode(isPreview, forKey: .isPreview)
         try container.encodeIfPresent(viewState, forKey: .viewState)
         try container.encodeIfPresent(diff?.rawValue, forKey: .diff)

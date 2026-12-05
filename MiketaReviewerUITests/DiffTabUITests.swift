@@ -4,7 +4,7 @@ import XCTest
 /// 差分のタブ（T43。DF-13、DF-17、WS-05。設計書 2.5 の「差分のタブ」）。
 ///
 /// 「変更」ナビゲータの行（識別子「change-<グループ>-<リポジトリのパス>」）をクリックして開く。差分のタブは識別子
-/// `editor-diff-tab:<相対パス>`、比較対象のポップアップボタンは `diff-comparison`、差分の表は `diff-table`、
+/// `editor-diff-tab:<相対パス>`（ワークスペースの外は `editor-outside-diff-tab:<リポジトリのパス>`。T55）、比較対象のポップアップボタンは `diff-comparison`、差分の表は `diff-table`、
 /// 差分を出さないときの案内は `diff-notice`。メニューを名前で探すので、英語で起動する
 final class DiffTabUITests: XCTestCase {
     private enum Identifier {
@@ -126,6 +126,35 @@ final class DiffTabUITests: XCTestCase {
         XCTAssertTrue(restored.waitForExistence(timeout: 10))
         XCTAssertTrue(diffTab("a.txt", in: restored).waitForExistence(timeout: 10))
         XCTAssertTrue(waitForValue(of: comparison(in: restored), toBe: "Index vs. HEAD"))
+    }
+
+    /// サブフォルダを開いたワークスペースで、外の変更の行をクリックすると差分のタブが開き、再起動の後に戻る（T55。K6、WS-05）。
+    /// 外の差分のタブの識別子は `editor-outside-diff-tab:<リポジトリのパス>`
+    @MainActor
+    func testOutsideChangeOpensDiffTabAndIsRestored() throws {
+        let launch = try UITestLaunch(for: self)
+        try UITestGit.makeRepository(launch, files: ["README.md", "app/a.txt"])
+        try Data("text\nchanged outside\n".utf8).write(to: launch.workspaceFolder.appending(path: "README.md"))
+        let subfolder = launch.workspaceFolder.appending(path: "app", directoryHint: .isDirectory)
+        let app = launch.makeApplication(opening: [subfolder.path(percentEncoded: false)], trustingWorkspaces: true)
+        app.launchArguments += ["-AppleLanguages", "(en)", "-MiketaIsolateGitConfig", "YES"]
+        let window = launchChanges(app)
+
+        let readme = row("unstaged", "README.md", in: window)
+        XCTAssertTrue(readme.waitForExistence(timeout: 10))
+        readme.doubleClick()
+        let tab = window.descendant(identifiedBy: Identifier.tabBar).descendant(identifiedBy: "editor-outside-diff-tab:README.md")
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        XCTAssertTrue(window.tables.element(identifiedBy: Identifier.table).waitForExistence(timeout: 10))
+
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+        app.launch()
+        let restored = UITestLaunch.workspaceWindows(of: app).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 10))
+        let restoredTab = restored.descendant(identifiedBy: Identifier.tabBar).descendant(identifiedBy: "editor-outside-diff-tab:README.md")
+        XCTAssertTrue(restoredTab.waitForExistence(timeout: 10))
+        XCTAssertTrue(restored.tables.element(identifiedBy: Identifier.table).waitForExistence(timeout: 10))
     }
 
     /// 表示メニューで並べる表示とインラインを切り替える（T42 の切り替えを差分のタブから使う）

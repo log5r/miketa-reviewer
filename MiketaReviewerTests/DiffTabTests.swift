@@ -387,6 +387,54 @@ final class DiffTabTests {
         #expect(fixture.tabs.tabBar.tabViews.first?.item.isDiff == false)
     }
 
+    // MARK: - ワークスペースの外の差分のタブ（T55。計画 2 の K6）
+
+    /// 外のタブは同じ相対パスのエディタに結び付かず、未保存の変更のバナーを出さない。タブバーでは
+    /// ファイル名を見出しに、リポジトリのパスと「ワークスペースの外」をツールチップに出し、識別子と読み上げを分ける
+    @Test func outsideTabIsNotTiedToTheEditor() async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        let fixture = try makeFixture()
+        let file = await fixture.open("a.txt", .pinned)
+        let editor = try #require(try fixture.controller(for: file).editor)
+        editor.textView.insertText("X", replacementRange: NSRange(location: 0, length: 0))
+        #expect(file.hasUnsavedChanges)
+
+        let location = DiffTabLocation.outsideWorkspace(RepoPath("docs/a.txt"))
+        let document = fixture.documents.openDiff(location, comparison: .workingTreeToIndex, presentation: .pinned)
+        fixture.tabs.applyModelChanges()
+        let controller = try #require(fixture.tabs.selectedDiffTabViewController)
+        _ = controller.view
+        controller.applyModelChanges()
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+
+        #expect(document.outsideWorkspacePath == RepoPath("docs/a.txt"))
+        #expect(DiffTabViewController.editorDocument(of: document, in: fixture.documents) == nil)
+        #expect(controller.unsavedBanner == nil)
+        #expect(controller.diffViewController != nil)
+
+        let tabView = try #require(fixture.tabs.tabBar.tabViews.last)
+        #expect(tabView.item.isDiff)
+        #expect(tabView.item.isOutsideWorkspace)
+        #expect(tabView.item.name == "a.txt")
+        #expect(tabView.toolTip == DiffTabPresentation.outsideWorkspaceHelp(path: "docs/a.txt"))
+        #expect(tabView.accessibilityHelp() == DiffTabPresentation.outsideWorkspaceHelp(path: "docs/a.txt"))
+        #expect(tabView.accessibilityIdentifier() == EditorTabBarView.outsideDiffTabAccessibilityIdentifierPrefix + "docs/a.txt")
+        #expect(tabView.accessibilityLabel() == DiffTabPresentation.outsideWorkspaceTabAccessibilityLabel(name: "a.txt"))
+
+        // 「比較する」は外のタブでは何もしない（エディタのタブがない）
+        let count = fixture.documents.documents.count
+        controller.compareWithDisk()
+        #expect(fixture.documents.documents.count == count)
+    }
+
+    /// 外のタブの読み上げとツールチップは日本語に訳してある
+    @Test func outsideTabStringsAreLocalized() throws {
+        let bundle = try #require(Bundle.main.path(forResource: "ja", ofType: "lproj").flatMap(Bundle.init(path:)))
+        #expect(bundle.localizedString(forKey: "%@, Diff, Outside Workspace", value: nil, table: nil) == "%@、差分、ワークスペースの外")
+        #expect(bundle.localizedString(forKey: "%@ — Outside Workspace", value: nil, table: nil) == "%@ — ワークスペースの外")
+    }
+
     /// 閉じると計算を止める
     @Test func closingDiffTabCancelsLoading() throws {
         defer { tearDown() }

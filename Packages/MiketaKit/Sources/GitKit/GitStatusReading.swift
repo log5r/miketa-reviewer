@@ -47,6 +47,12 @@ public protocol GitStatusReading: Sendable {
     func readBlob(_ source: BlobSource, path: RepoPath, form: BlobForm) async throws -> Data?
     /// git の一覧（仕様 NAV-01）。追跡中のファイルと、無視されていない未追跡ファイル。リポジトリ全体のパス
     func listFiles() async throws -> [RepoPath]
+    /// 作業ツリーのファイルの内容（T55。ワークスペースの外の差分のタブ。設計書 2.5）。
+    ///
+    /// シンボリックリンクはたどらず、リンク先のパスの文字列（`readlink(2)` のバイト列。git の blob と同じ）を返す。
+    /// ない、通常のファイルでもリンクでもない（ディレクトリ、サブモジュール）ときは nil。
+    /// - Throws: 大きさが `maxSize` を超えれば `CocoaError(.fileReadTooLarge)`。読めなければ `POSIXError`
+    func readWorkingTreeFile(_ path: RepoPath, maxSize: Int64) async throws -> Data?
 }
 
 /// Git の操作の口（設計書 5.1）。ワークスペースのホストが、信頼済みのときだけ返す。

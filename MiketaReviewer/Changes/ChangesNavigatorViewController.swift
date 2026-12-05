@@ -283,12 +283,13 @@ final class ChangesNavigatorViewController: NSViewController {
     }
 
     /// 行の差分を開く。シングルクリックはプレビュー、ダブルクリックは固定（ファイルツリーと同じ）。
-    /// 比較対象はグループの既定（K5）。複数選択（⌘、⇧ クリック）のシングルクリックと、ワークスペースの外のファイルでは開かない
+    /// 比較対象はグループの既定（K5）。ワークスペースの外のファイルはリポジトリのパスで開く（T55）。
+    /// 複数選択（⌘、⇧ クリック）のシングルクリックと、UTF-8 でないパスでは開かない
     func openDiff(atRow row: Int, presentation: FileOpenRequest.Presentation) {
         guard row >= 0, presentation == .pinned || outlineView.selectedRowIndexes == IndexSet(integer: row),
-              let item = (outlineView.item(atRow: row) as? ItemNode)?.item, let path = item.workspacePath
+              let item = (outlineView.item(atRow: row) as? ItemNode)?.item, let location = item.diffLocation
         else { return }
-        session.documents.openDiff(path, comparison: .default(for: item.group), presentation: presentation)
+        session.documents.openDiff(location, comparison: .default(for: item.group), presentation: presentation)
     }
 
     // MARK: - 操作（GIT-02、GIT-03）

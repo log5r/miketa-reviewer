@@ -180,12 +180,13 @@ final class EditorTabsViewController: NSViewController {
                 EditorTabBarItem(
                     id: ObjectIdentifier(document),
                     name: document.name,
-                    relativePath: document.path.description,
+                    relativePath: document.displayPath,
                     isPreview: document.isPreview,
                     isEdited: document.hasUnsavedChanges,
                     isMissingOnDisk: document.diskStatus == .missing,
                     isDiff: document.kind.showsDiff,
-                    isDiskComparison: document.kind == .diskComparison
+                    isDiskComparison: document.kind == .diskComparison,
+                    isOutsideWorkspace: document.outsideWorkspacePath != nil
                 )
             },
             selectedID: documents.selected.map(ObjectIdentifier.init)
