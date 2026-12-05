@@ -16,13 +16,16 @@ public enum PromptMentions {
         return text
     }
 
-    /// 補完で `@` の後に入れる文字列。フォルダは末尾に `/`、空白を含めば引用符で囲む
+    /// 補完で `@` の後に入れる文字列。フォルダは末尾に `/`。引用符のないメンションで読めないパス（空白、`@`、`#` を
+    /// 含むもの、末尾が句読点のもの）は引用符で囲む
     public static func completionText(path: String, isDirectory: Bool) -> String {
         var path = path
         if isDirectory, !path.hasSuffix("/") {
             path += "/"
         }
-        return path.contains(where: \.isWhitespace) ? "\"\(path)\"" : path
+        let needsQuotes = path.contains { $0.isWhitespace || $0 == "@" || $0 == "#" }
+            || path.unicodeScalars.last.map(trailingPunctuation.contains) == true
+        return needsQuotes ? "\"\(path)\"" : path
     }
 
     // MARK: - 解析

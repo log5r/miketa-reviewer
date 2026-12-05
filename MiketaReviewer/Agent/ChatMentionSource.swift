@@ -55,12 +55,14 @@ final class ChatMentionSource {
     // MARK: - ドラッグ（FT-07）
 
     /// ドラッグとペーストボードの中の参照。ツリーの項目（アプリ専用の型）を先に読み、なければファイル URL のうち
-    /// ワークスペースの中のものを読む。ワークスペースの外とないものは除く（空なら受け付けない）
+    /// ワークスペースの中のものを読む。ワークスペースの外とないものは除く（空なら受け付けない）。ツリーの項目は、元の
+    /// ルートがこのワークスペースのものだけを受け付ける（ほかのウィンドウのツリーからのドラッグを、このワークスペースの
+    /// 同じ相対パスのファイルにしない）
     func references(in pasteboard: NSPasteboard) -> [FileReference] {
-        let treePaths = FileTreePasteboard.draggedPaths(in: pasteboard)
-        let paths = treePaths.isEmpty
+        let treeItems = FileTreePasteboard.draggedItems(in: pasteboard)
+        let paths = treeItems.isEmpty
             ? FileTreePasteboard.fileURLs(in: pasteboard).compactMap { locations.workspacePath(for: $0.path(percentEncoded: false)) }
-            : treePaths
+            : treeItems.compactMap { item in item.rootPath.map(locations.isRoot) == true ? item.path : nil }
         return paths.compactMap { reference(for: $0) }
     }
 

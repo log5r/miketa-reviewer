@@ -12,6 +12,16 @@ nonisolated enum AgentSelectionLines {
         return (first + 1)...(last + 1)
     }
 
+    /// 差分の文字の選択にかかる表の行。選択の終わりが行の先頭なら、その行は含めない。空の選択なら nil
+    static func tableRows(of selection: DiffTextSelection) -> ClosedRange<Int>? {
+        guard !selection.isEmpty else { return nil }
+        let rows = selection.rows
+        if selection.end.offset == 0, rows.upperBound > rows.lowerBound {
+            return rows.lowerBound...(rows.upperBound - 1)
+        }
+        return rows
+    }
+
     /// 差分の選択した行の、新しい側の行。新しい側の行がなければ nil（ファイル全体）
     static func lines(ofNewSideOf rows: [DiffRow]) -> ClosedRange<Int>? {
         let numbers = rows.compactMap { row -> Int? in

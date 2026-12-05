@@ -161,6 +161,19 @@ final class ChatInputTests {
         ])
     }
 
+    /// ほかのウィンドウ（別のワークスペース）のツリーの項目は、同じ相対パスのファイルがあっても受け付けない
+    @Test func dragFromAnotherWorkspaceTreeIsNotAccepted() {
+        let source = makeSource()
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("ChatInputTests-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        let otherRoot = URL(filePath: "/tmp/OtherWorkspace-\(UUID().uuidString)", directoryHint: .isDirectory)
+        pasteboard.writeObjects([
+            FileTreePasteboard.draggingItem(for: WorkspacePath("Sources/main.swift")!, url: otherRoot.appending(path: "Sources/main.swift")),
+        ])
+        #expect(source.references(in: pasteboard).isEmpty)
+    }
+
     /// Finder からのファイル URL は、ワークスペースの中のものだけを受け付ける。外だけなら受け付けない
     @Test func dragFromFinderAcceptsOnlyFilesInTheWorkspace() {
         let source = makeSource()
@@ -189,6 +202,20 @@ final class ChatInputTests {
         // 2 行目の先頭から 4 行目の先頭まで（3 行目の終わりの改行を含む）
         #expect(AgentSelectionLines.lines(of: NSRange(location: 4, length: 10), in: index) == 2...3)
         #expect(AgentSelectionLines.lines(of: NSRange(location: 0, length: 19), in: index) == 1...4)
+    }
+
+    /// 差分の文字の選択は、かかる表の行にする。終わりが行の先頭なら、その行は含めない
+    @Test func diffTextSelectionBecomesTableRows() {
+        func selection(_ anchor: (Int, Int), _ head: (Int, Int)) -> DiffTextSelection {
+            DiffTextSelection(
+                column: .right, anchor: DiffTextPosition(row: anchor.0, offset: anchor.1), head: DiffTextPosition(row: head.0, offset: head.1)
+            )
+        }
+        #expect(AgentSelectionLines.tableRows(of: selection((3, 2), (3, 2))) == nil)
+        #expect(AgentSelectionLines.tableRows(of: selection((3, 2), (3, 5))) == 3...3)
+        #expect(AgentSelectionLines.tableRows(of: selection((5, 4), (2, 1))) == 2...5)
+        #expect(AgentSelectionLines.tableRows(of: selection((2, 0), (4, 0))) == 2...3)
+        #expect(AgentSelectionLines.tableRows(of: selection((2, 3), (3, 0))) == 2...2)
     }
 
     /// 差分の選択した行は、新しい側の行番号にする。削除の行だけなら nil（ファイル全体）

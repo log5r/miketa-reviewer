@@ -138,7 +138,7 @@ extension WorkspaceWindowController {
         addReferencesToAgent(paths.compactMap { mentions.reference(for: $0) })
     }
 
-    /// 選択中のタブの選択範囲の参照。エディタは選択した行（選択がなければファイル全体）、差分は選択した行の
+    /// 選択中のタブの選択範囲の参照。エディタは選択した行（選択がなければファイル全体）、差分は選択した行（行の選択がなければ文字の選択にかかる行）の
     /// 新しい側の行番号（新しい側の行がなければファイル全体）。ワークスペースの外の差分のタブは nil
     var agentSelectionReference: FileReference? {
         guard let window, window.attachedSheet == nil, let mentions = agentPanel.mentions else { return nil }
@@ -147,7 +147,7 @@ extension WorkspaceWindowController {
             return mentions.reference(for: document.path, lines: AgentSelectionLines.lines(of: textView.selectedRange(), in: lineIndex))
         }
         if let diffTab = editorTabs.selectedDiffTabViewController, case .workspace(let path)? = diffTab.document.diffLocation {
-            let rows = diffTab.visibleDiffViewController?.selectedDiffRows ?? []
+            let rows = diffTab.visibleDiffViewController?.referencedDiffRows ?? []
             return mentions.reference(for: path, lines: AgentSelectionLines.lines(ofNewSideOf: rows))
         }
         return nil

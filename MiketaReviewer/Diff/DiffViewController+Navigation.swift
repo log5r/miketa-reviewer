@@ -49,6 +49,13 @@ extension DiffViewController {
         tableView.selectedRowIndexes.compactMap { rows.rows.indices.contains($0) ? rows.rows[$0] : nil }
     }
 
+    /// 参照に使う行（エージェントに選択範囲を追加する。T66）。行の選択があればその行、なければ文字の選択にかかる行
+    var referencedDiffRows: [DiffRow] {
+        if !tableView.selectedRowIndexes.isEmpty { return selectedDiffRows }
+        guard let selection = renderContext.textSelection, let range = AgentSelectionLines.tableRows(of: selection) else { return [] }
+        return range.compactMap { rows.rows.indices.contains($0) ? rows.rows[$0] : nil }
+    }
+
     /// 文字の選択を置き換え、見えている行を描き直す
     func setTextSelection(_ selection: DiffTextSelection?) {
         guard selection != renderContext.textSelection else { return }

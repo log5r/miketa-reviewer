@@ -138,12 +138,28 @@ enum FileTreePasteboard {
     /// ファイル URL だけのドラッグと区別する。FT-08 の取り込みは P1）
     static let treeItemType = NSPasteboard.PasteboardType((Bundle.main.bundleIdentifier ?? "MiketaReviewer") + ".file-tree-item")
 
-    /// ドラッグの 1 行分。アプリ専用の型と、ツリーの外へ出すためのファイル URL を載せる
+    /// ツリーのドラッグの元のワークスペースのルート（アプリ専用。値は絶対パス）。ほかのウィンドウのツリーからの
+    /// ドラッグを見分ける（対話パネルの入力欄。T66）
+    static let treeRootType = NSPasteboard.PasteboardType((Bundle.main.bundleIdentifier ?? "MiketaReviewer") + ".file-tree-root")
+
+    /// ドラッグの 1 行分。アプリ専用の型（相対パスとルート）と、ツリーの外へ出すためのファイル URL を載せる
     static func draggingItem(for path: WorkspacePath, url: URL) -> NSPasteboardItem {
         let item = NSPasteboardItem()
         item.setString(path.description, forType: treeItemType)
+        var root = url
+        for _ in path.components {
+            root.deleteLastPathComponent()
+        }
+        item.setString(root.path(percentEncoded: false), forType: treeRootType)
         item.setString(url.absoluteString, forType: .fileURL)
         return item
+    }
+
+    /// ドラッグの中身の項目と、元のワークスペースのルート（ドラッグした順）。アプリ専用の型のない項目は除く
+    static func draggedItems(in pasteboard: NSPasteboard) -> [(path: WorkspacePath, rootPath: String?)] {
+        (pasteboard.pasteboardItems ?? []).compactMap { item in
+            item.string(forType: treeItemType).flatMap { WorkspacePath($0) }.map { ($0, item.string(forType: treeRootType)) }
+        }
     }
 
     /// ドラッグの中身の項目（ドラッグした順）。アプリ専用の型のない項目は除く

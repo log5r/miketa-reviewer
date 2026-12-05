@@ -6,8 +6,8 @@ import WorkspaceKit
 /// 入力欄の `@` のメンション（AG-05、計画 3 の T66）
 struct PromptMentionsTests {
     /// あるファイルとフォルダ（偽物）
-    static let files: Set<String> = ["src/a.swift", "README.md", "My Docs/guide.md"]
-    static let folders: Set<String> = ["src", "My Docs"]
+    static let files: Set<String> = ["src/a.swift", "README.md", "My Docs/guide.md", "src/@types/index.d.ts", "docs/C#/guide.md", "notes/v1."]
+    static let folders: Set<String> = ["src", "My Docs", "src/@types"]
 
     static func resolve(_ path: String) -> Bool? {
         if folders.contains(path) { return true }
@@ -28,6 +28,10 @@ struct PromptMentionsTests {
         #expect(PromptMentions.mention(for: FileReference(path: "src", isDirectory: true)) == "@src/")
         #expect(PromptMentions.mention(for: FileReference(path: "My Docs/guide.md", lines: 2...4)) == ##"@"My Docs/guide.md"#L2-4"##)
         #expect(PromptMentions.completionText(path: "My Docs", isDirectory: true) == #""My Docs/""#)
+        // 引用符のないメンションで区切りになる文字（`@`、`#`）と、末尾の句読点を含むパスも囲む
+        #expect(PromptMentions.mention(for: FileReference(path: "src/@types/index.d.ts")) == #"@"src/@types/index.d.ts""#)
+        #expect(PromptMentions.mention(for: FileReference(path: "docs/C#/guide.md", lines: 1...1)) == ##"@"docs/C#/guide.md"#L1"##)
+        #expect(PromptMentions.completionText(path: "notes/v1.", isDirectory: false) == #""notes/v1.""#)
     }
 
     /// 書いたメンションを読むと、同じ参照に戻る
@@ -38,6 +42,10 @@ struct PromptMentionsTests {
         FileReference(path: "src", isDirectory: true),
         FileReference(path: "My Docs/guide.md", lines: 2...4),
         FileReference(path: "My Docs", isDirectory: true),
+        FileReference(path: "src/@types/index.d.ts", lines: 4...5),
+        FileReference(path: "src/@types", isDirectory: true),
+        FileReference(path: "docs/C#/guide.md"),
+        FileReference(path: "notes/v1."),
     ])
     func mentionsRoundTrip(reference: FileReference) {
         #expect(Self.contents(PromptMentions.mention(for: reference)) == [.reference(reference)])
