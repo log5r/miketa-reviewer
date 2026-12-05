@@ -351,6 +351,8 @@ struct DiffRowBuilderTests {
         for row in result.rows {
             switch row {
             case .fileHeader: break
+            case .comment:
+                Issue.record("組み立てた行にコメントの行はない")
             case .collapsed(let gap):
                 finishHunk()
                 #expect(!gap.old.isEmpty && gap.old.count == gap.new.count)

@@ -12,6 +12,14 @@ final class DiffTableView: NSTableView {
     var mouseDownHandler: ((NSEvent) -> Bool)?
     /// 最初の応答者になった・やめた（文字の選択の色を変える）
     var firstResponderHandler: ((Bool) -> Void)?
+    /// 幅が変わった（コメントの行の高さを測り直す。T71）
+    var widthChangeHandler: (() -> Void)?
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if widthChanged { widthChangeHandler?() }
+    }
 
     override func mouseDown(with event: NSEvent) {
         if mouseDownHandler?(event) == true { return }

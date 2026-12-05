@@ -30,6 +30,10 @@ final class EditorTabsViewController: NSViewController {
     var changeMarkerBaseProvider: (any ChangeMarkerBaseProviding)?
     /// 差分のタブの破棄の確認と知らせ（テストで差し替える）
     var diffPrompter: any ChangesPrompting = ChangesAlert()
+    /// レビューコメントの下書き（T71。ウィンドウのコントローラがセッションのものを渡す）。nil ならコメントを付けない
+    var reviewComments: ReviewComments?
+    /// コメントを消す確認（テストで差し替える）
+    var reviewCommentPrompter: any ReviewCommentPrompting = ReviewCommentAlert()
 
     /// タブごとの中身（タブの並び順）
     private(set) var tabContents: [any EditorTabContent] = []
@@ -209,7 +213,8 @@ final class EditorTabsViewController: NSViewController {
             // ディスクとの比較のタブ（T51）と編集の提案のタブ（T68）は読み取り専用で、選んだ変更の操作を出さない
             return DiffTabViewController(
                 document: document, documents: documents, settings: settings,
-                lineOperator: document.kind == .diff ? diffLineOperator : nil, prompter: diffPrompter
+                lineOperator: document.kind == .diff ? diffLineOperator : nil, prompter: diffPrompter,
+                reviewComments: reviewComments, commentPrompter: reviewCommentPrompter
             )
         }
         let controller = DocumentViewController(

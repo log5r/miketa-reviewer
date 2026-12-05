@@ -28,7 +28,7 @@ nonisolated enum AgentSelectionLines {
             switch row {
             case .context(_, let new), .added(let new): new
             case .pair(_, let new): new
-            case .fileHeader, .collapsed, .hunkHeader, .removed: nil
+            case .fileHeader, .collapsed, .hunkHeader, .removed, .comment: nil
             }
         }
         guard let first = numbers.min(), let last = numbers.max() else { return nil }

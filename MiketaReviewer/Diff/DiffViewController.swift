@@ -63,21 +63,38 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     /// 操作の受け手（差分のタブ）
     weak var lineOperationDelegate: (any DiffLineOperationDelegate)?
 
+    // レビューコメント（T71。`DiffViewController+Comments`）
+    /// コメントの受け手（差分のタブ）
+    weak var commentDelegate: (any DiffCommentDelegate)?
+    /// コメントを付けられるか（差分のタブが決める）。付けられなければコンテキストメニューに項目を出さない
+    var commentsEnabled = false {
+        didSet {
+            guard commentsEnabled != oldValue else { return }
+            updateTableMenu()
+        }
+    }
+    /// 出しているコメント（作った順）
+    var commentItems: [DiffCommentItem] = []
+    /// 書き始めたばかりのコメント（識別子 0）
+    var commentComposer: DiffCommentItem?
+    /// 書いている状態のコメントの入力（識別子ごと）。ここにあるコメントは入力欄を出す
+    var commentDrafts: [Int: String] = [:]
+    /// 測ったコメントの行の高さ（識別子ごと）。幅か内容が変わったら捨てる
+    var commentHeights: [Int: CGFloat] = [:]
+    /// 高さを測ったときの表の幅
+    var commentLayoutWidth: CGFloat = 0
+    /// コンテキストメニューを開いた列
+    var contextMenuColumn: DiffColumn?
+
     /// 文字の選択（T45）
     var textSelection: DiffTextSelection? { renderContext.textSelection }
 
-    /// 出す操作と、押せるかを変える（T46）。見えているハンク見出しを描き直す。操作がなければコンテキストメニューを出さない
+    /// 出す操作と、押せるかを変える（T46）。見えているハンク見出しを描き直す。操作もコメントもなければコンテキストメニューを出さない
     func setLineOperations(_ operations: [DiffLineOperation], enabled: Bool) {
         guard operations != lineOperations || enabled != lineOperationsEnabled else { return }
         lineOperations = operations
         lineOperationsEnabled = enabled
-        if operations.isEmpty {
-            tableView.menu = nil
-        } else if tableView.menu == nil {
-            let menu = NSMenu()
-            menu.delegate = self
-            tableView.menu = menu
-        }
+        updateTableMenu()
         guard let visible = visibleRowRange else { return }
         let headers = IndexSet(visible.filter { if case .hunkHeader = rows.rows[$0] { true } else { false } })
         if !headers.isEmpty {
@@ -169,6 +186,9 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         }
         tableView.mouseDownHandler = { [weak self] event in
             self?.handleMouseDown(event) ?? false
+        }
+        tableView.widthChangeHandler = { [weak self] in
+            self?.tableWidthDidChange()
         }
         tableView.firstResponderHandler = { [weak self] isFirstResponder in
             guard let self else { return }
@@ -397,8 +417,10 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
 
     // MARK: - 行の組み立て
 
-    private func makeRows(for diff: FileDiff, layout: DiffLayout) -> DiffRows {
+    /// 行を組み立て、コメントの行を差し込む（T71）
+    func makeRows(for diff: FileDiff, layout: DiffLayout) -> DiffRows {
         Self.makeRows(for: diff, layout: layout, context: contextLineCount, focusedChange: focusedChange, expansions: expansions)
+            .insertingComments(commentAnchors)
     }
 
     /// 行を組み立てる。`focusedChange` があれば、その変更だけ（範囲の外ならファイル全体）
@@ -423,7 +445,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     /// 新しい行を差で当てる。識別子が同じで内容の変わった行（折りたたみ、ハンク見出し）は、その行だけ読み直す
-    private func apply(_ newRows: DiffRows) {
+    func apply(_ newRows: DiffRows) {
         let oldRows = rows
         rows = newRows
         guard isViewLoaded else { return }
@@ -556,7 +578,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         case .removed(let old): (old, nil)
         case .added(let new): (nil, new)
         case .pair(let old, let new): (old, new)
-        case .fileHeader, .collapsed, .hunkHeader: (nil, nil)
+        case .fileHeader, .collapsed, .hunkHeader, .comment: (nil, nil)
         }
     }
 
@@ -578,6 +600,8 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             return Self.textFinderAction(of: menuItem).map(textFinder.validateAction) ?? false
         case #selector(performLineOperationFromMenu(_:)):
             return validateLineOperationItem(menuItem)
+        case #selector(addCommentFromMenu(_:)):
+            return canBeginComment(rows: contextCommentRows(clickedRow: tableView.clickedRow), column: contextMenuColumn)
         default:
             return false
         }
@@ -630,7 +654,15 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             let (left, right) = sides(of: diffRow)
             cell.configure(row: row, left: left, right: right, accessibilityLabel: label, context: renderContext)
             return cell
+        case .comment(let id):
+            return commentCell(for: id)
         }
+    }
+
+    /// コメントの行は内容に合わせた高さ、ほかは固定の高さ
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard rows.rows.indices.contains(row), case .comment(let id) = rows.rows[row] else { return tableView.rowHeight }
+        return commentHeight(id)
     }
 
     private func headerCell() -> DiffHeaderCellView {
@@ -692,7 +724,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             return (new(.added, line), nil)
         case .pair(let oldLine, let newLine):
             return (oldLine.map { old(.removed, $0) } ?? filler, newLine.map { new(.added, $0) } ?? filler)
-        case .fileHeader, .collapsed, .hunkHeader:
+        case .fileHeader, .collapsed, .hunkHeader, .comment:
             return (nil, nil)
         }
     }

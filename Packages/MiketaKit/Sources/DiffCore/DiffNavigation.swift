@@ -44,7 +44,7 @@ extension DiffRow {
             case .added(let new): DiffLineReference(side: .new, line: new)
             case .pair(let old, let new):
                 old.map { DiffLineReference(side: .old, line: $0) } ?? new.map { DiffLineReference(side: .new, line: $0) }
-            case .fileHeader, .collapsed, .hunkHeader: nil
+            case .fileHeader, .collapsed, .hunkHeader, .comment: nil
             }
         }
     }

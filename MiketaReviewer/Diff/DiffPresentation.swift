@@ -132,6 +132,9 @@ nonisolated enum DiffPresentation {
         switch row {
         case .fileHeader:
             return title
+        case .comment:
+            // コメントの行のセルが題と本文から付ける（T71）
+            return ""
         case .collapsed(let gap):
             return collapsedLabel(count: gap.old.count)
         case .hunkHeader(let hunk):
