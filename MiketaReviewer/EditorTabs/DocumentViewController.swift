@@ -561,6 +561,10 @@ final class DocumentViewController: NSViewController {
                     ),
                     handler: { [weak self] in self?.reloadFromDisk() }
                 ),
+                EditorBannerView.Action(
+                    title: DiffTabPresentation.compareTitle,
+                    handler: { [weak self] in self?.compareWithDisk() }
+                ),
             ],
             onClose: nil
         )
@@ -655,6 +659,11 @@ final class DocumentViewController: NSViewController {
                 NSSound.beep()
             }
         }
+    }
+
+    /// 「比較する」（T51。仕様 ED-04、DF-19）。ディスクの内容とエディタの内容の差分を、ディスクとの比較のタブで開く
+    func compareWithDisk() {
+        documents.openDiskComparison(for: document)
     }
 
     private func dismissBanner(_ banner: EditorBannerView) {

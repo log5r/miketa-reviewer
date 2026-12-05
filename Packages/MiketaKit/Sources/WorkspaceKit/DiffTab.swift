@@ -10,6 +10,14 @@ public enum OpenDocumentKind: Sendable, Hashable {
     case file
     /// 差分のタブ。比較対象は `OpenDocument.diff` が持つ
     case diff
+    /// ディスクとの比較のタブ（T51。仕様 DF-19 の未保存のバッファ対ディスク）。旧側がディスク、新側がエディタのバッファ。
+    /// 中身は `OpenDocument.diff` が持ち、比較対象は nil
+    case diskComparison
+
+    /// 差分を出すタブ（Git の差分か、ディスクとの比較）か
+    public var showsDiff: Bool {
+        self != .file
+    }
 }
 
 /// 差分の比較対象（仕様 DF-13、設計 2.5）。旧側と新側の組
@@ -61,14 +69,15 @@ public enum DiffDocumentContent: Sendable {
 @MainActor
 @Observable
 public final class DiffDocument {
-    public internal(set) var comparison: DiffComparison
+    /// Git の比較対象。ディスクとの比較のタブ（T51）では nil
+    public internal(set) var comparison: DiffComparison?
     public internal(set) var content: DiffDocumentContent = .notLoaded
     /// 閾値を超えたファイルで「差分を表示」を押した（計画 2 の K10）
     public internal(set) var allowsLargeFile = false
     /// 計算の世代。古い結果を捨てる
     @ObservationIgnored public private(set) var generation: UInt64 = 0
 
-    init(comparison: DiffComparison) {
+    init(comparison: DiffComparison?) {
         self.comparison = comparison
     }
 
@@ -316,9 +325,14 @@ public enum DiffTabComputer {
         case .utf16BigEndian: .utf16BigEndian
         case .utf8, .shiftJIS, .eucJP: .byte
         }
-        let text = DiffText(bytes: Array(data), unit: unit)
-        let string = decoded.text as NSString
-        let index = decoded.lineIndex
+        return try side(text: DiffText(bytes: Array(data), unit: unit), string: decoded.text, lineIndex: decoded.lineIndex, format: decoded.format)
+    }
+
+    /// 比べるテキスト `text` と、その復号した文字列 `string`（行頭の表 `lineIndex`）から片側を作る。表示用の行と、
+    /// 多数派の改行コードを求める
+    /// - Throws: キャンセルされたら `CancellationError`
+    static func side(text: DiffText, string: String, lineIndex index: LineIndex, format: TextFormat?) throws -> Side {
+        let string = string as NSString
         var statistics = LineEndingStatistics()
         var lines: [String] = []
         lines.reserveCapacity(text.lineCount)
@@ -337,6 +351,6 @@ public enum DiffTabComputer {
             case nil: break
             }
         }
-        return Side(text: text, lines: lines, format: decoded.format, lineEnding: statistics.dominant)
+        return Side(text: text, lines: lines, format: format, lineEnding: statistics.dominant)
     }
 }

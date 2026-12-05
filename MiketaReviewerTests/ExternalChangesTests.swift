@@ -144,7 +144,8 @@ final class ExternalChangesTests {
         #expect(controller.banners.map(\.kind) == [.diskConflict])
         #expect(banner.accessibilityIdentifier() == "disk-conflict-banner")
         #expect(!banner.isClosable)
-        #expect(banner.actionButtons.count == 2)
+        #expect(banner.actionButtons.map(\.title).last == DiffTabPresentation.compareTitle)
+        #expect(banner.actionButtons.count == 3)
         #expect(controller.editor?.textView.string == "Xone\n")
 
         banner.actionButtons[0].performClick(nil)
@@ -185,6 +186,49 @@ final class ExternalChangesTests {
         undoManager.redo()
         #expect(textView.string == "one\nTWO\nthree\n")
         #expect(!document.hasUnsavedChanges)
+    }
+
+    /// 衝突のバナーの「比較する」で、ディスクの内容とエディタの内容の差分をディスクとの比較のタブで開く（T51。DF-19）。
+    /// 衝突は解かない。エディタに戻って「ディスクの内容を読み込む」と、比較のタブは開いたまま「変更なし」になる
+    @Test func compareFromTheConflictBannerOpensTheDiskComparison() async throws {
+        defer { tearDown() }
+        let fixture = try makeFixture(["a.txt": "one\ntwo\n"])
+        let document = await fixture.open("a.txt", .pinned)
+        let controller = try fixture.controller(for: document)
+        try type("X", at: 4, in: controller)
+        try write("one\nTWO\n", to: "a.txt", in: fixture)
+        await deliver("a.txt", to: fixture)
+        let banner = try #require(controller.banners.first { $0.kind == .diskConflict })
+
+        banner.actionButtons[2].performClick(nil)
+        await fixture.documents.waitForPendingDiskComparisons()
+        fixture.tabs.applyModelChanges()
+
+        let comparison = try #require(fixture.documents.diskComparisonDocument(at: path("a.txt")))
+        #expect(fixture.documents.selected === comparison)
+        #expect(document.diskStatus == .conflict)
+        let diffTab = try #require(fixture.tabs.selectedDiffTabViewController)
+        _ = diffTab.view
+        diffTab.applyModelChanges()
+        let content = try #require(diffTab.diffViewController?.content)
+        #expect(content.oldLines == ["one", "TWO"])
+        #expect(content.newLines == ["one", "Xtwo"])
+
+        fixture.documents.select(document)
+        fixture.tabs.applyModelChanges()
+        controller.reloadFromDisk()
+        await controller.bannerActionTask?.value
+        fixture.documents.select(comparison)
+        await fixture.documents.waitForPendingDiskComparisons()
+        fixture.tabs.applyModelChanges()
+        diffTab.applyModelChanges()
+
+        #expect(!comparison.isClosed)
+        guard case .notice(let identical) = DiffTabPresentation.display(of: .loaded(DiffTabContent(body: .identical)), title: "a.txt") else {
+            Issue.record("変更なしの案内を作れない")
+            return
+        }
+        #expect(diffTab.noticeView?.notice == identical)
     }
 
     /// 衝突のバナーは改行コードの混在のバナーより上に積む

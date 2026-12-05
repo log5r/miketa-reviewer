@@ -9,7 +9,7 @@ extension WorkspaceWindowController: NSToolbarItemValidation {
         guard diffTabObservation == nil else { return }
         let documents = session.documents
         diffTabObservation = Task { [weak self] in
-            for await isDiff in Observations({ documents.selected?.kind == .diff }) {
+            for await isDiff in Observations({ documents.selected?.kind.showsDiff ?? false }) {
                 guard let self else { return }
                 self.toolbar.setDiffLayoutItemVisible(isDiff)
             }
@@ -69,9 +69,10 @@ extension WorkspaceWindowController: NSToolbarItemValidation {
 
     /// 選択中の差分のタブの、「変更」ナビゲータの並びで次・前の項目
     func adjacentChangedItem(_ direction: DiffNavigationDirection) -> ChangeItem? {
-        guard let document = session.documents.selected, let diff = document.diff,
+        // ディスクとの比較のタブ（T51）は比較対象を持たず、「変更」ナビゲータの並びにない
+        guard let document = session.documents.selected, let comparison = document.diff?.comparison,
               case .list(let list, _) = ChangesNavigatorViewController.content(of: session.repository) else { return nil }
-        return list.item(adjacentTo: document.path, comparison: diff.comparison, direction: direction)
+        return list.item(adjacentTo: document.path, comparison: comparison, direction: direction)
     }
 
     /// 次・前のファイルの差分をプレビューで開き（グループの既定の比較対象）、ナビゲータの行も選ぶ。差分を出したら `landing` の変更を見せる

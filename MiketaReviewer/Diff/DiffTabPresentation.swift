@@ -22,12 +22,14 @@ enum DiffTabPresentation {
         case notice(Notice)
     }
 
-    static func display(of content: DiffDocumentContent, title: String) -> Display {
+    /// - Parameter kind: タブの種類。ディスクとの比較のタブ（T51）では、読めなかったときの文言を変える
+    static func display(of content: DiffDocumentContent, title: String, kind: OpenDocumentKind = .diff) -> Display {
         switch content {
         case .notLoaded, .loading:
             return .loading
         case .failed(let error):
-            return .notice(Notice(title: cannotShowTitle, message: failureMessage(error), actionTitle: nil))
+            let message = kind == .diskComparison ? diskComparisonFailureMessage : failureMessage(error)
+            return .notice(Notice(title: cannotShowTitle, message: message, actionTitle: nil))
         case .loaded(let content):
             switch content.body {
             case .text(let diff):
@@ -80,6 +82,14 @@ enum DiffTabPresentation {
             )
         }
         return String(localized: "Git couldn’t read the contents to compare.", comment: "Message shown in a diff tab when reading the contents failed")
+    }
+
+    /// ディスクとの比較のタブで、どちらかを読めなかった（T51）
+    static var diskComparisonFailureMessage: String {
+        String(
+            localized: "The file on disk or the editor’s contents couldn’t be read.",
+            comment: "Message shown in a tab comparing the editor's unsaved contents with the file on disk, when either side can't be read"
+        )
     }
 
     /// 両側の大きさ（「（旧 1.2 MB、新 1.3 MB）」）
@@ -176,6 +186,22 @@ enum DiffTabPresentation {
         }
     }
 
+    /// ディスクとの比較のタブの見出し（T51）。旧側がディスク、新側がエディタ（Git の比較対象と同じく「新 対 旧」）
+    static var diskComparisonTitle: String {
+        String(
+            localized: "Editor vs. Disk",
+            comment: "Heading in a diff tab that compares the editor's unsaved contents with the file on disk"
+        )
+    }
+
+    /// バナーの「比較する」（T51。外部変更の衝突のバナーと、差分のタブの未保存の変更のバナー）
+    static var compareTitle: String {
+        String(
+            localized: "Compare",
+            comment: "Banner button that opens a diff of the editor's unsaved contents against the file on disk"
+        )
+    }
+
     static var comparisonLabel: String {
         String(localized: "Comparison", comment: "Accessibility label of the pop-up button that chooses what a diff tab compares")
     }
@@ -188,9 +214,9 @@ enum DiffTabPresentation {
         )
     }
 
-    /// 作業ツリー側を含む比較で、エディタのタブに未保存の変更があるか
-    static func showsUnsavedBanner(comparison: DiffComparison, editorHasUnsavedChanges: Bool) -> Bool {
-        comparison.includesWorkingTree && editorHasUnsavedChanges
+    /// 作業ツリー側を含む比較で、エディタのタブに未保存の変更があるか。比較対象のないタブ（ディスクとの比較。T51）では出さない
+    static func showsUnsavedBanner(comparison: DiffComparison?, editorHasUnsavedChanges: Bool) -> Bool {
+        (comparison?.includesWorkingTree ?? false) && editorHasUnsavedChanges
     }
 
     // MARK: - タブ
@@ -198,5 +224,13 @@ enum DiffTabPresentation {
     /// タブの読み上げのラベル（「a.txt、差分」）
     static func tabAccessibilityLabel(name: String) -> String {
         String(localized: "\(name), Diff", comment: "Accessibility label of a diff tab. The argument is the file name")
+    }
+
+    /// ディスクとの比較のタブの読み上げのラベル（「a.txt、ディスクとの比較」。T51）
+    static func diskComparisonTabAccessibilityLabel(name: String) -> String {
+        String(
+            localized: "\(name), Disk Comparison",
+            comment: "Accessibility label of a tab comparing the editor's unsaved contents with the file on disk. The argument is the file name"
+        )
     }
 }

@@ -17,9 +17,13 @@ extension DocumentViewController: EditorTabContent {}
 /// 差分のタブ（T43。設計書 2.5 の「差分のタブ」。仕様 DF-13、DF-17、WS-05）。
 ///
 /// 上に比較対象の切り替え（ポップアップボタン）、その下に未保存の変更のバナー（K8）と注記（DF-17）、
-/// 残りに差分ビュー（T42）か、差分を出さないときの案内を置く。モデル（`DiffDocument`）を購読して写す
+/// 残りに差分ビュー（T42）か、差分を出さないときの案内を置く。モデル（`DiffDocument`）を購読して写す。
+///
+/// ディスクとの比較のタブ（T51。仕様 DF-19）にも使う。そのときは比較対象の代わりに「エディタ対ディスク」の見出しを出し、
+/// 未保存の変更のバナーと選んだ変更の操作は出さない
 final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuItemValidation, NSToolbarItemValidation {
     static let comparisonAccessibilityIdentifier = "diff-comparison"
+    static let diskComparisonTitleAccessibilityIdentifier = "diff-disk-comparison-title"
 
     let document: OpenDocument
     let documents: OpenDocuments
@@ -29,6 +33,8 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     private let prompter: any ChangesPrompting
 
     let comparisonPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// ディスクとの比較のタブの見出し（T51）。比較対象のポップアップの代わりに出す
+    let diskComparisonTitleField = NSTextField(labelWithString: DiffTabPresentation.diskComparisonTitle)
     let notesStack = NSStackView()
     let bannerStack = NSStackView()
     private let contentContainer = NSView()
@@ -85,8 +91,12 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         comparisonPopUp.setAccessibilityLabel(DiffTabPresentation.comparisonLabel)
         comparisonPopUp.setAccessibilityIdentifier(Self.comparisonAccessibilityIdentifier)
         comparisonPopUp.toolTip = DiffTabPresentation.comparisonLabel
+        diskComparisonTitleField.font = .preferredFont(forTextStyle: .subheadline)
+        diskComparisonTitleField.textColor = .secondaryLabelColor
+        diskComparisonTitleField.setAccessibilityIdentifier(Self.diskComparisonTitleAccessibilityIdentifier)
 
-        let header = NSStackView(views: [comparisonPopUp])
+        let isDiskComparison = document.kind == .diskComparison
+        let header = NSStackView(views: [isDiskComparison ? diskComparisonTitleField : comparisonPopUp])
         header.orientation = .horizontal
         header.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
         header.alignment = .centerY
@@ -160,7 +170,9 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     func applyModelChanges() {
         guard isViewLoaded else { return }
         let comparison = diff.comparison
-        comparisonPopUp.selectItem(at: DiffComparison.allCases.firstIndex(of: comparison) ?? 0)
+        if let comparison {
+            comparisonPopUp.selectItem(at: DiffComparison.allCases.firstIndex(of: comparison) ?? 0)
+        }
         updateUnsavedBanner(comparison: comparison)
         // 計算し直している間（`.loaded` のまま）も、届くまでは前の注記を出す
         if let content = diff.loadedContent {
@@ -168,7 +180,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         } else if case .failed = diff.content {
             updateNotes([])
         }
-        switch DiffTabPresentation.display(of: diff.content, title: document.path.description) {
+        switch currentDisplay {
         case .loading:
             showLoading()
         case .diff(let content):
@@ -178,15 +190,24 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         }
     }
 
-    private func updateUnsavedBanner(comparison: DiffComparison) {
+    /// 今の中身から出すもの
+    private var currentDisplay: DiffTabPresentation.Display {
+        DiffTabPresentation.display(of: diff.content, title: document.path.description, kind: document.kind)
+    }
+
+    private func updateUnsavedBanner(comparison: DiffComparison?) {
         let shows = DiffTabPresentation.showsUnsavedBanner(
             comparison: comparison,
             editorHasUnsavedChanges: documents.document(at: document.path)?.hasUnsavedChanges ?? false
         )
         if shows, unsavedBanner == nil {
-            // 「比較する」（DF-19）は T51 で足す
             let banner = EditorBannerView(
-                kind: .unsavedChangesInDiff, style: .information, message: DiffTabPresentation.unsavedChangesMessage, onClose: nil
+                kind: .unsavedChangesInDiff, style: .information, message: DiffTabPresentation.unsavedChangesMessage,
+                actions: [
+                    // 「比較する」（T51。DF-19 の未保存のバッファ対ディスク）
+                    EditorBannerView.Action(title: DiffTabPresentation.compareTitle, handler: { [weak self] in self?.compareWithDisk() })
+                ],
+                onClose: nil
             )
             bannerStack.addArrangedSubview(banner)
             banner.widthAnchor.constraint(equalTo: bannerStack.widthAnchor).isActive = true
@@ -196,6 +217,15 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
             banner.removeFromSuperview()
             unsavedBanner = nil
         }
+    }
+
+    /// 未保存の変更のバナーの「比較する」。同じパスのエディタのタブの、ディスクとの比較のタブを開く（T51）
+    func compareWithDisk() {
+        guard let editor = documents.document(at: document.path) else {
+            NSSound.beep()
+            return
+        }
+        documents.openDiskComparison(for: editor)
     }
 
     /// 注記の文。テストで読む
@@ -295,7 +325,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
 
     /// 読み込み中か（次・前の変更でファイルを移らない）
     private var isLoading: Bool {
-        if case .loading = DiffTabPresentation.display(of: diff.content, title: document.path.description) { true } else { false }
+        if case .loading = currentDisplay { true } else { false }
     }
 
     /// ファイルの中で次・前の変更へ移れるか。読み込み中は nil
@@ -312,7 +342,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
 
     /// 最初か最後の変更を見せる。差分をまだ出していなければ、出したときに見せる（案内を出したら捨てる）
     func revealChange(_ landing: DiffViewController.ChangeLanding) {
-        switch DiffTabPresentation.display(of: diff.content, title: document.path.description) {
+        switch currentDisplay {
         case .diff(let content) where content.diff == appliedDiff && visibleDiffViewController != nil:
             pendingLanding = nil
             visibleDiffViewController?.revealChange(landing)

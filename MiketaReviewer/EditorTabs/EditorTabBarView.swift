@@ -14,8 +14,10 @@ struct EditorTabBarItem: Equatable {
     var isEdited = false
     /// ディスク上にないか（名前に取り消し線を引く。T13、仕様 ED-04）
     var isMissingOnDisk = false
-    /// 差分のタブか（T43。アイコンを差分の記号にし、読み上げに「差分」を添える）
+    /// 差分のタブか（T43。アイコンを差分の記号にし、読み上げに「差分」を添える）。ディスクとの比較のタブも含む
     var isDiff = false
+    /// ディスクとの比較のタブか（T51。読み上げに「ディスクとの比較」を添え、識別子を分ける）
+    var isDiskComparison = false
 }
 
 /// 中央のタブバー（設計書 2.3）。Xcode に倣った軽いビュー。
@@ -33,6 +35,8 @@ final class EditorTabBarView: NSView {
     static let tabAccessibilityIdentifierPrefix = "editor-tab:"
     /// 差分のタブの識別子の接頭辞（T43）。同じパスのエディタのタブと区別する
     static let diffTabAccessibilityIdentifierPrefix = "editor-diff-tab:"
+    /// ディスクとの比較のタブの識別子の接頭辞（T51）
+    static let diskComparisonTabAccessibilityIdentifierPrefix = "editor-disk-comparison-tab:"
 
     /// 差分のタブのアイコン
     static var diffIcon: NSImage {
@@ -440,8 +444,11 @@ final class EditorTabItemView: NSView {
     }
 
     /// 未保存なら「名前、編集済み」（ウィンドウのタイトルの「編集済み」と同じ語）。ディスク上になければ「ディスク上にありません」を添える。
-    /// 差分のタブは「名前、差分」（T43）
+    /// 差分のタブは「名前、差分」（T43）、ディスクとの比較のタブは「名前、ディスクとの比較」（T51）
     override func accessibilityLabel() -> String? {
+        if item.isDiskComparison {
+            return DiffTabPresentation.diskComparisonTabAccessibilityLabel(name: item.name)
+        }
         if item.isDiff {
             return DiffTabPresentation.tabAccessibilityLabel(name: item.name)
         }
@@ -477,7 +484,14 @@ final class EditorTabItemView: NSView {
     override func accessibilityHelp() -> String? { item.relativePath }
 
     override func accessibilityIdentifier() -> String {
-        (item.isDiff ? EditorTabBarView.diffTabAccessibilityIdentifierPrefix : EditorTabBarView.tabAccessibilityIdentifierPrefix) + item.relativePath
+        let prefix = if item.isDiskComparison {
+            EditorTabBarView.diskComparisonTabAccessibilityIdentifierPrefix
+        } else if item.isDiff {
+            EditorTabBarView.diffTabAccessibilityIdentifierPrefix
+        } else {
+            EditorTabBarView.tabAccessibilityIdentifierPrefix
+        }
+        return prefix + item.relativePath
     }
 
     override func accessibilityParent() -> Any? {

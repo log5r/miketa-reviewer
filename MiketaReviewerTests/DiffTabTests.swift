@@ -22,10 +22,10 @@ final class FakeDiffLoader: DiffLoading {
     private(set) var cancelCount = 0
 
     func loadDiff(of document: OpenDocument) {
-        guard let diff = document.diff else { return }
-        loads.append(Load(path: document.path, comparison: diff.comparison, allowsLargeFile: diff.allowsLargeFile))
+        guard let diff = document.diff, let comparison = diff.comparison else { return }
+        loads.append(Load(path: document.path, comparison: comparison, allowsLargeFile: diff.allowsLargeFile))
         let generation = diff.beginLoading()
-        if let result = results[diff.comparison] {
+        if let result = results[comparison] {
             diff.deliver(result, generation: generation)
         }
     }
@@ -311,6 +311,62 @@ final class DiffTabTests {
         controller.comparisonChanged(controller.comparisonPopUp)
         controller.applyModelChanges()
         #expect(controller.unsavedBanner == nil)
+    }
+
+    // MARK: - ディスクとの比較のタブ（T51。仕様 ED-04、DF-19）
+
+    /// 未保存の変更のバナーの「比較する」で、ディスクとの比較のタブが開く。比較対象の代わりに見出しを出し、
+    /// 未保存の変更のバナーと選んだ変更の操作は出さない。タブバーでは別の識別子と読み上げになる
+    @Test func unsavedBannerOpensDiskComparison() async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        let fixture = try makeFixture()
+        let file = await fixture.open("a.txt", .pinned)
+        let editor = try #require(try fixture.controller(for: file).editor)
+        editor.textView.insertText("X", replacementRange: NSRange(location: 0, length: 0))
+        let (gitDiff, diffController) = try openDiff(fixture)
+        let banner = try #require(diffController.unsavedBanner)
+        #expect(banner.actionButtons.map(\.title) == [DiffTabPresentation.compareTitle])
+
+        banner.actionButtons[0].performClick(nil)
+        await fixture.documents.waitForPendingDiskComparisons()
+        fixture.tabs.applyModelChanges()
+
+        let comparison = try #require(fixture.documents.diskComparisonDocument(at: Self.path("a.txt")))
+        #expect(fixture.documents.selected === comparison)
+        #expect(comparison !== gitDiff && comparison !== file)
+        let controller = try #require(fixture.tabs.selectedDiffTabViewController)
+        #expect(controller.document === comparison)
+        _ = controller.view
+        controller.applyModelChanges()
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        #expect(controller.diskComparisonTitleField.superview != nil)
+        #expect(controller.comparisonPopUp.superview == nil)
+        #expect(controller.unsavedBanner == nil)
+        #expect(controller.lineOperator == nil)
+        let content = try #require(controller.diffViewController?.content)
+        #expect(content.oldLines == ["one", "two"])
+        #expect(content.newLines == ["Xone", "two"])
+
+        let tabView = try #require(fixture.tabs.tabBar.tabViews.first { $0.item.id == ObjectIdentifier(comparison) })
+        #expect(tabView.item.isDiff && tabView.item.isDiskComparison)
+        #expect(tabView.accessibilityIdentifier() == EditorTabBarView.diskComparisonTabAccessibilityIdentifierPrefix + "a.txt")
+        #expect(tabView.accessibilityLabel() == DiffTabPresentation.diskComparisonTabAccessibilityLabel(name: "a.txt"))
+        // 「変更」ナビゲータの並びにないので、計算は Git の受け手に頼まない
+        #expect(loader.loads.allSatisfy { $0.path == Self.path("a.txt") && $0.comparison == .workingTreeToIndex })
+    }
+
+    /// ディスクとの比較のタブでは、読めなかったときの文言を変える。比較対象のないタブには未保存の変更のバナーを出さない
+    @Test func diskComparisonPresentation() throws {
+        let failure = DiskComparisonError.editorUnavailable
+        guard case .notice(let notice) = DiffTabPresentation.display(of: .failed(failure), title: "a.txt", kind: .diskComparison) else {
+            Issue.record("案内にならない")
+            return
+        }
+        #expect(notice.message == DiffTabPresentation.diskComparisonFailureMessage)
+        #expect(notice.message != DiffTabPresentation.failureMessage(failure))
+        #expect(!DiffTabPresentation.showsUnsavedBanner(comparison: nil, editorHasUnsavedChanges: true))
+        #expect(DiffTabPresentation.diskComparisonTitle != DiffTabPresentation.title(of: .workingTreeToIndex))
     }
 
     /// 差分のタブはエディタのタブと並ぶ。タブバーでは別の識別子と「名前、差分」の読み上げ

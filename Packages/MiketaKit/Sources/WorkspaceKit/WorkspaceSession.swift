@@ -287,7 +287,7 @@ extension WorkspaceSession: DiffLoading {
     /// 差分のタブの両側を読み、差分を計算する。前の計算は止め、古い結果は捨てる。
     /// 計算し直しの間は前の内容を見せたままにする
     public func loadDiff(of document: OpenDocument) {
-        guard let diff = document.diff else { return }
+        guard let diff = document.diff, let comparison = diff.comparison else { return }
         let key = ObjectIdentifier(document)
         diffTasks.removeValue(forKey: key)?.cancel()
         let generation = diff.beginLoading()
@@ -297,7 +297,6 @@ extension WorkspaceSession: DiffLoading {
         }
         let repoPath = snapshot.mapping.repoPath(for: document.path)
         let entry = snapshot.status.entries.first { $0.path == repoPath }
-        let comparison = diff.comparison
         let allowsLargeFile = diff.allowsLargeFile
         let path = document.path
         let repository = repository
