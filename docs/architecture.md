@@ -449,7 +449,8 @@ final class SettingsTabViewController: NSTabViewController   // tabStyle = .tool
         case found(path: String, version: String)        // 見つけたパスと `--version` の行
         case failed(String)                              // 使えない理由の文（GitError から作る）
     }
-    typealias Locate = @Sendable (_ override: URL?) async throws -> LocatedExecutable
+    struct Located: Sendable, Equatable { var url: URL; var version: String? }   // 見つけた git（LocatedExecutable から写す）
+    typealias Locate = @Sendable (_ override: URL?) async throws -> Located
     init(settings: AppSettings, locate: @escaping Locate)
     private(set) var state: State
     func refresh()                                       // 探し直す。探している途中なら止めて始め直す
@@ -466,7 +467,7 @@ final class SettingsTabViewController: NSTabViewController   // tabStyle = .tool
 - 「差分」のペイン（T52。SET-04、計画 2 の K10）: 既定のレイアウト（ポップアップ。「並べて表示」「インライン」と、表示メニューで開いている差分ごとに切り替えられることの説明）、文脈行数（数の欄とステッパー。0〜20 行。範囲外の入力は欄の書式で受け付けない）、行内差分の粒度（ポップアップ。「単語」「文字」）。空白の扱い（DF-08）は P1 なので置かない。
 - 「Git」のペイン（T52。SET-05、SET-07、計画 2 の K7）: git の実行ファイル、変更の破棄の確認、末尾の「上級者向け」の区画の 3 つにする。git の挙動の設定（pull の方式など）は置かない（SET-07）。自動 fetch の間隔（GIT-23）は P1 なので置かない。
   - git の実行ファイル: 解決した git のパスと `--version` の行（`GitExecutableStatus.state`）を選択できる文字で出し、使えなければ理由（見つからない、実行できない、版が古い。古いときは見つけた版と最低版）を出す。「選択…」で `NSOpenPanel`（ファイルだけ、隠しファイルを出す、最初のディレクトリは今の手動指定か解決したパスのディレクトリ）を出し、選んだパスを `AppSettings.gitExecutablePath` に入れる。「自動で探す」は手動指定を消す（手動指定がないときは無効）。説明に、指定しないときの探し方（ログインシェルの PATH、`/usr/bin/git`。4.3）と最低版を書く。
-  - `GitExecutableStatus` は `AppDelegate` が作り、`Locate` に、解決済みのシェル環境を待ってから `GitRepositoryExecutor.locateGit(override:environment:)` を呼ぶ関数を渡す（4.3）。`AppSettings.gitExecutablePath` を `Observations` で購読し、変わるたびに探し直す。ペインが出るとき（SwiftUI の `onAppear`）にも探し直す（PATH の変化や git の導入を拾う）。結果は表示だけに使い、ワークスペースの git の実行には渡さない（ホストは開くたびに探す。3.5）。探している途中で探し直すときは、前の Task をキャンセルし、結果は最後に始めたものだけを当てる。
+  - `GitExecutableStatus` は `AppDelegate` が作り、`Locate` に、解決済みのシェル環境を待ってから `GitRepositoryExecutor.locateGit(override:environment:)` を呼ぶ関数を渡す（4.3）。`AppSettings.gitExecutablePath` を `Observations` で購読し、変わるたびに探し直す。ペインが出るとき（SwiftUI の `onAppear`）にも探し直す（PATH の変化や git の導入を拾う）。最初に探すのはペインが出たときで、設定ウィンドウを開いただけでは git を実行しない。結果は表示だけに使い、ワークスペースの git の実行には渡さない（ホストは開くたびに探す。3.5）。探している途中で探し直すときは、前の Task をキャンセルし、結果は最後に始めたものだけを当てる。
   - git の実行ファイルを変えたら、開いているワークスペースのリポジトリを開き直す（`WorkspaceWindowManager` が `AppSettings.gitExecutablePath` を購読し、各ウィンドウの `RepositoryModel.reopen()` を呼ぶ。2.5）。ホストは `LocalGitConfiguration.gitOverride` で開くたびに設定の値を読むので、開き直すと新しいパスで探す（3.5）。
   - 変更の破棄: チェックボックス「変更を破棄する前に確認」と、強制プッシュと進行中の操作の中止は常に確認することの説明（K7）。切ると、「変更」ナビゲータ（上の「変更」ナビゲータ）と差分のタブ（8.2）の破棄で確認を出さない。
   - 「上級者向け」の区画: 見出し「上級者向け」（`Section` の見出し）の下に、行単位のステージの並びのポップアップ（「行ごとに入れ替える」が既定、「git gui に合わせる」）と、違いの説明（前者は並べた表示で選んだ行の左右がそのまま入れ替わる、後者は残す行をすべて先に置く）を置く（SET-05、DF-15、8.2 の `IndexEdit.LineOrder`）。値は差分のタブの選んだ変更の操作が、操作を始めるときに読む（8.2）。
