@@ -657,6 +657,34 @@ struct AutosaveTests {
         #expect(conflicted.autosaveFailure == nil && missing.autosaveFailure == nil)
     }
 
+    /// エージェントへ送る前の保存は、衝突とディスク上にない文書も対象にし、保存できなかったものを返す（設計 6.4。T62）
+    @Test func savingBeforeAgentMessageReportsDiskIssues() async throws {
+        #expect(AutosavePolicy.default.saves(on: .beforeAgentMessage))
+        #expect(!AutosavePolicy(savesWhenInactive: true, savesBeforeAgentMessage: false).saves(on: .beforeAgentMessage))
+        let documents = OpenDocuments(content: contents, makeTextDocument: factory.make)
+        let (a, aBuffer) = try await open("a.txt", "a\n", in: documents)
+        let (conflicted, conflictedBuffer) = try await open("conflict.txt", "c\n", in: documents)
+        let (missing, missingBuffer) = try await open("missing.txt", "m\n", in: documents)
+        for buffer in [aBuffer, conflictedBuffer, missingBuffer] {
+            buffer.undoableReplace(0..<0, with: "X")
+        }
+        contents.setFile("conflict.txt", "agent\n", modificationSeconds: 50)
+        contents.remove("missing.txt")
+        documents.workspaceDidChange(.workTree(WorkspaceChangeSet([item("conflict.txt"), item("missing.txt")])))
+        await documents.waitForPendingDiskChecks()
+        #expect(documents.unsavedDocumentPaths == [a.path, conflicted.path, missing.path])
+
+        let failures = await documents.saveBeforeAgentMessage()
+
+        #expect(failures == [
+            TurnSaveFailure(path: conflicted.path, result: .conflict),
+            TurnSaveFailure(path: missing.path, result: .missing),
+        ])
+        #expect(contents.data(at: "a.txt") == Data("Xa\n".utf8))
+        #expect(contents.data(at: "conflict.txt") == Data("agent\n".utf8))
+        #expect(documents.unsavedDocumentPaths == [conflicted.path, missing.path])
+    }
+
     /// 方針が保存しないなら、何も書かない
     @Test func autosaveDoesNothingWhenDisabled() async throws {
         let documents = OpenDocuments(content: contents, makeTextDocument: factory.make)

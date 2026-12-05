@@ -2426,6 +2426,57 @@ public actor JSONLineChannel {
 - P1 の範囲（RV-12）: `human-save` による区間の分割と、`TurnSummary` での区別。ツール呼び出し（編集系）の locations に含まれるパスを「エージェントのツールで変更」、それ以外を「その他（シェル・外部）」として印を付ける。
 - 信頼されていないワークスペース（制限モード）では、セッションを開始しない（WS-07）。この判定は `TurnCoordinator` ではなく、セッションを作る `WorkspaceSession` で行い、`isTrusted`（2.5）が真のときだけセッションを作る。制限モードでは `WorkspaceHost` が `GitClient` も返さないので（5.1）、スナップショットも記録しない。
 
+API（T62。計画 3 の N5）:
+
+```swift
+@MainActor @Observable
+public final class TurnCoordinator {
+    public init(session: any AgentSession, environment: TurnEnvironment)
+    public private(set) var currentTurn: TurnID?
+    public private(set) var lastSummary: TurnSummary?
+    /// 送信。信頼 → ターン中でないか → 保存 → turn-start → prompt。受理されたらターンの ID を返す
+    public func send(_ content: [PromptContent], withoutSnapshot: Bool = false) async throws(TurnSendError) -> TurnID
+    /// セッションの出来事を渡す（出来事の列を読むのは呼び出し側。1 つの列を 1 か所で読むため）
+    public func handle(_ event: AgentEvent) async
+}
+public struct TurnEnvironment {
+    var isTrusted: @MainActor () -> Bool
+    var snapshots: (any SnapshotStore)?                  // Git リポジトリでなければ nil（記録しない）
+    var documents: any TurnDocumentSaving
+    var savesBeforeAgentMessage: @MainActor () -> Bool   // 設定（M7。既定でオン）
+    var askAboutUnsavedDocuments: @MainActor ([WorkspacePath]) async -> UnsavedDocumentsChoice   // 切ったとき
+    var notifier: any TurnNotifying
+}
+@MainActor public protocol TurnDocumentSaving: AnyObject {
+    var unsavedDocumentPaths: [WorkspacePath] { get }
+    func saveBeforeAgentMessage() async -> [TurnSaveFailure]   // OpenDocuments が実装する
+}
+public enum UnsavedDocumentsChoice { case saveAndSend, sendWithoutSaving, cancel }
+@MainActor public protocol TurnNotifying: AnyObject {
+    func turnDidEnd(_ summary: TurnSummary)
+    func permissionRequested(_ request: PermissionRequest)
+}
+public struct TurnSummary {
+    var turn: TurnID; var stopReason: StopReason
+    var start: Snapshot?; var end: Snapshot?
+    var comparison: Comparison          // compared([TreeChange])、notRepository、notRecorded、failed(String)
+    var headChanged: Bool               // start.head と end.head が違う
+    var excluded: [SnapshotExclusion]   // 終了時の記録から除いたファイル
+}
+public enum TurnSendError: Error {
+    case untrusted, turnInProgress, cancelled
+    case saveFailed([TurnSaveFailure])
+    case snapshotFailed(any Error)      // UI は「スナップショットなしで送信」を選ばせ、withoutSnapshot で送り直す
+    case promptFailed(any Error)
+}
+```
+
+- 保存（ED-08、M7）: 設定がオンなら、未保存の文書をすべて保存する。保存の入口は自動保存と同じ（`OpenDocuments.autosave(on: .beforeAgentMessage, …)`）で、表せない文字は確かめずに保存しない。自動保存と違って、衝突とディスク上にない文書も対象にし、1 つでも保存できなければ送らない（エージェントがディスクの古い内容を読むため）。設定がオフで未保存の文書があれば、`askAboutUnsavedDocuments` で「保存して送信」「保存せずに送信」「キャンセル」を選ばせる。
+- ターン中（`currentTurn` がある間）の送信は、保存より前に `turnInProgress` で断る（M6）。
+- 終了: `turnEnded` を受けたら（中断とエラーを含む）、`turn-end` を記録し、開始時の記録と比べて `TurnSummary` を作り、`lastSummary` に置いて通知する。`terminated` をターン中に受けたときも同じにする（終わりの理由は `error`。6.7）。終了時の記録や比較に失敗しても要約は作り、`comparison` を `failed` にする。開始時に記録しなかった（スナップショットなしで送った）ターンは `notRecorded` で、終了時も記録しない。
+- 権限要求（`permissionRequest`）を受けたら通知する（AG-11）。通知を出すかどうか（アプリが前面か）は `TurnNotifying` の実装が決める（T74）。
+- スナップショットの範囲は `.session(セッションの ID)` にする。
+
 ### 6.5 会話の記録
 
 - Claude Code のセッションは、アプリ側に索引（ID、題名、日時）と、受け取ったイベントの記録（`raw` をそのまま並べた JSON Lines）を持つ（4.6、AG-10）。保存先は 7.1 に従う。
