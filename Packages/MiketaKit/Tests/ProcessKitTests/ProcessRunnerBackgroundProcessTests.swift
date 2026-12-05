@@ -7,8 +7,9 @@ struct ProcessRunnerBackgroundProcessTests {
     let runner = ProcessRunner(terminationGracePeriod: .milliseconds(500))
 
     /// 出力を引き継いで常駐し、長の終了後に書く子。最後は exec で sleep に置き換わるので、書いた pid で終了させられる
+    /// 書くのは長が出力を書き終えて終わるより十分に後にする（遅い CI では長が 5MB を書くのに 1 秒を超え、"late" が混じった）
     static let lingeringChild = """
-        (sleep 1; echo late; echo late >&2; echo survived > "$MARKER"; exec sleep 30) &
+        (sleep 3; echo late; echo late >&2; echo survived > "$MARKER"; exec sleep 30) &
         echo $! >> "$PIDFILE"
         """
 
