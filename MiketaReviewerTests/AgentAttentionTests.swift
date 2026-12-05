@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 @testable import MiketaReviewer
 import Testing
+import UserNotifications
 import WorkspaceKit
 
 /// 通知センターの代わり。出した通知を残す
@@ -81,6 +82,14 @@ final class AgentAttentionTests {
         #expect(AgentAttentionPresentation.body(for: .permissionRequested("Edit a.swift"))?.contains("Edit a.swift") == true)
         #expect(AgentAttentionPresentation.badgeLabel(count: 0) == nil)
         #expect(AgentAttentionPresentation.badgeLabel(count: 3) == 3.formatted())
+    }
+
+    /// 許可の状態は出すたびに読む。まだなら尋ね、断られていれば出さず、後で許可されれば出す
+    @Test func authorizationIsCheckedEveryTime() {
+        #expect(UserNotificationPoster.step(for: .notDetermined) == .request)
+        #expect(UserNotificationPoster.step(for: .denied) == .skip)
+        #expect(UserNotificationPoster.step(for: .authorized) == .post)
+        #expect(UserNotificationPoster.step(for: .provisional) == .post)
     }
 
     /// 通知を押すと、そのワークスペースを前に出す先に渡す

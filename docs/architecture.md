@@ -124,7 +124,7 @@ AppDelegate
 - エージェントの通知（T74。仕様 AG-11。計画 3 の 8.3 の N11）: アプリ全体で 1 つの `AgentAttentionCenter`（アプリターゲット）を `AppDelegate` が持ち、`WorkspaceWindowManager` を通して各ウィンドウのターンの通知の受け手（`AgentTurnNotifier`。6.4 の `TurnNotifying`）に渡す。
   - 出す条件: アプリが前面でない（`NSApp.isActive` が false）ときだけ。前面なら何もしない（パネルとツールバーの項目で分かる）。出来事は、ターンの終わり（利用者が止めた `.cancelled` を除く）と権限要求。
   - 中身: 題はフォルダの名前、本文はターンの終わり（「エージェントのターンが終わりました。」、エラーは「エージェントのターンがエラーで終わりました。」、トークンの上限・拒否などは「エージェントのターンが止まりました。」）か、権限要求（「エージェントが許可を待っています: 〈ツール呼び出しの題〉」）。`threadIdentifier` と `userInfo` にワークスペースの ID（`WorkspaceID.hexDigest`）を入れる。音は既定。
-  - 許可（N11）: 起動時には求めない。初めて通知を出すときに `UNUserNotificationCenter.requestAuthorization(options: [.alert, .sound, .badge])` を求め、答えを待ってから出す（断られたら出さない。以後は求めない）。通知を必要とする場面で初めて尋ねる（HIG）。
+  - 許可（N11）: 起動時には求めない。初めて通知を出すときに `UNUserNotificationCenter.requestAuthorization(options: [.alert, .sound, .badge])` を求め、答えを待ってから出す。通知を必要とする場面で初めて尋ねる（HIG）。許可の状態はキャッシュせず、出すたびに `notificationSettings()` で確かめる（まだ尋ねていなければ尋ね、許可されていれば出し、断られていれば出さない）。断った後にシステム設定で許可したときや、尋ねるのに失敗したときも、アプリを再起動せずに出せるようにするためである。
   - Dock のバッジ: 背面にいる間に出した通知の数（`NSApp.dockTile.badgeLabel`。通知の許可とは別に出す）。アプリが前面になったら（`applicationDidBecomeActive`）消す。
   - 押したとき: `UNUserNotificationCenterDelegate` の応答で、`userInfo` のワークスペースのウィンドウを前に出す（`showWindow`、`NSApp.activate()`）。ウィンドウを閉じていれば何もしない。delegate は `applicationWillFinishLaunching` で設定する（起動のきっかけになった通知の応答も受けるため）。
   - テスト: 通知センターへの口（`AgentNotificationPosting`）、前面かどうか、バッジは初期化時に受け取り、偽物で確かめる。ユニットテストのホストと、状態の保存先を差し替えた起動（UI テスト）は、通知センターを使わない口にする（許可のダイアログを出さない）。

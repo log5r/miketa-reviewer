@@ -138,8 +138,24 @@ final class UserNotificationPoster: NSObject, AgentNotificationPosting, UNUserNo
 
     /// 通知を押した（ワークスペースの識別子）
     var onOpen: (@MainActor (String) -> Void)?
-    /// 許可を求めた結果。求める前は nil
-    private var isAuthorized: Bool?
+
+    /// 許可の状態に応じてすること
+    enum AuthorizationStep: Equatable {
+        /// まだ尋ねていない。尋ねて、許可されたら出す
+        case request
+        case post
+        case skip
+    }
+
+    /// 許可の状態からすることを決める。状態はキャッシュせず、出すたびに読む（断った後にシステム設定で許可したときも出せる）
+    nonisolated static func step(for status: UNAuthorizationStatus) -> AuthorizationStep {
+        switch status {
+        case .notDetermined: .request
+        case .authorized, .provisional, .ephemeral: .post
+        case .denied: .skip
+        @unknown default: .skip
+        }
+    }
 
     /// delegate になる。起動のきっかけになった通知の応答も受けるため、`applicationWillFinishLaunching` で呼ぶ
     func install() {
@@ -148,15 +164,19 @@ final class UserNotificationPoster: NSObject, AgentNotificationPosting, UNUserNo
 
     func post(_ notification: AgentNotification) async {
         let center = UNUserNotificationCenter.current()
-        if isAuthorized == nil {
+        switch Self.step(for: await center.notificationSettings().authorizationStatus) {
+        case .post:
+            break
+        case .skip:
+            return
+        case .request:
             do {
-                isAuthorized = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+                guard try await center.requestAuthorization(options: [.alert, .sound, .badge]) else { return }
             } catch {
                 Self.logger.error("Could not request notification authorization: \(String(describing: error), privacy: .public)")
-                isAuthorized = false
+                return
             }
         }
-        guard isAuthorized == true else { return }
         let content = UNMutableNotificationContent()
         content.title = notification.title
         content.body = notification.body
