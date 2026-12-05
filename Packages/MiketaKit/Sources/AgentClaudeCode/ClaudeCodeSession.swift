@@ -7,6 +7,8 @@ import ProcessKit
 public enum ClaudeCodeSessionError: Error, Sendable, Hashable {
     /// `claude` が見つからない
     case executableNotFound
+    /// `claude` が最低版より古い（AG-22）
+    case versionTooOld(installed: AgentVersion, minimum: AgentVersion)
     /// 起動して初期化の応答を待つ間に、CLI が終わった
     case startFailed(AgentTermination)
     /// 初期化の応答が時間内に来なかった。CLI は終えた

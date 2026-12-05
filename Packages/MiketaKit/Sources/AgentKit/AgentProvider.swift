@@ -178,7 +178,7 @@ public struct AgentModel: Sendable, Hashable {
 
 // MARK: - 検出
 
-/// CLI の検出の結果（AG-14、AG-22、AG-29）。細部は T60
+/// CLI の検出の結果（AG-14、AG-22、AG-29。設計書 6.8）
 public struct AgentDetection: Sendable, Hashable {
     public var provider: AgentProviderID
     /// 見つけた実行ファイル。見つからなければ nil
@@ -191,6 +191,8 @@ public struct AgentDetection: Sendable, Hashable {
     public var compatibility: Compatibility
     /// ログインの状態
     public var login: LoginState
+    /// 探索の失敗（手動指定の誤りなど）。見つからなかっただけなら nil
+    public var locateFailure: LocateFailure?
 
     public init(
         provider: AgentProviderID,
@@ -198,7 +200,8 @@ public struct AgentDetection: Sendable, Hashable {
         source: Source?,
         version: AgentVersion?,
         compatibility: Compatibility,
-        login: LoginState
+        login: LoginState,
+        locateFailure: LocateFailure? = nil
     ) {
         self.provider = provider
         self.executable = executable
@@ -206,6 +209,49 @@ public struct AgentDetection: Sendable, Hashable {
         self.version = version
         self.compatibility = compatibility
         self.login = login
+        self.locateFailure = locateFailure
+    }
+
+    /// 探索の失敗
+    public enum LocateFailure: Sendable, Hashable {
+        /// 手動指定のパスにファイルがない（絶対パスでないときも含む）
+        case overrideNotFound(URL)
+        /// 手動指定のパスのファイルを実行できない
+        case overrideNotRunnable(URL)
+        /// シェル環境の取得などで探せなかった
+        case failed
+    }
+
+    /// 使えない理由（AG-14、AG-22）。UI は理由ごとに対処を示す。使えるなら nil
+    public enum Problem: Sendable, Hashable {
+        /// 手動指定が誤っている（設定で直す）
+        case invalidOverride(LocateFailure)
+        /// 見つからない（導入の手順を示す）
+        case notFound
+        /// 版を読めない（`--version` が失敗した、時間内に終わらない）
+        case versionUnknown
+        /// 最低版より古い（更新の手順を示す）
+        case tooOld(installed: AgentVersion, minimum: AgentVersion)
+        /// ログインしていない（ログインの手順を示す）
+        case notLoggedIn
+    }
+
+    /// 使えない理由。複数あれば、利用者が先に直すものを返す（手動指定 → 未導入 → 版 → ログイン）
+    public var problem: Problem? {
+        if let locateFailure, locateFailure != .failed {
+            return .invalidOverride(locateFailure)
+        }
+        guard executable != nil else { return .notFound }
+        switch compatibility {
+        case .tooOld(let minimum):
+            if let version { return .tooOld(installed: version, minimum: minimum) }
+            return .versionUnknown
+        case .unknown:
+            return .versionUnknown
+        case .verified, .newerThanVerified:
+            break
+        }
+        return login == .notLoggedIn ? .notLoggedIn : nil
     }
 
     public enum Source: Sendable, Hashable {
@@ -219,6 +265,21 @@ public struct AgentDetection: Sendable, Hashable {
 
     /// 対応する版の範囲との比較（AG-22）
     public enum Compatibility: Sendable, Hashable {
+        /// 版を範囲と比べる。版が分からなければ `unknown`
+        public init(version: AgentVersion?, minimum: AgentVersion, verifiedUpTo: AgentVersion) {
+            guard let version else {
+                self = .unknown
+                return
+            }
+            if version < minimum {
+                self = .tooOld(minimum: minimum)
+            } else if version > verifiedUpTo {
+                self = .newerThanVerified(verifiedUpTo: verifiedUpTo)
+            } else {
+                self = .verified
+            }
+        }
+
         /// 検証済みの範囲にある
         case verified
         /// 検証済みの範囲より新しい。警告を出して使う
@@ -237,14 +298,9 @@ public struct AgentDetection: Sendable, Hashable {
         case unknown
     }
 
-    /// セッションを始められるか
+    /// セッションを始められるか（見つかり、範囲内か新しく、未ログインでない）
     public var isUsable: Bool {
-        guard executable != nil else { return false }
-        switch compatibility {
-        case .verified, .newerThanVerified: break
-        case .tooOld, .unknown: return false
-        }
-        return login != .notLoggedIn
+        problem == nil
     }
 }
 

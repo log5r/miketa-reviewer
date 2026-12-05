@@ -10,11 +10,14 @@ public struct ClaudeCodeExecutable: Sendable, Hashable {
     public var environment: ProcessEnvironment
     /// `--version` から読んだ版。読めなければ nil
     public var version: AgentVersion?
+    /// 見つけた方法
+    public var source: AgentDetection.Source?
 
-    public init(url: URL, environment: ProcessEnvironment, version: AgentVersion?) {
+    public init(url: URL, environment: ProcessEnvironment, version: AgentVersion?, source: AgentDetection.Source? = nil) {
         self.url = url
         self.environment = environment
         self.version = version
+        self.source = source
     }
 }
 
@@ -26,17 +29,25 @@ public struct ClaudeCodeProvider: AgentProvider {
         public var runner: any ProcessRunning
         public var timing: ClaudeCodeSession.Timing
         public var limits: LaunchLimits
+        /// `claude auth status` のタイムアウト。超えたらログインの状態は `unknown`
+        public var authStatusTimeout: Duration
+        /// `claude auth status` の作業ディレクトリ
+        public var utilityDirectory: URL
 
         public init(
             locate: @escaping @Sendable () async throws -> ClaudeCodeExecutable?,
             runner: any ProcessRunning = ProcessRunner(),
             timing: ClaudeCodeSession.Timing = .init(),
-            limits: LaunchLimits = .standard
+            limits: LaunchLimits = .standard,
+            authStatusTimeout: Duration = .seconds(10),
+            utilityDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
         ) {
             self.locate = locate
             self.runner = runner
             self.timing = timing
             self.limits = limits
+            self.authStatusTimeout = authStatusTimeout
+            self.utilityDirectory = utilityDirectory
         }
     }
 
@@ -48,17 +59,56 @@ public struct ClaudeCodeProvider: AgentProvider {
 
     public var id: AgentProviderID { .claudeCode }
 
-    /// 見つけた実行ファイルと版だけを返す。対応範囲との比較とログインの状態は T60 で作る
+    /// 探して、版を範囲と比べ、ログインの状態を調べる（設計書 6.8）。結果はキャッシュしない
     public func detect() async -> AgentDetection {
-        let executable = try? await configuration.locate()
+        let executable: ClaudeCodeExecutable?
+        do {
+            executable = try await configuration.locate()
+        } catch {
+            return AgentDetection(
+                provider: id,
+                executable: nil,
+                source: nil,
+                version: nil,
+                compatibility: .unknown,
+                login: .unknown,
+                locateFailure: Self.locateFailure(error)
+            )
+        }
+        guard let executable else {
+            return AgentDetection(provider: id, executable: nil, source: nil, version: nil, compatibility: .unknown, login: .unknown)
+        }
         return AgentDetection(
             provider: id,
-            executable: executable?.url,
-            source: nil,
-            version: executable?.version,
-            compatibility: .unknown,
-            login: .unknown
+            executable: executable.url,
+            source: executable.source,
+            version: executable.version,
+            compatibility: ClaudeCodeCompatibility.evaluate(executable.version),
+            login: await loginState(executable)
         )
+    }
+
+    static func locateFailure(_ error: any Error) -> AgentDetection.LocateFailure {
+        switch error as? ProcessError {
+        case .executableNotFound(let url): .overrideNotFound(url)
+        case .executableNotRunnable(let url): .overrideNotRunnable(url)
+        default: .failed
+        }
+    }
+
+    /// `claude auth status` を実行して、ログインの状態を読む。出力はログに出さない
+    private func loginState(_ executable: ClaudeCodeExecutable) async -> AgentDetection.LoginState {
+        let spec = CommandSpec(
+            executable: executable.url,
+            arguments: ["auth", "status"],
+            environment: executable.environment,
+            workingDirectory: configuration.utilityDirectory
+        )
+        guard let result = try? await configuration.runner.run(spec, limits: .standard, timeout: configuration.authStatusTimeout),
+              case .exited(let code) = result.status else {
+            return .unknown
+        }
+        return ClaudeCodeAuthStatus.loginState(exitCode: code, standardOutput: result.standardOutput)
     }
 
     /// 外部のセッションの一覧は T69 で作る
@@ -95,6 +145,10 @@ public struct ClaudeCodeProvider: AgentProvider {
     private func launch(id: AgentSessionID, config: AgentSessionConfig, resume: Bool) async throws -> ClaudeCodeSession {
         guard let executable = try await configuration.locate() else {
             throw ClaudeCodeSessionError.executableNotFound
+        }
+        // 最低版より古い版は使わない（AG-22）。版が分からなければ起動してみる
+        if case .tooOld(let minimum) = ClaudeCodeCompatibility.evaluate(executable.version), let version = executable.version {
+            throw ClaudeCodeSessionError.versionTooOld(installed: version, minimum: minimum)
         }
         let options = Self.launchOptions(id: id, config: config, resume: resume, version: executable.version)
         let spec = CommandSpec(
