@@ -111,6 +111,17 @@
         }
       }
     },
+    "%@, Proposed Edit" : {
+      "comment" : "Accessibility label of a tab showing a file edit proposed by the agent. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@、編集の提案"
+          }
+        }
+      }
+    },
     "%@. %@" : {
       "comment" : "VoiceOver label of a side-by-side diff row that has a removed line and an added line. The arguments are the labels of the two sides",
       "localizations" : {
@@ -554,6 +565,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "外観:"
+          }
+        }
+      }
+    },
+    "Approve" : {
+      "comment" : "Button that approves the agent's proposed file edit",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "承認"
           }
         }
       }
@@ -1313,6 +1335,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "確認しない"
+          }
+        }
+      }
+    },
+    "Edit and Approve…" : {
+      "comment" : "Button that opens an editor to change the agent's proposed file edit before approving it",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集して承認…"
+          }
+        }
+      }
+    },
+    "Edit the contents the agent writes to “%@”, then approve." : {
+      "comment" : "Message of the sheet that edits the agent's proposed file contents. The argument is a file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが「%@」に書く内容を直してから承認します。"
+          }
+        }
+      }
+    },
+    "Edit the proposed change" : {
+      "comment" : "Title of the sheet that edits the agent's proposed file edit before approving it",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提案された変更を編集"
+          }
+        }
+      }
+    },
+    "Edit the text that replaces the original in “%@”, then approve." : {
+      "comment" : "Message of the sheet that edits the replacement text of the agent's proposed edit. The argument is a file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の置換の後の文字列を直してから承認します。"
           }
         }
       }
@@ -2335,6 +2401,17 @@
         }
       }
     },
+    "Proposed Edit" : {
+      "comment" : "Heading in a diff tab that shows a file edit proposed by the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集の提案"
+          }
+        }
+      }
+    },
     "Push" : {
       "comment" : "Source Control menu item, toolbar item, and button of the sheet that asks which remote to push to. Pushes the current branch",
       "localizations" : {
@@ -2677,7 +2754,7 @@
       }
     },
     "Show Diff" : {
-      "comment" : "Button in a diff tab that computes the diff of a large file",
+      "comment" : "Button that shows a diff: computes a large file's diff in a diff tab, or opens the agent's proposed file edit in a diff tab",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -3248,6 +3325,17 @@
         }
       }
     },
+    "The file on disk couldn’t be read." : {
+      "comment" : "Message shown in a tab showing the agent's proposed file edit, when the file on disk can't be read",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスク上のファイルを読めませんでした。"
+          }
+        }
+      }
+    },
     "The file on disk or the editor’s contents couldn’t be read." : {
       "comment" : "Message shown in a tab comparing the editor's unsaved contents with the file on disk, when either side can't be read",
       "localizations" : {
@@ -3486,6 +3574,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "サブモジュールは %@ とは別のコミットを指しています。"
+          }
+        }
+      }
+    },
+    "The text to replace isn’t in the file exactly once, so only the replaced text is compared." : {
+      "comment" : "Note in a diff tab showing the agent's proposed edit, when the edit can't be applied to the file on disk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "置換する文字列がファイルの中にちょうど 1 か所ではないため、置換の前後の文字列だけを比べています。"
           }
         }
       }

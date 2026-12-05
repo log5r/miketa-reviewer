@@ -20,10 +20,15 @@ extension DocumentViewController: EditorTabContent {}
 /// 残りに差分ビュー（T42）か、差分を出さないときの案内を置く。モデル（`DiffDocument`）を購読して写す。
 ///
 /// ディスクとの比較のタブ（T51。仕様 DF-19）にも使う。そのときは比較対象の代わりに「エディタ対ディスク」の見出しを出し、
-/// 未保存の変更のバナーと選んだ変更の操作は出さない
+/// 未保存の変更のバナーと選んだ変更の操作は出さない。編集の提案のタブ（T68。仕様 AG-07）では「編集の提案」の見出しと、
+/// 承認、拒否、編集して承認のボタンを出す（応答者の連鎖でウィンドウのコントローラに送る）
 final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuItemValidation, NSToolbarItemValidation {
     static let comparisonAccessibilityIdentifier = "diff-comparison"
     static let diskComparisonTitleAccessibilityIdentifier = "diff-disk-comparison-title"
+    static let proposalTitleAccessibilityIdentifier = "diff-proposal-title"
+    static let proposalEditAndApproveAccessibilityIdentifier = "diff-proposal-edit-approve"
+    static let proposalDenyAccessibilityIdentifier = "diff-proposal-deny"
+    static let proposalApproveAccessibilityIdentifier = "diff-proposal-approve"
 
     let document: OpenDocument
     let documents: OpenDocuments
@@ -35,6 +40,15 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     let comparisonPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     /// ディスクとの比較のタブの見出し（T51）。比較対象のポップアップの代わりに出す
     let diskComparisonTitleField = NSTextField(labelWithString: DiffTabPresentation.diskComparisonTitle)
+    /// 編集の提案のタブ（T68）の見出しとボタン
+    let proposalTitleField = NSTextField(labelWithString: DiffTabPresentation.proposalTitle)
+    let editAndApproveButton = NSButton(
+        title: AgentStrings.editAndApprove, target: nil, action: #selector(WorkspaceWindowController.reviseEditProposal(_:))
+    )
+    let denyProposalButton = NSButton(title: AgentStrings.deny, target: nil, action: #selector(WorkspaceWindowController.denyEditProposal(_:)))
+    let approveProposalButton = NSButton(
+        title: AgentStrings.approve, target: nil, action: #selector(WorkspaceWindowController.approveEditProposal(_:))
+    )
     let notesStack = NSStackView()
     let bannerStack = NSStackView()
     private let contentContainer = NSView()
@@ -98,8 +112,33 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         diskComparisonTitleField.textColor = .secondaryLabelColor
         diskComparisonTitleField.setAccessibilityIdentifier(Self.diskComparisonTitleAccessibilityIdentifier)
 
-        let isDiskComparison = document.kind == .diskComparison
-        let header = NSStackView(views: [isDiskComparison ? diskComparisonTitleField : comparisonPopUp])
+        proposalTitleField.font = .preferredFont(forTextStyle: .subheadline)
+        proposalTitleField.textColor = .secondaryLabelColor
+        proposalTitleField.setAccessibilityIdentifier(Self.proposalTitleAccessibilityIdentifier)
+        let proposalButtons: [(NSButton, String)] = [
+            (editAndApproveButton, Self.proposalEditAndApproveAccessibilityIdentifier),
+            (denyProposalButton, Self.proposalDenyAccessibilityIdentifier),
+            (approveProposalButton, Self.proposalApproveAccessibilityIdentifier),
+        ]
+        for (button, identifier) in proposalButtons {
+            button.bezelStyle = .push
+            button.controlSize = .small
+            button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            button.setAccessibilityIdentifier(identifier)
+        }
+
+        let header = NSStackView()
+        switch document.kind {
+        case .diskComparison:
+            header.addView(diskComparisonTitleField, in: .leading)
+        case .proposal:
+            header.addView(proposalTitleField, in: .leading)
+            for (button, _) in proposalButtons {
+                header.addView(button, in: .trailing)
+            }
+        case .file, .diff:
+            header.addView(comparisonPopUp, in: .leading)
+        }
         header.orientation = .horizontal
         header.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
         header.alignment = .centerY

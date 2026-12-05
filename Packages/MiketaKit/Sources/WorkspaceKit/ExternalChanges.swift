@@ -107,6 +107,7 @@ extension OpenDocuments: WorkspaceChangeReceiving {
             switch document.kind {
             case .file: requestDiskCheck(document)
             case .diskComparison: refreshDiskComparison(at: document.path)
+            case .proposal: refreshProposal(document)
             case .diff: break
             }
         }

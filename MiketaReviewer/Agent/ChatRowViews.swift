@@ -30,7 +30,7 @@ enum ChatRowLayout {
     /// 行の高さ
     static func height(of content: ChatRowContent, rowWidth: CGFloat) -> CGFloat {
         let padding = content.style == .user ? bubblePadding * 2 : 0
-        let choices = content.permissionChoices.isEmpty ? 0 : choiceRowSpacing + choiceRowHeight
+        let choices = content.hasButtons ? choiceRowSpacing + choiceRowHeight : 0
         return ceil(textHeight(content.text, width: textWidth(rowWidth: rowWidth, content: content))) + padding + choices + verticalInset * 2
     }
 
@@ -111,6 +111,10 @@ final class ChatRowCellView: NSTableCellView {
     }
 
     static let disclosureAccessibilityIdentifier = "agent-row-disclosure"
+    /// 編集の提案の「差分を表示」（T68）
+    static let showProposalDiffAccessibilityIdentifier = "agent-permission-show-diff"
+    /// 「差分を表示」のボタンの印（選択肢の番号と重ならない値）
+    private static let showDiffTag = -1
 
     let bodyView = ChatTextView()
     /// 折りたためる行の開閉の三角（標準の開閉ボタン）。押すと `onToggleDisclosure` を呼ぶ
@@ -121,6 +125,8 @@ final class ChatRowCellView: NSTableCellView {
     var onToggleDisclosure: (@MainActor () -> Void)?
     /// 権限要求のボタンを押したときに呼ぶ（T67）
     var onPermissionChoice: (@MainActor (PermissionChoice) -> Void)?
+    /// 編集の提案の「差分を表示」を押したときに呼ぶ（T68）
+    var onShowProposalDiff: (@MainActor () -> Void)?
     /// 権限要求のボタンの列（標準のプッシュボタン）
     let choiceStack = NSStackView()
 
@@ -156,7 +162,7 @@ final class ChatRowCellView: NSTableCellView {
         disclosureButton.state = content.disclosure == .expanded ? .on : .off
         disclosureButton.setAccessibilityLabel(content.disclosure == .expanded ? AgentStrings.hideDetails : AgentStrings.showDetails)
         bodyView.setText(content.text)
-        updateChoiceButtons(content.permissionChoices)
+        updateChoiceButtons(content.permissionChoices, showsProposalDiff: content.showsProposalDiff)
         bodyView.setAccessibilityIdentifier(Self.accessibilityIdentifier(content.style))
         if content.style == .user {
             bodyView.setAccessibilityLabel(AgentStrings.you)
@@ -170,21 +176,38 @@ final class ChatRowCellView: NSTableCellView {
         onToggleDisclosure?()
     }
 
-    /// 権限要求のボタンを選択肢に合わせる。同じ選択肢なら作り直さない
-    private func updateChoiceButtons(_ choices: [PermissionChoice]) {
-        choiceStack.isHidden = choices.isEmpty
+    /// 権限要求のボタンを選択肢に合わせる。編集の提案があれば、先頭に「差分を表示」を置く（T68）。
+    /// 同じ並びなら作り直さない
+    private func updateChoiceButtons(_ choices: [PermissionChoice], showsProposalDiff: Bool) {
+        let tags = (showsProposalDiff ? [Self.showDiffTag] : []) + choices.map(Self.tag)
+        choiceStack.isHidden = tags.isEmpty
         let current = choiceStack.arrangedSubviews.compactMap { ($0 as? NSButton)?.tag }
-        guard current != choices.map(Self.tag) else { return }
+        guard current != tags else { return }
         choiceStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if showsProposalDiff {
+            let button = makeButton(AgentStrings.showDiff, action: #selector(showProposalDiff(_:)))
+            button.tag = Self.showDiffTag
+            button.setAccessibilityIdentifier(Self.showProposalDiffAccessibilityIdentifier)
+            choiceStack.addArrangedSubview(button)
+        }
         for choice in choices {
-            let button = NSButton(title: choice.title, target: self, action: #selector(choosePermission(_:)))
-            button.bezelStyle = .push
-            button.controlSize = .small
-            button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            let button = makeButton(choice.title, action: #selector(choosePermission(_:)))
             button.tag = Self.tag(choice)
             button.setAccessibilityIdentifier(Self.choiceAccessibilityIdentifier(choice))
             choiceStack.addArrangedSubview(button)
         }
+    }
+
+    private func makeButton(_ title: String, action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.bezelStyle = .push
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        return button
+    }
+
+    @objc private func showProposalDiff(_ sender: NSButton) {
+        onShowProposalDiff?()
     }
 
     private static func tag(_ choice: PermissionChoice) -> Int {
@@ -198,7 +221,12 @@ final class ChatRowCellView: NSTableCellView {
 
     /// 権限要求のボタン（テスト用）
     var choiceButtons: [NSButton] {
-        choiceStack.arrangedSubviews.compactMap { $0 as? NSButton }
+        choiceStack.arrangedSubviews.compactMap { $0 as? NSButton }.filter { $0.tag != Self.showDiffTag }
+    }
+
+    /// 「差分を表示」のボタン（テスト用）。出していなければ nil
+    var showProposalDiffButton: NSButton? {
+        choiceStack.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.tag == Self.showDiffTag }
     }
 
     override func viewDidChangeEffectiveAppearance() {

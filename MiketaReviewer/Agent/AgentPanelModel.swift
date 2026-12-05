@@ -179,6 +179,13 @@ enum AgentPanelBannerPresentation {
     }
 }
 
+/// 編集の提案の出どころ（T68。AG-07）。要求のパスをワークスペースのパスにし、行の要約の差分を計算する
+struct EditProposalSource {
+    let resolver: FileLocationResolver
+    /// 提案の差分（`OpenDocuments.editProposalContent(_:)`）
+    let content: @MainActor (EditProposal) async throws -> DiffTabContent
+}
+
 /// 対話パネルのモデル（設計書 2.3、2.5）。`AgentArea` の操作と、CLI の検出、直前の失敗を持つ
 @MainActor
 @Observable
@@ -193,7 +200,12 @@ final class AgentPanelModel {
     /// 送信の最中（送信が戻るまで）
     private(set) var isSending = false
 
+    /// 編集の提案の要約（T68）。計算を終えた要求だけ
+    private(set) var proposalSummaries: [PermissionRequestID: EditProposalSummary] = [:]
+
     @ObservationIgnored private let hosting: (any AgentHosting)?
+    @ObservationIgnored private let editProposals: EditProposalSource?
+    @ObservationIgnored private var proposalSummaryTasks: [PermissionRequestID: Task<Void, Never>] = [:]
     @ObservationIgnored private let isTrusted: @MainActor () -> Bool
     @ObservationIgnored private let isRepository: @MainActor () -> Bool?
     @ObservationIgnored private var detectionTask: Task<Void, Never>?
@@ -204,10 +216,12 @@ final class AgentPanelModel {
         hosting: (any AgentHosting)?,
         providerID: AgentProviderID = .claudeCode,
         isTrusted: @escaping @MainActor () -> Bool,
-        isRepository: @escaping @MainActor () -> Bool?
+        isRepository: @escaping @MainActor () -> Bool?,
+        editProposals: EditProposalSource? = nil
     ) {
         self.area = area
         self.hosting = hosting
+        self.editProposals = editProposals
         self.providerID = providerID
         self.isTrusted = isTrusted
         self.isRepository = isRepository
@@ -215,6 +229,7 @@ final class AgentPanelModel {
 
     isolated deinit {
         detectionTask?.cancel()
+        proposalSummaryTasks.values.forEach { $0.cancel() }
     }
 
     /// 今の状態。信頼とリポジトリの状態も読むので、購読するとそれらの変化でも届く
@@ -322,6 +337,23 @@ final class AgentPanelModel {
         return nil
     }
 
+    /// 応答を待っている権限要求の ID（T68。提案のタブを閉じる）
+    var pendingPermissionRequestIDs: Set<PermissionRequestID> {
+        var ids = Set<PermissionRequestID>()
+        for item in area?.conversation.items ?? [] {
+            if case .permissionRequest(let request, .pending) = item.content { ids.insert(request.id) }
+        }
+        return ids
+    }
+
+    /// 応答を待っている権限要求。なければ（応えた、取り下げられた）nil
+    func pendingPermissionRequest(withID id: PermissionRequestID) -> PermissionRequest? {
+        for item in area?.conversation.items ?? [] {
+            if case .permissionRequest(let request, .pending) = item.content, request.id == id { return request }
+        }
+        return nil
+    }
+
     /// 権限要求に応える。応えられなければ知らせに出す
     func respond(to request: PermissionRequestID, with decision: PermissionDecision) async {
         guard let area else { return }
@@ -330,6 +362,36 @@ final class AgentPanelModel {
         } catch {
             Self.logger.error("Answering the permission request failed: \(String(describing: error), privacy: .private)")
             failure = AgentStrings.respondFailed
+        }
+    }
+
+    // MARK: - 編集の提案（AG-07。T68）
+
+    /// 権限要求の編集の提案。提案がないか、ワークスペースの外を指すなら nil
+    func proposal(for request: PermissionRequest) -> EditProposal? {
+        editProposals.flatMap { EditProposal(request, resolver: $0.resolver) }
+    }
+
+    /// 応答を待っている提案のうち、まだ計算していないものの要約を計算する（会話が変わるたびに呼ぶ）。
+    /// 計算できなければ（読めない、バイナリ）要約を出さない
+    func loadProposalSummaries() {
+        guard let editProposals else { return }
+        for item in area?.conversation.items ?? [] {
+            guard case .permissionRequest(let request, .pending) = item.content,
+                  proposalSummaryTasks[request.id] == nil, let proposal = proposal(for: request) else { continue }
+            let id = request.id
+            proposalSummaryTasks[id] = Task { [weak self] in
+                let content = try? await editProposals.content(proposal)
+                guard let self, !Task.isCancelled, let summary = content.flatMap(EditProposalSummary.init) else { return }
+                self.proposalSummaries[id] = summary
+            }
+        }
+    }
+
+    /// 要約の計算を待つ（テスト用）
+    func waitForProposalSummaries() async {
+        for task in proposalSummaryTasks.values {
+            await task.value
         }
     }
 

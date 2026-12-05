@@ -30,6 +30,11 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     private let links: ChatFileLinks?
     /// ファイルの参照のリンクが押されたとき（T65）。ウィンドウがエディタでその行を開く
     var onOpenLocation: (@MainActor (FileLocation) -> Void)?
+    /// 権限要求の行の「差分を表示」が押されたとき（T68）。ウィンドウが提案のタブを開く
+    var onShowProposal: (@MainActor (EditProposal) -> Void)?
+    /// 「編集して承認…」で、提案の直せる文字列（Write は全文、Edit は置換の後の文字列）を直させる。nil は取りやめ。
+    /// テストは差し替える
+    var asksRevisedText: @MainActor (EditProposal) async -> String? = { _ in nil }
     /// 開いている折りたたみの行（項目の ID）。既定は畳む（T65）
     private(set) var expandedItems: Set<Int> = []
 
@@ -46,6 +51,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     /// 最後の更新で作り直した行（テスト用。ストリーミングで最後の行だけを作り直すことを確かめる）
     private(set) var lastRebuiltRows: IndexSet = []
     private var conversationObservation: Task<Void, Never>?
+    private var proposalObservation: Task<Void, Never>?
     private var stateObservation: Task<Void, Never>?
     private var highlightTasks: [Int: Task<Void, Never>] = [:]
     /// 最後に高さを測った幅
@@ -103,6 +109,9 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         asksDenyReason = { [weak self] in
             await Self.askDenyReason(in: self?.view.window)
         }
+        asksRevisedText = { [weak self] proposal in
+            await RevisedEditSheet.run(for: proposal, in: self?.view.window)
+        }
     }
 
     @available(*, unavailable)
@@ -112,6 +121,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
 
     isolated deinit {
         conversationObservation?.cancel()
+        proposalObservation?.cancel()
         stateObservation?.cancel()
         controlsObservation?.cancel()
         highlightTasks.values.forEach { $0.cancel() }
@@ -331,6 +341,13 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
                     self.update(conversation.items)
                 }
             }
+            // 編集の提案の要約が届いたら、権限要求の行を作り直す（T68）
+            proposalObservation = Task { [weak self] in
+                for await _ in Observations({ model.proposalSummaries }) {
+                    guard let self else { return }
+                    self.refreshPermissionRows()
+                }
+            }
         }
         stateObservation = Task { [weak self] in
             for await state in Observations({ model.state }) {
@@ -385,6 +402,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     /// 項目を表示に当てる。並びが変わった（作り直した、項目が減った）ら全体を読み直し、そうでなければ増えた行を足し、
     /// 中身が変わった行だけを作り直す
     func update(_ items: [ConversationItem]) {
+        model.loadProposalSummaries()
         let prefixMatches = items.count >= rows.count && zip(rows, items).allSatisfy { $0.id == $1.id }
         guard prefixMatches else {
             reloadAll(items)
@@ -421,6 +439,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     }
 
     private func reloadAll(_ items: [ConversationItem]) {
+        model.loadProposalSummaries()
         highlightTasks.values.forEach { $0.cancel() }
         highlightTasks.removeAll()
         // 読み直すのは別の会話になったとき（新しいセッション、復元）。項目の ID は会話ごとに振り直すので、開いていた行を忘れる
@@ -440,8 +459,32 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     }
 
     private func makeRow(id: Int, content: ConversationItem.Content) -> Row {
-        let presentation = ChatRowPresentation.content(for: content, isExpanded: expandedItems.contains(id), links: links)
+        var proposal: ChatRowPresentation.ProposalInfo?
+        if case .permissionRequest(let request, _) = content, let edit = model.proposal(for: request) {
+            proposal = ChatRowPresentation.ProposalInfo(name: edit.path.name, summary: model.proposalSummaries[request.id])
+        }
+        let presentation = ChatRowPresentation.content(for: content, isExpanded: expandedItems.contains(id), links: links, proposal: proposal)
         return Row(id: id, content: content, presentation: presentation)
+    }
+
+    /// 権限要求の行のうち、本文が変わったもの（編集の提案の要約が届いた）を作り直す（T68）
+    func refreshPermissionRows() {
+        var changed = IndexSet()
+        for index in rows.indices {
+            guard case .permissionRequest = rows[index].content else { continue }
+            let row = makeRow(id: rows[index].id, content: rows[index].content)
+            guard !row.presentation.text.isEqual(to: rows[index].presentation.text) else { continue }
+            rows[index] = row
+            changed.insert(index)
+        }
+        guard !changed.isEmpty else { return }
+        tableView.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: 0))
+        tableView.noteHeightOfRows(withIndexesChanged: changed)
+    }
+
+    /// 行の表示の内容（テスト用）
+    func presentation(at index: Int) -> ChatRowContent {
+        rows[index].presentation
     }
 
     // MARK: - 折りたたみ（T65）
@@ -578,6 +621,9 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         cell.onPermissionChoice = { [weak self] choice in
             self?.choose(choice, forItemWithID: id)
         }
+        cell.onShowProposalDiff = { [weak self] in
+            self?.showProposal(forItemWithID: id)
+        }
         return cell
     }
 
@@ -669,6 +715,33 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
                 reason = answer
             }
             await model.respond(to: request.id, with: choice.decision(reason: reason))
+        }
+    }
+
+    // MARK: - 編集の提案（AG-07。T68）
+
+    /// 行の「差分を表示」。応答を待っている編集の提案のタブを開く
+    func showProposal(forItemWithID id: Int) {
+        guard let row = rows.first(where: { $0.id == id }), case .permissionRequest(let request, .pending) = row.content,
+              let proposal = model.proposal(for: request) else { return }
+        onShowProposal?(proposal)
+    }
+
+    /// 提案のタブの「承認」「拒否…」。要求がもう待っていなければ何もしない
+    func respondToProposal(_ id: PermissionRequestID, with choice: PermissionChoice) {
+        guard let request = model.pendingPermissionRequest(withID: id), PermissionChoice.choices(for: request).contains(choice) else { return }
+        respond(to: request, with: choice)
+    }
+
+    /// 提案のタブの「編集して承認…」（M10）。直した内容で承認する。直していなければ提案のまま承認する。
+    /// 要求がもう待っていなければ（尋ねている間に片付いたときも）何もしない
+    func reviseAndApproveProposal(_ id: PermissionRequestID) {
+        guard let request = model.pendingPermissionRequest(withID: id), let proposal = model.proposal(for: request) else { return }
+        let model = model
+        respondTask = Task { [weak self] in
+            guard let self, let text = await self.asksRevisedText(proposal),
+                  model.pendingPermissionRequest(withID: id) != nil else { return }
+            await model.respond(to: id, with: .allow(always: false, revisedEdit: proposal.revised(text)))
         }
     }
 

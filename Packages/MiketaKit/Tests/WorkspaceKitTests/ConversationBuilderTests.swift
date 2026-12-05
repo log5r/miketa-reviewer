@@ -82,6 +82,32 @@ struct ConversationBuilderTests {
         #expect(builder.apply(.permissionDecision("unknown", .allowOnce)) == .none)
     }
 
+    /// CLI が終わると、応答を待っていた権限要求は片付いたものになる（もう応えられない）。応えたものは残す
+    @Test func terminationResolvesPendingPermissions() {
+        var builder = ConversationBuilder()
+        var decided = Self.request
+        decided.id = "request-0"
+        builder.apply(.permissionRequest(decided))
+        builder.apply(.permissionDecision("request-0", .allowOnce))
+        builder.apply(.permissionRequest(Self.request))
+        #expect(builder.apply(.terminated(AgentTermination(reason: .closed))) == .updated(1))
+        #expect(Self.contents(builder) == [
+            .permissionRequest(decided, .decided(.allowOnce)),
+            .permissionRequest(Self.request, .resolved),
+        ])
+
+        var crashed = ConversationBuilder()
+        crashed.apply(.permissionRequest(Self.request))
+        let crash = AgentTermination(reason: .exited(1), diagnostics: nil)
+        #expect(crashed.apply(.terminated(crash)) == .appended(1))
+        #expect(Self.contents(crashed) == [.permissionRequest(Self.request, .resolved), .notice(.sessionTerminated(crash))])
+
+        // 記録から戻すときにも使う
+        var restored = ConversationBuilder([.permissionRequest(Self.request)])
+        #expect(restored.resolvePendingPermissions() == [0])
+        #expect(restored.resolvePendingPermissions().isEmpty)
+    }
+
     /// エラーで終わったターンと予期しない終了は知らせにする。そのほかの終わりと未知の出来事は項目にしない
     @Test func endingsAndUnknownEvents() {
         var builder = ConversationBuilder()

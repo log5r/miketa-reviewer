@@ -13,8 +13,11 @@ public enum OpenDocumentKind: Sendable, Hashable {
     /// ディスクとの比較のタブ（T51。仕様 DF-19 の未保存のバッファ対ディスク）。旧側がディスク、新側がエディタのバッファ。
     /// 中身は `OpenDocument.diff` が持ち、比較対象は nil
     case diskComparison
+    /// 編集の提案のタブ（T68。仕様 AG-07）。旧側がディスク、新側が提案を当てた内容。提案は `OpenDocument.proposal`、
+    /// 中身は `OpenDocument.diff` が持ち、比較対象は nil
+    case proposal
 
-    /// 差分を出すタブ（Git の差分か、ディスクとの比較）か
+    /// 差分を出すタブ（Git の差分、ディスクとの比較、編集の提案）か
     public var showsDiff: Bool {
         self != .file
     }
@@ -197,6 +200,8 @@ public enum DiffNote: Sendable, Hashable {
     case lfsPointer
     /// 時間切れか計算量の上限で打ち切った（近似）
     case approximate
+    /// 編集の提案（T68）の置換の前の文字列がファイルに見つからないか一意でなく、置換の前後の文字列同士を比べた
+    case proposalFragment
 }
 
 /// 差分の両側の内容から、差分のタブの中身を作る（設計 2.5。仕様 DF-17）。git とファイルは読まない
