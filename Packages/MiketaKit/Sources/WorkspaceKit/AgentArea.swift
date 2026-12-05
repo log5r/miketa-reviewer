@@ -20,6 +20,8 @@ public struct AgentAreaEnvironment {
     /// セッションごとにターンの境界の環境を作る。通知の受け手は `AgentArea` が自分に差し替え、
     /// 要約を記録してから元の受け手に渡す
     public var turnEnvironment: @MainActor () -> TurnEnvironment
+    /// 開始と再開の最初の権限モード（設定。T75、AG-08、SET-06）。nil ならプロバイダの既定。開始と再開のたびに読む
+    public var defaultMode: @MainActor () -> AgentModeID?
     public var now: @Sendable () -> Date
 
     public init(
@@ -27,12 +29,14 @@ public struct AgentAreaEnvironment {
         isTrusted: @escaping @MainActor () -> Bool,
         store: AgentSessionStore,
         turnEnvironment: @escaping @MainActor () -> TurnEnvironment,
+        defaultMode: @escaping @MainActor () -> AgentModeID? = { nil },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.hosting = hosting
         self.isTrusted = isTrusted
         self.store = store
         self.turnEnvironment = turnEnvironment
+        self.defaultMode = defaultMode
         self.now = now
     }
 }
@@ -144,7 +148,7 @@ public final class AgentArea {
         isStarting = true
         defer { isStarting = false }
         await closeSession()
-        let config = AgentSessionConfig(workingDirectory: environment.hosting.agentWorkingDirectory)
+        let config = AgentSessionConfig(workingDirectory: environment.hosting.agentWorkingDirectory, mode: environment.defaultMode())
         let started = try await runStartup { try await provider.startSession(config) }
         let reference = AgentSessionReference(provider: id, id: started.id)
         session = AgentAreaSession(reference: reference, status: .running)
@@ -223,7 +227,7 @@ public final class AgentArea {
         session?.status = .resuming
         let resumed: any AgentSession
         let id = current.reference.id
-        let config = AgentSessionConfig(workingDirectory: environment.hosting.agentWorkingDirectory)
+        let config = AgentSessionConfig(workingDirectory: environment.hosting.agentWorkingDirectory, mode: environment.defaultMode())
         do {
             resumed = try await runStartup { try await provider.resumeSession(id, config: config) }
         } catch {

@@ -1,4 +1,6 @@
+import AgentClaudeCode
 import AppKit
+import LocalHost
 import ProcessKit
 import WorkspaceKit
 
@@ -35,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// エージェントのターンの終わりと権限要求の通知（T74。設計書 2.2）
     let attentionCenter: AgentAttentionCenter
     private let notificationPoster: any AgentNotificationPosting
+    /// エージェントの CLI を起動する設定。エージェントを使わない起動では nil（設定の「エージェント」のペインも探さない）
+    private let agentConfiguration: LocalAgentConfiguration?
 
     init(configuration: AppLaunchConfiguration) {
         self.configuration = configuration
@@ -46,7 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             recentFolders: configuration.makeRecentFolderStore()
         )
         notificationPoster = configuration.makeNotificationPoster()
-        attentionCenter = AgentAttentionCenter(poster: notificationPoster)
+        let settings = services.settings
+        attentionCenter = AgentAttentionCenter(poster: notificationPoster, isEnabled: { settings.notifiesAgentEvents })
+        agentConfiguration = configuration.makeAgentConfiguration(shellEnvironment: services.shellEnvironment, settings: services.settings)
         windowManager = WorkspaceWindowManager(
             stateStorage: stateStorage,
             trustPolicy: configuration.trustPolicy(store: services.trustStore),
@@ -54,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             fileCommands: configuration.makeFileCommandEnvironment(),
             trashDirectory: configuration.trashDirectory,
             git: configuration.makeGitConfiguration(shellEnvironment: services.shellEnvironment, settings: services.settings),
-            agents: configuration.makeAgentConfiguration(shellEnvironment: services.shellEnvironment),
+            agents: agentConfiguration,
             attention: attentionCenter
         )
         recentFoldersMenuController = RecentFoldersMenuController(store: services.recentFolders)
@@ -236,10 +242,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 gitStatus: GitExecutableStatus(
                     settings: services.settings,
                     locate: GitExecutableStatus.live(shellEnvironment: services.shellEnvironment)
-                )
+                ),
+                agentStatus: makeAgentExecutableStatus()
             )
+        if settingsWindowController == nil {
+            let gitStatus = controller.gitStatus
+            // 再取得で PATH が変わると見つかる CLI と git が変わるので、「Git」のペインと開いている対話パネルも探し直す
+            controller.agentStatus.onEnvironmentReloaded = { [weak self] in
+                gitStatus.refresh()
+                self?.windowManager.redetectAgents()
+            }
+        }
         settingsWindowController = controller
         return controller
+    }
+
+    /// 「エージェント」のペインの `claude` とシェル環境（T75）。エージェントを使わない起動では探さない
+    private func makeAgentExecutableStatus() -> AgentExecutableStatus {
+        let detect: AgentExecutableStatus.Detect? = agentConfiguration.map { configuration in
+            let provider = ClaudeCodeProvider.local(configuration)
+            return { await provider.detect() }
+        }
+        return AgentExecutableStatus(settings: services.settings, detect: detect, shellEnvironment: services.shellEnvironment)
     }
 
     /// ヘルプ > 謝辞（NFR-18）。第三者のライセンス表記のウィンドウを前面に出す。

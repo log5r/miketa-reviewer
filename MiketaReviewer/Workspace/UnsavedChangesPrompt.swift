@@ -34,6 +34,8 @@ protocol UnsavedChangesPrompting {
     func askToSaveAsUTF8(documentName: String, encoding: TextEncoding, on window: NSWindow) async -> Bool
     /// 保存の失敗を知らせる。閉じられるまで待つ
     func reportSaveFailure(_ content: ErrorPresenter.Content, on window: NSWindow) async
+    /// エージェントへ送る前の保存を切っていて、未保存の文書があるときの確認（T75。計画 3 の M7）。`window` のシートで出す
+    func askToSendWithUnsavedChanges(fileNames: [String], on window: NSWindow) async -> UnsavedDocumentsChoice
 }
 
 /// 確認を `NSAlert` で出す（設計書 2.2）。
@@ -52,6 +54,8 @@ struct UnsavedChangesAlert: UnsavedChangesPrompting {
         static let discard = "unsaved-changes-discard"
         static let saveAsUTF8 = "unrepresentable-characters-save-as-utf8"
         static let cancelSaveAsUTF8 = "unrepresentable-characters-cancel"
+        static let saveAndSend = "unsaved-changes-save-and-send"
+        static let sendWithoutSaving = "unsaved-changes-send-without-saving"
     }
 
     func askToSaveChanges(documentName: String, on window: NSWindow) async -> UnsavedChangesDecision {
@@ -82,7 +86,59 @@ struct UnsavedChangesAlert: UnsavedChangesPrompting {
         _ = await alert.beginSheetModal(for: window)
     }
 
+    func askToSendWithUnsavedChanges(fileNames: [String], on window: NSWindow) async -> UnsavedDocumentsChoice {
+        let response = await Self.makeSendWithUnsavedChangesAlert(fileNames: fileNames).beginSheetModal(for: window)
+        return Self.sendDecision(for: response)
+    }
+
     // MARK: - アラートの組み立て
+
+    /// 送る前の未保存の確認（T75）。ボタンは 1 つ目が保存して送信、2 つ目がキャンセル、3 つ目が保存せずに送信
+    static func makeSendWithUnsavedChangesAlert(fileNames: [String]) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = if fileNames.count == 1, let name = fileNames.first {
+            String(
+                localized: "Do you want to save the changes to “\(name)” before sending?",
+                comment: "Title of the alert shown before sending to the agent when one file has unsaved changes. The argument is the file name"
+            )
+        } else {
+            String(
+                localized: "Do you want to save the changes to \(fileNames.count) files before sending?",
+                comment: "Title of the alert shown before sending to the agent when files have unsaved changes. The argument is the number of files"
+            )
+        }
+        let detail = String(
+            localized: "If you send without saving, the agent reads the files as they are on disk.",
+            comment: "Detail of the alert shown before sending to the agent with unsaved files"
+        )
+        alert.informativeText = fileNames.count > 1 ? "\(fileNames.formatted(.list(type: .and)))\n\n\(detail)" : detail
+        let save = alert.addButton(withTitle: String(
+            localized: "Save and Send",
+            comment: "Default button of the alert shown before sending to the agent with unsaved files"
+        ))
+        save.setAccessibilityIdentifier(ButtonIdentifier.saveAndSend)
+        let cancel = alert.addButton(withTitle: cancelTitle)
+        cancel.setAccessibilityIdentifier(ButtonIdentifier.cancel)
+        cancel.keyEquivalent = "\u{1b}"
+        let send = alert.addButton(withTitle: String(
+            localized: "Send Without Saving",
+            comment: "Button of the alert shown before sending to the agent that sends without saving the files"
+        ))
+        send.setAccessibilityIdentifier(ButtonIdentifier.sendWithoutSaving)
+        send.keyEquivalent = "d"
+        send.keyEquivalentModifierMask = .command
+        return alert
+    }
+
+    /// 送る前の確認の答え
+    static func sendDecision(for response: NSApplication.ModalResponse) -> UnsavedDocumentsChoice {
+        switch response {
+        case .alertFirstButtonReturn: .saveAndSend
+        case .alertThirdButtonReturn: .sendWithoutSaving
+        default: .cancel
+        }
+    }
 
     /// 文書 1 つの確認。ボタンは 1 つ目が保存、2 つ目がキャンセル、3 つ目が保存しない
     static func makeSaveChangesAlert(documentName: String) -> NSAlert {

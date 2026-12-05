@@ -91,6 +91,8 @@ struct AgentPanelState: Equatable {
         showsNotRepositoryNotice = isRepository == false
         let isResuming = session?.status == .resuming
         isBusy = isStarting || isResuming || isTurnActive
+        // 動いているターンは、検出（次の開始と再開のためのもの）が探し直しの最中や失敗でも止められる
+        canStop = isTurnRunning
         switch detection {
         case .notStarted, .detecting:
             banner = .detecting
@@ -113,7 +115,6 @@ struct AgentPanelState: Equatable {
         }
         canStartSession = !isStarting && !isResuming
         canSend = !isBusy
-        canStop = isTurnRunning
     }
 }
 

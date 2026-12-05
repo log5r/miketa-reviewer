@@ -149,13 +149,15 @@ struct AppLaunchConfiguration {
     ///
     /// - テストのホスト: nil（エージェントを使わない。ユニットテストがユーザーの `claude` を起動しない）
     /// - `-MiketaClaudeExecutable` の指定あり: PATH を探さず、その実行ファイルを使う（UI テストの偽の CLI）
-    /// - それ以外: シェル環境の PATH から `claude` を探す。設定の `claude` のパス（SET-06）は T75 で足す
-    func makeAgentConfiguration(shellEnvironment: ShellEnvironment) -> LocalAgentConfiguration? {
+    /// - それ以外: 設定の `claude` のパス（SET-06。T75）を開始のたびに読み、なければシェル環境の PATH から探す
+    func makeAgentConfiguration(shellEnvironment: ShellEnvironment, settings: AppSettings) -> LocalAgentConfiguration? {
         if isUnitTestHost {
             return nil
         }
-        let override = debugOptions.claudeExecutable
-        return LocalAgentConfiguration(shellEnvironment: shellEnvironment, claudeOverride: { override })
+        if let override = debugOptions.claudeExecutable {
+            return LocalAgentConfiguration(shellEnvironment: shellEnvironment, claudeOverride: { override })
+        }
+        return LocalAgentConfiguration(shellEnvironment: shellEnvironment, claudeOverride: { @MainActor in settings.claudeExecutablePath })
     }
 
     /// ユーザーとシステムの git の設定を読ませない変数（設計書 10.1、10.2）

@@ -65,6 +65,8 @@ enum AgentAttentionPresentation {
 final class AgentAttentionCenter {
     private let poster: any AgentNotificationPosting
     private let isAppActive: @MainActor () -> Bool
+    /// 通知の設定（SET-06。T75）。偽なら通知もバッジも出さない
+    private let isEnabled: @MainActor () -> Bool
     private let setBadge: @MainActor (String?) -> Void
     /// 背面にいる間に出した通知の数
     private(set) var pendingCount = 0
@@ -76,16 +78,18 @@ final class AgentAttentionCenter {
     init(
         poster: any AgentNotificationPosting,
         isAppActive: @escaping @MainActor () -> Bool = { NSApp.isActive },
+        isEnabled: @escaping @MainActor () -> Bool = { true },
         setBadge: @escaping @MainActor (String?) -> Void = { NSApp.dockTile.badgeLabel = $0 }
     ) {
         self.poster = poster
         self.isAppActive = isAppActive
+        self.isEnabled = isEnabled
         self.setBadge = setBadge
     }
 
-    /// 出来事を知らせる。アプリが前面なら何もしない
+    /// 出来事を知らせる。アプリが前面のとき、設定で切ってあるときは何もしない
     func notify(_ event: AgentAttentionEvent, workspaceID: String, folderName: String) {
-        guard !isAppActive(), let body = AgentAttentionPresentation.body(for: event) else { return }
+        guard isEnabled(), !isAppActive(), let body = AgentAttentionPresentation.body(for: event) else { return }
         pendingCount += 1
         setBadge(AgentAttentionPresentation.badgeLabel(count: pendingCount))
         let notification = AgentNotification(workspaceID: workspaceID, title: folderName, body: body)

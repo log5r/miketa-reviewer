@@ -1,17 +1,20 @@
+import AgentClaudeCode
+import AgentKit
 import AppKit
 import DiffCore
 import GitCLI
 import SwiftUI
 
-/// 設定ウィンドウのペイン（設計書 2.3。仕様 SET-01〜SET-05）。並びがツールバーの並びになる。
+/// 設定ウィンドウのペイン（設計書 2.3。仕様 SET-01〜SET-06）。並びがツールバーの並びになる。
 ///
 /// 項目のないペインは置かない。後のフェーズでペインを足すときは、場合を足し、SwiftUI のビューを作って
-/// `makeContentView(context:)` に足し、項目を `AppSettings` に足す（エージェントはフェーズ 3）。
+/// `makeContentView(context:)` に足し、項目を `AppSettings` に足す。
 enum SettingsPane: String, CaseIterable {
     case general
     case editor
     case diff
     case git
+    case agent
 
     /// ペインの中身の幅（すべてのペインで同じにし、切り替えで高さだけが変わるようにする）
     static let contentWidth: CGFloat = 520
@@ -23,6 +26,7 @@ enum SettingsPane: String, CaseIterable {
         case .editor: SettingsStrings.editorPane
         case .diff: SettingsStrings.diffPane
         case .git: SettingsStrings.gitPane
+        case .agent: SettingsStrings.agentPane
         }
     }
 
@@ -33,6 +37,7 @@ enum SettingsPane: String, CaseIterable {
         case .editor: "pencil"
         case .diff: "plusminus"
         case .git: "arrow.triangle.branch"
+        case .agent: "bubble.left.and.text.bubble.right"
         }
     }
 
@@ -44,6 +49,7 @@ enum SettingsPane: String, CaseIterable {
         case .editor: AnyView(EditorSettingsView(settings: context.settings, chooseFont: context.chooseFont))
         case .diff: AnyView(DiffSettingsView(settings: context.settings))
         case .git: AnyView(GitSettingsView(settings: context.settings, status: context.gitStatus, chooseGit: context.chooseGit))
+        case .agent: AnyView(AgentSettingsView(settings: context.settings, status: context.agentStatus, chooseClaude: context.chooseClaude))
         }
         return AnyView(
             content
@@ -65,6 +71,10 @@ struct SettingsPaneContext {
     let gitStatus: GitExecutableStatus
     /// 「選択…」。git の実行ファイルを選ぶパネルを出す（T52）
     let chooseGit: () -> Void
+    /// 解決した `claude` とシェル環境（「エージェント」のペイン。T75）
+    let agentStatus: AgentExecutableStatus
+    /// 「選択…」。`claude` の実行ファイルを選ぶパネルを出す（T75）
+    let chooseClaude: () -> Void
 }
 
 /// 外観の項目の名前
@@ -200,6 +210,17 @@ enum SettingsStrings {
         )
     }
 
+    static var autosaveBeforeAgentMessage: String {
+        String(localized: "Before sending to the agent", comment: "Checkbox in Settings that saves files before a message is sent to the agent")
+    }
+
+    static var autosaveBeforeAgentMessageExplanation: String {
+        String(
+            localized: "Saves files with unsaved changes so the agent reads what you see. If this is off, you’re asked before sending.",
+            comment: "Explanation below the checkbox in Settings that saves files before sending to the agent"
+        )
+    }
+
     // MARK: - 差分（T52。SET-04）
 
     static var diffPane: String {
@@ -311,6 +332,83 @@ enum SettingsStrings {
         String(
             localized: "When you stage, unstage, or discard some of the lines in a change, “Swap Line by Line” replaces each selected line in place, so a row you select side by side swaps sides. “Match git gui” puts all the lines you keep first, then the lines you selected.",
             comment: "Explanation below the line staging order in Settings. The quoted names are the options"
+        )
+    }
+
+    // MARK: - エージェント（T75。SET-06）
+
+    static var agentPane: String {
+        String(localized: "Agent", comment: "Settings pane and the title of the Settings window while the pane is selected")
+    }
+
+    static var claudeExecutableLabel: String {
+        String(localized: "Claude Code:", comment: "Label of the claude executable in Settings")
+    }
+
+    static var locatingClaude: String {
+        String(localized: "Looking for Claude Code…", comment: "Shown in the agent panel while it looks for the claude command")
+    }
+
+    static var claudeExecutableExplanation: String {
+        String(
+            localized: "If you don’t choose one, MiketaReviewer uses the first claude on your login shell’s PATH. Claude Code \(ClaudeCodeCompatibility.minimumVersion.description) or later is required.",
+            comment: "Explanation below the claude executable in Settings. The argument is the minimum version"
+        )
+    }
+
+    static var chooseClaudePanelMessage: String {
+        String(localized: "Choose the claude executable to use.", comment: "Message of the panel that chooses the claude executable from Settings")
+    }
+
+    static var shellEnvironmentLabel: String {
+        String(localized: "Environment:", comment: "Label of the shell environment in the Agent pane of Settings")
+    }
+
+    static var reloadShellEnvironment: String {
+        String(localized: "Reload", comment: "Button in Settings that reads the environment variables from the login shell again")
+    }
+
+    static var reloadingShellEnvironment: String {
+        String(localized: "Reloading the environment", comment: "Accessibility label of the progress indicator while the environment is read again")
+    }
+
+    static var shellEnvironmentExplanation: String {
+        String(
+            localized: "Claude Code and Git run with the PATH and other variables from your login shell. Reload after you change your shell configuration.",
+            comment: "Explanation below the shell environment in Settings"
+        )
+    }
+
+    static var defaultModeLabel: String {
+        String(localized: "Default permission mode:", comment: "Label of the default permission mode pop-up button in Settings")
+    }
+
+    static var defaultModeExplanation: String {
+        String(
+            localized: "New and resumed sessions start in this mode. Modes that skip permission prompts can only be turned on in the agent panel.",
+            comment: "Explanation below the default permission mode in Settings"
+        )
+    }
+
+    static var sendKeyLabel: String {
+        String(localized: "Send with:", comment: "Label of the send key pop-up button in Settings")
+    }
+
+    static var notificationsLabel: String {
+        String(localized: "Notifications:", comment: "Label of the agent notification option in Settings")
+    }
+
+    static var notifyAgentEvents: String {
+        String(
+            localized: "Notify me when a turn ends or the agent asks for permission",
+            comment: "Checkbox in Settings that turns agent notifications on or off"
+        )
+    }
+
+    static var notificationsExplanation: String {
+        String(
+            localized: "Shown only while MiketaReviewer is in the background, with a badge on the Dock icon. You can change how notifications appear in System Settings.",
+            comment: "Explanation below the agent notification checkbox in Settings"
         )
     }
 }

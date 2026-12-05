@@ -5,9 +5,17 @@ import WorkspaceKit
 /// エージェントの領域とインスペクタの対話パネル（T64。仕様 4.6、AG-01、WS-05、WS-07。設計書 2.2、2.3）
 extension WorkspaceWindowController {
     /// ウィンドウのエージェントの領域を作る。ホストがエージェントを持たなければ nil
-    /// - Parameter notifier: ターンの終わりと権限要求の通知の受け手（T74）
+    /// - Parameters:
+    ///   - notifier: ターンの終わりと権限要求の通知の受け手（T74）
+    ///   - settings: 送る前の保存と既定の権限モード（T75）。送るたび、開始と再開のたびに読む
+    ///   - unsavedSendPrompt: 送る前の保存を切っていて未保存の文書があるときの確認（T75）
     static func makeAgentArea(
-        session: WorkspaceSession, hosting: (any AgentHosting)?, stateDirectory: URL, notifier: AgentTurnNotifier
+        session: WorkspaceSession,
+        hosting: (any AgentHosting)?,
+        stateDirectory: URL,
+        notifier: AgentTurnNotifier,
+        settings: AppSettings,
+        unsavedSendPrompt: UnsavedSendPrompt
     ) -> AgentArea? {
         guard let hosting else { return nil }
         return AgentArea(environment: AgentAreaEnvironment(
@@ -19,12 +27,12 @@ extension WorkspaceWindowController {
                     isTrusted: { session.isTrusted },
                     snapshots: { session.repository.snapshotStore },
                     documents: session.documents,
-                    // 送る前の保存の設定は T75 で足す。それまでは常に保存する（既定でオン。設計書 7.1）
-                    savesBeforeAgentMessage: { true },
-                    askAboutUnsavedDocuments: { _ in .saveAndSend },
+                    savesBeforeAgentMessage: { settings.autosavesBeforeAgentMessage },
+                    askAboutUnsavedDocuments: { paths in await unsavedSendPrompt.ask(paths) },
                     notifier: notifier
                 )
-            }
+            },
+            defaultMode: { settings.agentDefaultMode.modeID }
         ))
     }
 
@@ -279,3 +287,20 @@ protocol AgentReferenceReceiving: AnyObject {
 }
 
 extension WorkspaceWindowController: AgentReferenceReceiving {}
+
+/// 送る前の未保存の確認（T75。計画 3 の M7。設計書 2.3 の「一般」のペイン）。ウィンドウのシートで出す。
+/// ウィンドウがなければ送らない
+@MainActor
+final class UnsavedSendPrompt {
+    let prompter: any UnsavedChangesPrompting
+    weak var window: NSWindow?
+
+    init(prompter: any UnsavedChangesPrompting) {
+        self.prompter = prompter
+    }
+
+    func ask(_ paths: [WorkspacePath]) async -> UnsavedDocumentsChoice {
+        guard let window else { return .cancel }
+        return await prompter.askToSendWithUnsavedChanges(fileNames: paths.map(\.name), on: window)
+    }
+}

@@ -12,6 +12,7 @@ final class FakeUnsavedChangesPrompter: UnsavedChangesPrompting {
         case review(count: Int, reason: UnsavedChangesReviewReason, onWindow: Bool)
         case saveAsUTF8(String, TextEncoding)
         case failure(ErrorPresenter.Content)
+        case sendWithUnsaved([String])
     }
 
     /// 文書 1 つの確認の答え（前から使う。尽きたらキャンセル）
@@ -46,6 +47,14 @@ final class FakeUnsavedChangesPrompter: UnsavedChangesPrompting {
 
     func reportSaveFailure(_ content: ErrorPresenter.Content, on window: NSWindow) async {
         events.append(.failure(content))
+    }
+
+    /// 送る前の未保存の確認の答え（尽きたらキャンセル。T75）
+    var sendAnswers: [UnsavedDocumentsChoice] = []
+
+    func askToSendWithUnsavedChanges(fileNames: [String], on window: NSWindow) async -> UnsavedDocumentsChoice {
+        events.append(.sendWithUnsaved(fileNames))
+        return sendAnswers.isEmpty ? .cancel : sendAnswers.removeFirst()
     }
 }
 

@@ -128,7 +128,7 @@ AppDelegate
   - Dock のバッジ: 背面にいる間に出した通知の数（`NSApp.dockTile.badgeLabel`。通知の許可とは別に出す）。アプリが前面になったら（`applicationDidBecomeActive`）消す。
   - 押したとき: `UNUserNotificationCenterDelegate` の応答で、`userInfo` のワークスペースのウィンドウを前に出す（`showWindow`、`NSApp.activate()`）。ウィンドウを閉じていれば何もしない。delegate は `applicationWillFinishLaunching` で設定する（起動のきっかけになった通知の応答も受けるため）。
   - テスト: 通知センターへの口（`AgentNotificationPosting`）、前面かどうか、バッジは初期化時に受け取り、偽物で確かめる。ユニットテストのホストと、状態の保存先を差し替えた起動（UI テスト）は、通知センターを使わない口にする（許可のダイアログを出さない）。
-  - 通知を出すかの設定（SET-06）は T75 で足す。
+  - 通知を出すかの設定（SET-06。T75）: `AppSettings.notifiesAgentEvents`。`AgentAttentionCenter` は初期化時に受け取った `isEnabled` を出来事のたびに読み、偽なら通知もバッジも出さない（出したバッジは前面になったときに消す）。
 - ウィンドウタブ（WS-09）は `tabbingMode` と `tabbingIdentifier` で有効にする。
 - 終了時は `applicationShouldTerminate` で `.terminateLater` を返す。未保存の確認（ED-09）、エージェントのプロセスの終了、状態の保存を済ませてから `reply(toApplicationShouldTerminate:)` を呼ぶ。
 
@@ -280,7 +280,7 @@ AppDelegate
   - リンクの値はファイルの URL（行と桁は断片の `L12`、`L12C3`）。押されたら（`textView(_:clickedOnLink:at:)`）参照に戻し、`FileOpenRequest(path:presentation: .preview, movesFocusToEditor: true, line:column:)` で開く。ツリーのクリックと同じプレビュータブで、エディタにフォーカスを移してその行へ移る。
 - 権限要求（T67。AG-06、M9）: 行の題は「許可を求めています: 」とツール呼び出しの要約（`swift test を実行` など）で、応答を待つ間は詳細（コマンド、編集の − と +）を開いたまま出し、本文の下に標準のプッシュボタン（小）を「今回だけ許可」「常に許可」「拒否…」の順に並べる。「常に許可」は CLI が選択肢に含めたとき（Claude Code では `permission_suggestions` があるとき）だけ出し、範囲はセッションの間（CLI の設定ファイルには書かない）。「拒否…」はウィンドウのシートの警告で理由（省略可。欄にフォーカス）を尋ね、「拒否」で `reject(always: false, reason:)` を送る。取りやめたら送らない。応えた後はボタンを消し、状態（「今回だけ許可しました」「このセッションの間は許可しました」「拒否しました: 理由」、CLI が取り下げたら「取り下げられました」）を添え、詳細は折りたためる行にする。キーボードでは「エージェント」のメニューの項目で、応答を待っている最初の要求に応える。応答に失敗したら、知らせに「エージェントに応答を送れませんでした。」を出す。
 - 編集の提案（T68。AG-07、M10）: 権限要求に編集の提案（ワークスペースの中のファイル）があれば、題の下にファイル名と追加・削除の行数（`+3 −1`。計算するまでは名前だけ）を出し、応答を待つ間はボタンの先頭に「差分を表示」を置く。押すと提案のタブ（2.5 の「編集の提案のタブ」）を開く。タブの「承認」「拒否…」「編集して承認…」も同じ要求に応え、要求が片付いたらタブを閉じる。
-- 権限モード、モデル、推論の強さ（T67。AG-08、AG-09、AG-28、NFR-11）: 送るボタンの左に、小さい標準のポップアップボタンを 3 つ並べる（狭ければ名前を切る）。候補は動いているセッションの能力（`AgentArea.capabilities`）から作り（`AgentControlsState`。純粋な値）、候補がない選択とセッションがないときは出さない。今の値が候補にない（CLI が解決したモデルの ID など）ときは先頭に足して選ぶ。今の値が分からない（CLI が報告していない）ときは、候補の先頭を選んだように見せず、先頭に「既定」を足して選ぶ（「既定」を選んでも送らない。モデルを変えるときは推論の強さを渡さない）。ターン（送信の最中を含む）の間、能力が切り替えを許さないとき、候補が 1 つのときは無効にし、モードと推論の強さはツールチップで理由を出す。推論の強さの候補は今のモデルのもので、モデルを変えるときは、新しいモデルにある今の強さだけを渡す。モードの名前は、知っている Claude Code のモードは訳し（`default`「権限を確認」、`acceptEdits`「編集を自動で許可」、`plan`「計画モード」、`auto`「自動」、`dontAsk`「確認しない」、`bypassPermissions`「権限の確認を省略」）、知らないものは CLI の名前か ID にする。権限確認を省略するモード（`AgentMode.skipsPermissionPrompts`。Claude Code の `auto` と `bypassPermissions`。M9）は、項目に警告の記号を付け、選ぶとシートの警告（既定のボタンは「キャンセル」、「切り替える」は破壊的な操作の体裁）で確かめてから切り替える。取りやめたら選択を戻す。切り替えに失敗したら知らせに出す。既定の権限モードは CLI の既定（`default`。設定は T75）。
+- 権限モード、モデル、推論の強さ（T67。AG-08、AG-09、AG-28、NFR-11）: 送るボタンの左に、小さい標準のポップアップボタンを 3 つ並べる（狭ければ名前を切る）。候補は動いているセッションの能力（`AgentArea.capabilities`）から作り（`AgentControlsState`。純粋な値）、候補がない選択とセッションがないときは出さない。今の値が候補にない（CLI が解決したモデルの ID など）ときは先頭に足して選ぶ。今の値が分からない（CLI が報告していない）ときは、候補の先頭を選んだように見せず、先頭に「既定」を足して選ぶ（「既定」を選んでも送らない。モデルを変えるときは推論の強さを渡さない）。ターン（送信の最中を含む）の間、能力が切り替えを許さないとき、候補が 1 つのときは無効にし、モードと推論の強さはツールチップで理由を出す。推論の強さの候補は今のモデルのもので、モデルを変えるときは、新しいモデルにある今の強さだけを渡す。モードの名前は、知っている Claude Code のモードは訳し（`default`「権限を確認」、`acceptEdits`「編集を自動で許可」、`plan`「計画モード」、`auto`「自動」、`dontAsk`「確認しない」、`bypassPermissions`「権限の確認を省略」）、知らないものは CLI の名前か ID にする。権限確認を省略するモード（`AgentMode.skipsPermissionPrompts`。Claude Code の `auto` と `bypassPermissions`。M9）は、項目に警告の記号を付け、選ぶとシートの警告（既定のボタンは「キャンセル」、「切り替える」は破壊的な操作の体裁）で確かめてから切り替える。取りやめたら選択を戻す。切り替えに失敗したら知らせに出す。既定の権限モードは設定（T75。下の「設定ウィンドウの組み立て」の「エージェント」のペイン）の値で、開始と再開のたびに `AgentAreaEnvironment.defaultMode` が読み、`AgentSessionConfig.mode`（`--permission-mode`）で渡す。
 - コードブロックの塗り分け（`ChatCodeHighlighter`）: 作り直した行に言語の分かるコードブロックがあれば、150 ms 待ってから（ストリーミング中に塗り直しを重ねない）メインアクターの外でパースとハイライトのクエリを行い、色（エディタと同じ `SyntaxTheme`）を当てる。待つ間に行が作り直されたら、前の塗りはやめる。
 - コメントの下書き（T71、T72。RV-02、M13、M14）: 入力欄の上に「コメントの下書き（n 件）」のボタン（`agent-review-drafts`）を、下書きがあるときだけ出す。押すとポップオーバー（`agent-review-drafts-list`）で一覧を出し、「開く」と「削除…」で扱い、送信先を選んで「すべて送信」でまとめて送る（2.5 の「レビューコメント」）。
 - 入力欄（T64、T66。AG-04）: `ChatInputTextView`（NSTextView のサブクラス）。送るキーは設定（`AppSettings.agentSendKey`。7.1。設定画面の項目は T75）の 2 つから選ぶ。`return`（既定）は Return と ⌘Return で送り、⇧Return と ⌥Return で改行する。`commandReturn` は ⌘Return で送り、Return と ⇧Return で改行する（計画 3 の 8.5 の Q3）。変換中（`hasMarkedText()`）の Return は、どちらの設定でも送らない（確定に使う）。⌘Return はキーの割り当てがなく `insertNewline(_:)` に届かないので、`performKeyEquivalent(with:)` で、入力欄が最初の応答者のときだけ受ける。セッションがなければ、送るときに新しいセッションを始める。送れなければ本文を戻す（送っている間に書いた下書きは消さず、戻した本文の後に空行を挟んで続ける）。ターン中も入力欄には書けるが送れない（AG-04）。
@@ -477,12 +477,13 @@ extension RemoteOperations {
 
 ```swift
 enum SettingsPane: String, CaseIterable {               // 並びがツールバーの並び。rawValue は識別子
-    case general, editor, diff, git
-    var title: String { get }                            // 「一般」「エディタ」「差分」「Git」。ツールバーの項目名とウィンドウのタイトル
+    case general, editor, diff, git, agent
+    var title: String { get }                            // 「一般」「エディタ」「差分」「Git」「エージェント」。ツールバーの項目名とウィンドウのタイトル
     var symbolName: String { get }                       // SF Symbols
 }
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    init(settings: AppSettings, userDefaults: UserDefaults, gitStatus: GitExecutableStatus, animatesResize: Bool = true)
+    init(settings: AppSettings, userDefaults: UserDefaults, gitStatus: GitExecutableStatus,
+         agentStatus: AgentExecutableStatus? = nil, animatesResize: Bool = true)   // agentStatus が nil なら「使えない」を出す
     var selectedPane: SettingsPane { get set }
     func present()                                       // 前面に出す（なければ作らない。作るのは AppDelegate）
 }
@@ -500,6 +501,22 @@ final class SettingsTabViewController: NSTabViewController   // tabStyle = .tool
     private(set) var state: State
     func refresh()                                       // 探し直す。探している途中なら止めて始め直す
 }
+
+@MainActor @Observable final class AgentExecutableStatus {   // 「エージェント」のペインに出す、CLI とシェル環境（T75。SET-06）
+    enum State: Equatable {
+        case locating
+        case detected(AgentDetection)                    // パス、版、範囲の判定、ログイン、手動指定の誤り（6.8）
+        case unavailable                                 // エージェントを使わない起動（ユニットテストのホスト）
+    }
+    typealias Detect = @Sendable () async -> AgentDetection
+    init(settings: AppSettings, detect: Detect?, shellEnvironment: ShellEnvironment?)
+    private(set) var state: State
+    private(set) var environment: ResolvedShellEnvironment.Source?   // 最後に取得したシェル環境の出どころ（nil なら取得中）
+    private(set) var isReloadingEnvironment: Bool
+    var onEnvironmentReloaded: (() -> Void)?             // 再取得の後に「Git」のペインの表示も探し直す
+    func refresh()                                       // 探し直す。探している途中なら止めて始め直す
+    func reloadEnvironment()                             // ログインシェルから取得し直し（ShellEnvironment.refresh()）、探し直す
+}
 ```
 
 - 開き方: `AppDelegate.showSettingsWindow(_:)`（アプリケーションメニューの「設定…」、⌘,。2.1）。初めて開くときに `SettingsWindowController` を作って持ち、以後は同じウィンドウを前面に出す（ウィンドウは 1 つだけ）。閉じても破棄しない（謝辞のウィンドウと同じ）。
@@ -508,7 +525,7 @@ final class SettingsTabViewController: NSTabViewController   // tabStyle = .tool
 - 大きさ: ペインの幅はすべて同じ（`SettingsPane.contentWidth`）にし、高さは中身の理想の高さにする。`NSHostingController.sizingOptions` は空にする（`.preferredContentSize` を含めると、`NSTabViewController` がウィンドウの大きさをアニメーションなしで変える。実機、macOS 27.2）。ペインを選ぶと `SettingsTabViewController.tabView(_:didSelect:)` がウィンドウの左上を保ったまま `setFrame(_:display:animate:)` で大きさを変える。アニメーションするのは、ウィンドウが見えていて「視差効果を減らす」がオフのときだけ。中身は上端に揃え、アニメーションの間に動かない。理想の高さは、同じルートのビューを入れた計測用の `NSHostingView` の `fittingSize` で求める。
 - 最後に選んだペインと、ウィンドウの位置（`NSWindow.frameDescriptor`）は `AppServices.userDefaults` に保存し（キー `SettingsSelectedPane`、`SettingsWindowFrame`）、次に開くときに戻す（Safari、Mail、Xcode と同じく最後のペインで開く）。`setFrameAutosaveName` は `UserDefaults.standard` に書くので使わない（UI テストが利用者の設定に書かないため。10.2）。保存したペインの識別子が読めなければ「一般」で開く。
 - フォント（SET-03）: 「エディタ」のペインに今のフォントの名前と大きさを出し、「変更…」で標準のフォントパネル（`NSFontPanel`）を出す（テキストエディット、ターミナル、Xcode と同じ）。押すと `NSFontManager.shared` の `target` を設定ウィンドウのコントローラにし、今のフォントを選択として渡してパネルを出す。パネルの `changeFont(_:)` は `convert(_:)` で得たフォントを `AppSettings.editorFont` に入れる。システムの等幅フォント（名前が `.` で始まる。`.AppleSystemUIFontMonospaced-…`）を選んだときは名前を nil（システムの等幅フォント）にし、大きさだけを入れる（`.` で始まる名前は保存しない）。パネルの項目は書体、大きさ、コレクションに限る（`validModesForFontPanel(_:)`）。設定ウィンドウを閉じたら、`target` が自分なら外してパネルを閉じる。エディタの `CodeTextView` は `usesFontPanel = false` なので、パネルの変更を受けない。
-- 「一般」のペイン: 外観（ポップアップ。システム、ライト、ダーク）、自動保存（チェックボックス「ウインドウが非アクティブになったとき」と説明。計画 8.3 の G42 の暫定で 1 項目だけ）。「エディタ」のペイン: フォント、タブ幅（数の欄とステッパー。範囲外の入力は欄の書式で受け付けない）、行の折り返し（チェックボックスと、表示メニューの「行を折り返す」はそのエディタだけを切り替えることの説明）。
+- 「一般」のペイン: 外観（ポップアップ。システム、ライト、ダーク）、自動保存（チェックボックス「ウインドウが非アクティブになったとき」と「エージェントへ送る前」（T75。計画 3 の M7）と、それぞれの説明）。後者を切ると、送るときに未保存の文書があれば、ウィンドウのシート（`UnsavedChangesPrompting.askToSendWithUnsavedChanges`。右から「保存して送信」（既定。Return）、「キャンセル」（Esc）、「保存せずに送信」（⌘D）。本文に未保存のファイルの名前を挙げる）で選ばせる（6.4 の `TurnEnvironment.askAboutUnsavedDocuments`）。「エディタ」のペイン: フォント、タブ幅（数の欄とステッパー。範囲外の入力は欄の書式で受け付けない）、行の折り返し（チェックボックスと、表示メニューの「行を折り返す」はそのエディタだけを切り替えることの説明）。
 - 「差分」のペイン（T52。SET-04、計画 2 の K10）: 既定のレイアウト（ポップアップ。「並べて表示」「インライン」と、表示メニューで開いている差分ごとに切り替えられることの説明）、文脈行数（数の欄とステッパー。0〜20 行。範囲外の入力は欄の書式で受け付けない）、行内差分の粒度（ポップアップ。「単語」「文字」）。空白の扱い（DF-08）は P1 なので置かない。
 - 「Git」のペイン（T52。SET-05、SET-07、計画 2 の K7）: git の実行ファイル、変更の破棄の確認、末尾の「上級者向け」の区画の 3 つにする。git の挙動の設定（pull の方式など）は置かない（SET-07）。自動 fetch の間隔（GIT-23）は P1 なので置かない。
   - git の実行ファイル: 解決した git のパスと `--version` の行（`GitExecutableStatus.state`）を選択できる文字で出し、使えなければ理由（見つからない、実行できない、版が古い。古いときは見つけた版と最低版）を出す。「選択…」で `NSOpenPanel`（ファイルだけ、隠しファイルを出す、最初のディレクトリは今の手動指定か解決したパスのディレクトリ）を出し、選んだパスを `AppSettings.gitExecutablePath` に入れる。「自動で探す」は手動指定を消す（手動指定がないときは無効）。説明に、指定しないときの探し方（ログインシェルの PATH、`/usr/bin/git`。4.3）と最低版を書く。
@@ -516,6 +533,14 @@ final class SettingsTabViewController: NSTabViewController   // tabStyle = .tool
   - git の実行ファイルを変えたら、開いているワークスペースのリポジトリを開き直す（`WorkspaceWindowManager` が `AppSettings.gitExecutablePath` を購読し、各ウィンドウの `RepositoryModel.reopen()` を呼ぶ。2.5）。ホストは `LocalGitConfiguration.gitOverride` で開くたびに設定の値を読むので、開き直すと新しいパスで探す（3.5）。
   - 変更の破棄: チェックボックス「変更を破棄する前に確認」と、強制プッシュと進行中の操作の中止は常に確認することの説明（K7）。切ると、「変更」ナビゲータ（上の「変更」ナビゲータ）と差分のタブ（8.2）の破棄で確認を出さない。
   - 「上級者向け」の区画: 見出し「上級者向け」（`Section` の見出し）の下に、行単位のステージの並びのポップアップ（「行ごとに入れ替える」が既定、「git gui に合わせる」）と、違いの説明（前者は並べた表示で選んだ行の左右がそのまま入れ替わる、後者は残す行をすべて先に置く）を置く（SET-05、DF-15、8.2 の `IndexEdit.LineOrder`）。値は差分のタブの選んだ変更の操作が、操作を始めるときに読む（8.2）。
+- 「エージェント」のペイン（T75。SET-06、AG-04、AG-08、AG-11、AG-14。計画 3 の Q3、Q5）: 上から次の項目を置く。既定のプロバイダの項目は Codex を足すフェーズ 4 で足す。
+  - Claude Code: 解決した `claude` のパスと版、範囲の判定（検証済み、検証済みの範囲より新しい（警告）、古い（最低版）、版が読めない）、未ログインなら対処を、選択できる文字で出す（`AgentExecutableStatus.state`。文は `AgentSettingsPresentation`）。見つからない、手動指定が誤っている（ファイルがない、実行できない）ときは理由を出す。「選択…」（`NSOpenPanel`。git と同じ体裁）で選んだパスを `AppSettings.claudeExecutablePath` に入れ、「自動で探す」で消す。説明に、指定しないときの探し方（ログインシェルの PATH、よく使われる場所。4.3）と最低版を書く。
+  - シェル環境: 最後に取得した環境の出どころ（ログインシェルのパス、または取得に失敗した理由と、退避した環境を使っていること。4.2）と「再取得」ボタン（取得の間は無効にし、進捗を出す）。押すと `ShellEnvironment.refresh()` を待ち、CLI と git を探し直す（「Git」のペインと、開いているウィンドウのうちすでに探した対話パネルも。`WorkspaceWindowManager.redetectAgents()`）。説明に、シェルの設定を変えたら再取得することを書く。
+  - 既定の権限モード: ポップアップ（`AgentDefaultMode`: `default`「権限を確認」、`acceptEdits`「編集を自動で許可」、`plan`「計画モード」、`dontAsk`「確認しない」）。権限確認を省略するモード（`auto`、`bypassPermissions`）は候補にしない（AG-08 の「警告を伴う明示的な操作」は対話パネルの切り替えで行う。計画 3 の Q5）。説明に、新しいセッションと再開したセッションがこのモードで始まることを書く。
+  - 送信キー: ポップアップ（「Return」「⌘Return」。計画 3 の Q3）と、それぞれで改行するキーの説明。
+  - 通知: チェックボックス「アプリが背面のとき、ターンの終わりと許可の要求を知らせる」と説明（通知センターの通知と Dock のバッジ。通知の表示の仕方はシステム設定で変えられる）。
+  - `AgentExecutableStatus` は `AppDelegate` が作り、`Detect` に、設定の手動指定を読んで探すプロバイダ（`ClaudeCodeProvider.local`。6.7）の `detect()` を渡す。エージェントを使わない起動（`makeAgentConfiguration` が nil）では `Detect` を渡さず、「使えない」を出す。`AppSettings.claudeExecutablePath` を `Observations` で購読して探し直し、ペインが出るとき（`onAppear`）にも探し直す。最初に探すのはペインが出たとき（`claude --version` と `claude auth status` を設定ウィンドウを開いただけでは実行しない）。探し直しの扱いは `GitExecutableStatus` と同じ。表示が変わったら、「エージェント」のペインを選んでいればウィンドウの高さを合わせ直す。
+  - `claude` のパスを変えたら、開いているウィンドウの対話パネルのうち、すでに探したもの（`AgentPanelModel.detection` が `.notStarted` でない）を探し直す（`WorkspaceWindowManager.redetectAgents()`。`AppSettings.claudeExecutablePath` を購読する。git と同じ）。探し直しの最中や探した結果が使えないときも、動いているターンの停止は効く（`AgentPanelState.canStop` は検出によらない）。動いているセッションはそのまま使い、次の開始と再開から新しいパスで起動する（`LocalAgentConfiguration.claudeOverride` が開始のたびに設定を読む。6.7）。
 - 項目のないペインは出さない。後のフェーズでは、`SettingsPane` に場合を足し（並びがツールバーの並びになる）、SwiftUI のビューを作って `SettingsPane.makeContentView` に足し、項目を `AppSettings`（7.1）に足す。エージェント（SET-06）はフェーズ 3、不可視文字（SET-03）はフェーズ 4 で、「エディタ」のペインに足す。
 - ほかの流れとの関係: ⌘W は `CloseCommandTarget` で設定ウィンドウが対象（`.window`）になり、項目名は「ウインドウを閉じる」、⇧⌘W の項目は隠れる（2.3）。設定ウィンドウはワークスペースのウィンドウではないので、`WorkspaceWindowManager.windowControllers`、未保存の確認と状態の保存（終了の流れ）、ウェルカムウィンドウの判定の「ワークスペースのウィンドウがある」に入らない。ウェルカムウィンドウの判定（`WelcomeWindowPolicy`）は変えない。設定ウィンドウだけが見えているときに Dock のアイコンを押すと、AppKit が渡す `hasVisibleWindows` が真なので AppKit に任せる（何も起きない。見えているウィンドウがあるときの標準の振る舞い）。起動時の判定の時点では設定ウィンドウは開いていない（復元しないため）。
 - アクセシビリティ（NFR-09）: 各コントロールのラベルはフォームのラベルの文字（SwiftUI が付ける）。ラベルの文字の外にある欄（タブ幅と文脈行数の数の欄とステッパー）には `accessibilityLabel` を付ける。識別子は `settings-appearance`、`settings-autosave-when-inactive`、`settings-font`、`settings-change-font`、`settings-tab-width`、`settings-wrap-lines`、`settings-diff-layout`、`settings-diff-context`、`settings-diff-inline-granularity`、`settings-git-status`、`settings-git-choose`、`settings-git-use-default`、`settings-git-confirm-discard`、`settings-git-line-staging-order`。キーボードだけで操作できる（フルキーボードアクセスでツールバーの項目とコントロールに移れる。フォントパネルも標準の部品）。
@@ -1500,6 +1525,7 @@ public struct AgentAreaEnvironment {
     var isTrusted: @MainActor () -> Bool                         // WorkspaceSession.isTrusted
     var store: AgentSessionStore                                 // 索引と記録（6.5、7.2）
     var turnEnvironment: @MainActor () -> TurnEnvironment        // セッションごとにターンの境界の環境を作る
+    var defaultMode: @MainActor () -> AgentModeID?               // 開始と再開の最初の権限モード（設定。T75）。nil ならプロバイダの既定
     var now: @Sendable () -> Date
 }
 public struct AgentSessionListItem: Identifiable {   // T69（AG-10）
@@ -2964,6 +2990,10 @@ public enum ClaudeCodeAuthStatus { static func loginState(exitCode: Int32, stand
 | `gitExecutablePath`（`URL?`。nil なら探す） | `GitExecutablePath`（文字列。nil ならキーを消す） | nil | 絶対パスでない、存在しないパスは nil にする（読み込みでは保存した値を消さない。git が戻れば次の起動で使う） | ホストが開くたびに読む（3.5）。変えると、開いているワークスペースのリポジトリを開き直し（2.5 の `reopen()`）、「Git」のペインの表示を探し直す（2.3） | T52 |
 | `confirmsDiscardingChanges` | `GitConfirmsDiscard` | 真（K7） | 真偽値でなければ既定 | 「変更」ナビゲータと差分のタブが、破棄を始めるときに読む（2.3、8.2） | T52 |
 | `agentSendKey`（`AgentSendKey`: `return`、`commandReturn`） | `AgentSendKey`（文字列） | `return` | 知らない文字列は既定 | 対話パネルの入力欄が、Return を押すたびに読む（2.3） | T66 |
+| `autosavesBeforeAgentMessage` | `AutosaveBeforeAgentMessage` | 真（計画 3 の M7） | 真偽値でなければ既定 | `TurnCoordinator` が送るたびに `TurnEnvironment.savesBeforeAgentMessage` として読む（6.4） | T75 |
+| `claudeExecutablePath`（`URL?`。nil なら探す） | `AgentClaudeExecutablePath`（文字列。nil ならキーを消す） | nil | 絶対パスでない、存在しないパスは nil にする（読み込みでは保存した値を消さない） | ホストが開始と再開のたびに読む（6.7 の `claudeOverride`。DEBUG の `-MiketaClaudeExecutable` があればそちらが先）。変えると、探した対話パネルと「エージェント」のペインが探し直す（2.3） | T75 |
+| `agentDefaultMode`（`AgentDefaultMode`: `default`、`acceptEdits`、`plan`、`dontAsk`） | `AgentDefaultPermissionMode`（文字列） | `default`（仕様 SET-06） | 知らない文字列と、権限確認を省略するモード（`auto`、`bypassPermissions`）は既定 | `AgentArea` が開始と再開のたびに `AgentAreaEnvironment.defaultMode` として読む（2.5） | T75 |
+| `notifiesAgentEvents` | `AgentNotifications` | 真 | 真偽値でなければ既定 | `AgentAttentionCenter` が出来事のたびに読む（2.2） | T75 |
 | `lineStagingOrder`（`IndexEdit.LineOrder`: `paired`、`keptLinesFirst`） | `GitLineStagingOrder`（文字列。`paired`、`keptLinesFirst`） | `paired` | 知らない文字列は既定 | 差分のタブが、選んだ変更の操作を始めるときに読む（8.2） | T52 |
 
 - 設定ウィンドウの最後に選んだペインと位置も `AppServices.userDefaults` に置く（キー `SettingsSelectedPane`、`SettingsWindowFrame`。2.3）。設定の項目ではないので `AppSettings` には入れない。

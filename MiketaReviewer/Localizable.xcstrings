@@ -559,7 +559,7 @@
       }
     },
     "Agent" : {
-      "comment" : "Menu title for the agent commands\nName of the toolbar item that shows the agent's status",
+      "comment" : "Menu title for the agent commands\nName of the toolbar item that shows the agent's status\nSettings pane and the title of the Settings window while the pane is selected",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -719,6 +719,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動保存:"
+          }
+        }
+      }
+    },
+    "Before sending to the agent" : {
+      "comment" : "Checkbox in Settings that saves files before a message is sent to the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントへ送る前"
           }
         }
       }
@@ -899,6 +910,17 @@
         }
       }
     },
+    "Choose the claude executable to use." : {
+      "comment" : "Message of the panel that chooses the claude executable from Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使う claude の実行ファイルを選択してください。"
+          }
+        }
+      }
+    },
     "Choose the Git executable to use." : {
       "comment" : "Message of the panel that chooses the Git executable from Settings",
       "localizations" : {
@@ -928,6 +950,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude Code %1$@ は、このアプリで確かめたバージョン（%2$@ まで）より新しいため、一部の機能が動かないことがあります。"
+          }
+        }
+      }
+    },
+    "Claude Code and Git run with the PATH and other variables from your login shell. Reload after you change your shell configuration." : {
+      "comment" : "Explanation below the shell environment in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code と Git は、ログインシェルの PATH などの環境変数で実行します。シェルの設定を変えたら再取得してください。"
           }
         }
       }
@@ -972,6 +1005,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude Code が予期せず終了しました（シグナル %d）。"
+          }
+        }
+      }
+    },
+    "Claude Code:" : {
+      "comment" : "Label of the claude executable in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code:"
+          }
+        }
+      }
+    },
+    "Command-Return" : {
+      "comment" : "Send key option in Settings: Command-Return sends the message",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command + Return"
+          }
+        }
+      }
+    },
+    "Command-Return sends the message. Return and Shift-Return start a new line." : {
+      "comment" : "Explanation of the Command-Return send key in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command + Return で送信します。Return と Shift + Return で改行します。"
           }
         }
       }
@@ -1328,6 +1394,17 @@
         }
       }
     },
+    "Couldn’t load the environment from your login shell: %@ MiketaReviewer is using a default PATH instead." : {
+      "comment" : "Shown in Settings when the environment couldn't be read from the login shell. The argument is the reason, a sentence",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログインシェルから環境を取得できませんでした: %@ 代わりに既定の PATH を使っています。"
+          }
+        }
+      }
+    },
     "Created In" : {
       "comment" : "Column header of the agent session list: where the session was started",
       "localizations" : {
@@ -1379,6 +1456,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "デフォルトのレイアウト:"
+          }
+        }
+      }
+    },
+    "Default permission mode:" : {
+      "comment" : "Label of the default permission mode pop-up button in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "既定の権限モード:"
           }
         }
       }
@@ -1548,6 +1636,28 @@
         }
       }
     },
+    "Do you want to save the changes to %lld files before sending?" : {
+      "comment" : "Title of the alert shown before sending to the agent when files have unsaved changes. The argument is the number of files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送信する前に %lld 個のファイルの変更を保存しますか?"
+          }
+        }
+      }
+    },
+    "Do you want to save the changes to “%@” before sending?" : {
+      "comment" : "Title of the alert shown before sending to the agent when one file has unsaved changes. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送信する前に“%@”の変更を保存しますか?"
+          }
+        }
+      }
+    },
     "Don't Ask" : {
       "comment" : "Agent permission mode that denies anything not allowed beforehand instead of asking",
       "localizations" : {
@@ -1665,6 +1775,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "コミットするには件名を入力してください。"
+          }
+        }
+      }
+    },
+    "Environment:" : {
+      "comment" : "Label of the shell environment in the Agent pane of Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "環境:"
           }
         }
       }
@@ -2087,6 +2208,17 @@
         }
       }
     },
+    "If you don’t choose one, MiketaReviewer uses the first claude on your login shell’s PATH. Claude Code %@ or later is required." : {
+      "comment" : "Explanation below the claude executable in Settings. The argument is the minimum version",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択しないときは、ログインシェルの PATH で最初に見つかる claude を使います。Claude Code %@ 以降が必要です。"
+          }
+        }
+      }
+    },
     "If you don’t choose one, MiketaReviewer uses the first Git on your login shell’s PATH, then /usr/bin/git. Git %@ or later is required." : {
       "comment" : "Explanation below the Git executable in Settings. The argument is the minimum Git version",
       "localizations" : {
@@ -2094,6 +2226,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選択しないときは、ログインシェルの PATH で最初に見つかる Git を使い、見つからなければ /usr/bin/git を使います。Git %@ 以降が必要です。"
+          }
+        }
+      }
+    },
+    "If you send without saving, the agent reads the files as they are on disk." : {
+      "comment" : "Detail of the alert shown before sending to the agent with unsaved files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存せずに送信すると、エージェントはディスク上のファイルの内容を読みます。"
           }
         }
       }
@@ -2340,6 +2483,17 @@
         }
       }
     },
+    "Loaded from your login shell (%@)." : {
+      "comment" : "Shown in Settings when the environment was read from the login shell. The argument is the shell's path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログインシェル（%@）から取得しました。"
+          }
+        }
+      }
+    },
     "Looking for Claude Code…" : {
       "comment" : "Shown in the agent panel while it looks for the claude command",
       "localizations" : {
@@ -2435,6 +2589,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "権限待ち"
+          }
+        }
+      }
+    },
+    "New and resumed sessions start in this mode. Modes that skip permission prompts can only be turned on in the agent panel." : {
+      "comment" : "Explanation below the default permission mode in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいセッションと再開したセッションは、このモードで始まります。権限の確認を省略するモードは、対話パネルでだけ有効にできます。"
           }
         }
       }
@@ -2578,6 +2743,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "なし"
+          }
+        }
+      }
+    },
+    "Notifications:" : {
+      "comment" : "Label of the agent notification option in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通知:"
+          }
+        }
+      }
+    },
+    "Notify me when a turn ends or the agent asks for permission" : {
+      "comment" : "Checkbox in Settings that turns agent notifications on or off",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターンの終わりと権限の要求を通知する"
           }
         }
       }
@@ -2885,6 +3072,28 @@
         }
       }
     },
+    "Reload" : {
+      "comment" : "Button in Settings that reads the environment variables from the login shell again",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再取得"
+          }
+        }
+      }
+    },
+    "Reloading the environment" : {
+      "comment" : "Accessibility label of the progress indicator while the environment is read again",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "環境を再取得しています"
+          }
+        }
+      }
+    },
     "Remote" : {
       "comment" : "Accessibility label of the remote pop-up in the sheet that asks which remote to push to",
       "localizations" : {
@@ -2991,6 +3200,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "セッションを再開しています…"
+          }
+        }
+      }
+    },
+    "Return" : {
+      "comment" : "Send key option in Settings: Return sends the message",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return"
+          }
+        }
+      }
+    },
+    "Return and Command-Return send the message. Shift-Return and Option-Return start a new line." : {
+      "comment" : "Explanation of the Return send key in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return と Command + Return で送信します。Shift + Return と Option + Return で改行します。"
           }
         }
       }
@@ -3105,6 +3336,17 @@
         }
       }
     },
+    "Save and Send" : {
+      "comment" : "Default button of the alert shown before sending to the agent with unsaved files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存して送信"
+          }
+        }
+      }
+    },
     "Save the comment (⌘Return)" : {
       "comment" : "Tooltip of the button that saves a review comment being written in a diff",
       "localizations" : {
@@ -3123,6 +3365,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保存して作り直す"
+          }
+        }
+      }
+    },
+    "Saves files with unsaved changes so the agent reads what you see. If this is off, you’re asked before sending." : {
+      "comment" : "Explanation below the checkbox in Settings that saves files before sending to the agent",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未保存の変更があるファイルを保存し、画面と同じ内容をエージェントが読めるようにします。切ると、送る前に確認します。"
           }
         }
       }
@@ -3189,6 +3442,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "送信先"
+          }
+        }
+      }
+    },
+    "Send with:" : {
+      "comment" : "Label of the send key pop-up button in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送信キー:"
+          }
+        }
+      }
+    },
+    "Send Without Saving" : {
+      "comment" : "Button of the alert shown before sending to the agent that sends without saving the files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存せずに送信"
           }
         }
       }
@@ -3288,6 +3563,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "インスペクタを表示"
+          }
+        }
+      }
+    },
+    "Shown only while MiketaReviewer is in the background, with a badge on the Dock icon. You can change how notifications appear in System Settings." : {
+      "comment" : "Explanation below the agent notification checkbox in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiketaReviewer がバックグラウンドにあるときだけ通知し、Dock のアイコンにバッジを付けます。通知の表示方法はシステム設定で変更できます。"
           }
         }
       }
@@ -4436,6 +4722,28 @@
         }
       }
     },
+    "Using a fixed environment." : {
+      "comment" : "Shown in Settings when the app runs with a fixed environment (tests)",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定の環境を使っています。"
+          }
+        }
+      }
+    },
+    "Version %@ (supported)" : {
+      "comment" : "Claude Code version in Settings when it is in the tested range. The argument is the version",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バージョン %@（対応済み）"
+          }
+        }
+      }
+    },
     "Version %@ is installed. Update Claude Code to version %@ or later, then check again." : {
       "comment" : "Message of the agent panel notice when the claude command is too old. The arguments are versions",
       "localizations" : {
@@ -4619,6 +4927,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude Code にログインしていません"
+          }
+        }
+      }
+    },
+    "Your login shell couldn’t be started." : {
+      "comment" : "Reason the environment couldn't be read from the login shell",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログインシェルを起動できませんでした。"
+          }
+        }
+      }
+    },
+    "Your login shell didn’t finish within %lld seconds." : {
+      "comment" : "Reason the environment couldn't be read from the login shell. The argument is a number of seconds",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログインシェルが %lld 秒以内に終わりませんでした。"
+          }
+        }
+      }
+    },
+    "Your login shell didn’t report its environment." : {
+      "comment" : "Reason the environment couldn't be read from the login shell",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログインシェルから環境を読み取れませんでした。"
+          }
+        }
+      }
+    },
+    "Your login shell wasn’t found." : {
+      "comment" : "Reason the environment couldn't be read from the login shell",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログインシェルが見つかりません。"
           }
         }
       }
@@ -5559,7 +5911,7 @@
       }
     },
     "Version %@" : {
-      "comment" : "Version shown in the welcome window. The argument is the version",
+      "comment" : "Version shown in the welcome window. The argument is the version\nClaude Code version in Settings. The argument is the version",
       "localizations" : {
         "ja" : {
           "stringUnit" : {

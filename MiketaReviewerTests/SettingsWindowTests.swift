@@ -1,3 +1,4 @@
+import AgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -68,17 +69,18 @@ struct SettingsWindowTests {
         #expect(!(window is NSPanel))
     }
 
-    /// ペインは「一般」「エディタ」「差分」「Git」の 4 つ（T52）。中身は SwiftUI を NSHostingController で載せる
-    @Test func hasGeneralEditorDiffAndGitPanes() throws {
+    /// ペインは「一般」「エディタ」「差分」「Git」「エージェント」の 5 つ（T52、T75）。中身は SwiftUI を NSHostingController で載せる
+    @Test func hasGeneralEditorDiffGitAndAgentPanes() throws {
         let controller = makeController()
         let items = controller.tabViewController.tabViewItems
-        #expect(items.map { $0.identifier as? String } == ["general", "editor", "diff", "git"])
+        #expect(items.map { $0.identifier as? String } == ["general", "editor", "diff", "git", "agent"])
         #expect(items.map(\.label) == [
             String(localized: "General"), String(localized: "Editor"), String(localized: "Diff"), String(localized: "Git"),
+            String(localized: "Agent"),
         ])
         #expect(items.allSatisfy { $0.image != nil })
         let panes = items.compactMap { $0.viewController as? SettingsPaneHostingController }
-        #expect(panes.map(\.pane) == [.general, .editor, .diff, .git])
+        #expect(panes.map(\.pane) == [.general, .editor, .diff, .git, .agent])
         #expect(panes.allSatisfy { $0.sizingOptions.isEmpty })
     }
 
@@ -136,12 +138,12 @@ struct SettingsWindowTests {
         #expect(makeController(defaults: defaults).selectedPane == .general)
     }
 
-    /// 「差分」と「Git」のペインも、幅はほかと同じで、高さは中身の理想の高さ（T52）
-    @Test func diffAndGitPanesFitTheWindow() throws {
+    /// 「差分」「Git」「エージェント」のペインも、幅はほかと同じで、高さは中身の理想の高さ（T52、T75）
+    @Test func diffGitAndAgentPanesFitTheWindow() throws {
         let controller = makeController()
         let window = try #require(controller.window)
         let contentView = try #require(window.contentView)
-        for pane in [SettingsPane.diff, .git] {
+        for pane in [SettingsPane.diff, .git, .agent] {
             let hosting = try #require(
                 controller.tabViewController.tabViewItems.compactMap { $0.viewController as? SettingsPaneHostingController }
                     .first { $0.pane == pane }
@@ -169,6 +171,30 @@ struct SettingsWindowTests {
         controller.applyChosenGit(URL(filePath: "/no/such/git"))
         #expect(settings.gitExecutablePath == nil)
         #expect(defaults.object(forKey: AppSettings.Key.gitExecutablePath) == nil)
+    }
+
+    // MARK: - claude の実行ファイル（SET-06。T75）
+
+    /// `claude` を選ぶパネルは git と同じ体裁。最初のディレクトリは手動指定か、解決した `claude` のディレクトリ
+    @Test func claudePanelStartsAtTheCurrentClaude() {
+        let detection = AgentDetection(
+            provider: .claudeCode, executable: URL(filePath: "/opt/homebrew/bin/claude"), source: .path,
+            version: nil, compatibility: .unknown, login: .unknown
+        )
+        let located = SettingsWindowController.makeClaudePanel(current: nil, located: .detected(detection))
+        #expect(located.canChooseFiles && !located.canChooseDirectories && located.showsHiddenFiles)
+        #expect(located.directoryURL?.standardizedFileURL.path(percentEncoded: false).hasSuffix("/opt/homebrew/bin/") == true)
+        #expect(located.message == SettingsStrings.chooseClaudePanelMessage)
+        let current = SettingsWindowController.makeClaudePanel(current: URL(filePath: "/usr/local/bin/claude"), located: .detected(detection))
+        #expect(current.directoryURL?.standardizedFileURL.path(percentEncoded: false).hasSuffix("/usr/local/bin/") == true)
+    }
+
+    /// エージェントを使わない起動では、「エージェント」のペインは「使えない」を出し、探さない
+    @Test func agentPaneWithoutAnAgentIsUnavailable() {
+        let controller = makeController()
+        #expect(controller.agentStatus.state == .unavailable)
+        controller.agentStatus.refresh()
+        #expect(controller.agentStatus.state == .unavailable)
     }
 
     /// git を選ぶパネルはファイルだけで、隠しファイルも出す。最初のディレクトリは手動指定か、解決した git のディレクトリ
