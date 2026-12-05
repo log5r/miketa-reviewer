@@ -2473,7 +2473,7 @@ public enum TurnSendError: Error {
 
 - 保存（ED-08、M7）: 設定がオンなら、未保存の文書をすべて保存する。保存の入口は自動保存と同じ（`OpenDocuments.autosave(on: .beforeAgentMessage, …)`）で、表せない文字は確かめずに保存しない。自動保存と違って、衝突とディスク上にない文書も対象にし、1 つでも保存できなければ送らない（エージェントがディスクの古い内容を読むため）。設定がオフで未保存の文書があれば、`askAboutUnsavedDocuments` で「保存して送信」「保存せずに送信」「キャンセル」を選ばせる。
 - ターン中（`currentTurn` がある間）の送信は、保存より前に `turnInProgress` で断る（M6）。
-- 終了: `turnEnded` を受けたら（中断とエラーを含む）、`turn-end` を記録し、開始時の記録と比べて `TurnSummary` を作り、`lastSummary` に置いて通知する。`terminated` をターン中に受けたときも同じにする（終わりの理由は `error`。6.7）。終了時の記録や比較に失敗しても要約は作り、`comparison` を `failed` にする。開始時に記録しなかった（スナップショットなしで送った）ターンは `notRecorded` で、終了時も記録しない。
+- 終了: `turnEnded` を受けたら（中断とエラーを含む）、`turn-end` を記録し、開始時の記録と比べて `TurnSummary` を作り、`lastSummary` に置いて通知する。`terminated` をターン中に受けたときも同じにする（終わりの理由は `error`。6.7）。終了時の記録と比較が終わるまで `currentTurn` を残し、その間の送信は `turnInProgress` で断る。その間に届いた同じターンの終わりと `terminated` は無視する。`prompt` が戻る前に届いた `turnEnded` と `terminated` は覚えておき、戻った後に処理する（両方あれば `turnEnded` を優先する）。終了時の記録や比較に失敗しても要約は作り、`comparison` を `failed` にする。開始時に記録しなかった（スナップショットなしで送った）ターンは `notRecorded` で、終了時も記録しない。
 - 権限要求（`permissionRequest`）を受けたら通知する（AG-11）。通知を出すかどうか（アプリが前面か）は `TurnNotifying` の実装が決める（T74）。
 - スナップショットの範囲は `.session(セッションの ID)` にする。
 

@@ -153,6 +153,10 @@ public final class TurnCoordinator {
     @ObservationIgnored private var isSending = false
     /// 送信の途中（`prompt` が戻る前）に届いたターンの終わり。戻った後に処理する
     @ObservationIgnored private var earlyEnds: [TurnID: StopReason] = [:]
+    /// 送信の途中（`prompt` が戻る前）に CLI が終わったときの、ターンの終わり方。戻った後に処理する
+    @ObservationIgnored private var earlyTermination: StopReason?
+    /// 終了時の記録と比較をしているターン。終わるまで `currentTurn` を残し、次の送信と重ねて終わらせるのを防ぐ
+    @ObservationIgnored private var finishingTurn: TurnID?
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaKit", category: "WorkspaceKit.turn")
 
@@ -173,7 +177,11 @@ public final class TurnCoordinator {
         guard environment.isTrusted() else { throw .untrusted }
         guard currentTurn == nil, !isSending else { throw .turnInProgress }
         isSending = true
-        defer { isSending = false }
+        defer {
+            isSending = false
+            earlyEnds.removeAll()
+            earlyTermination = nil
+        }
 
         try await saveDocuments()
 
@@ -195,11 +203,10 @@ public final class TurnCoordinator {
         }
         currentTurn = turn
         turnStart = start
-        // prompt が戻る前に終わりが届いていたら、ここで処理する
-        if let reason = earlyEnds.removeValue(forKey: turn) {
+        // prompt が戻る前に終わりか CLI の終了が届いていたら、ここで処理する。ターンの終わりを優先する
+        if let reason = earlyEnds.removeValue(forKey: turn) ?? earlyTermination {
             await finishTurn(turn, reason: reason)
         }
-        earlyEnds.removeAll()
         return turn
     }
 
@@ -231,9 +238,12 @@ public final class TurnCoordinator {
                 earlyEnds[turn] = reason
             }
         case .terminated(let termination):
-            guard let turn = currentTurn else { return }
             let reason: StopReason = termination.reason == .closed ? .cancelled : .error(message: termination.diagnostics)
-            await finishTurn(turn, reason: reason)
+            if let turn = currentTurn {
+                await finishTurn(turn, reason: reason)
+            } else if isSending {
+                earlyTermination = reason
+            }
         case .permissionRequest(let request):
             environment.notifier.permissionRequested(request)
         default:
@@ -241,10 +251,12 @@ public final class TurnCoordinator {
         }
     }
 
+    /// 終了時の記録と比較をして、要約を通知する。終わるまで `currentTurn` を残すので、その間は送れない。
+    /// その間に届いた同じターンの終わりと CLI の終了は無視する
     private func finishTurn(_ turn: TurnID, reason: StopReason) async {
+        guard finishingTurn == nil else { return }
+        finishingTurn = turn
         let start = turnStart
-        currentTurn = nil
-        turnStart = nil
 
         var end: Snapshot?
         let comparison: TurnSummary.Comparison
@@ -272,6 +284,9 @@ public final class TurnCoordinator {
             headChanged: start != nil && end != nil && start?.head != end?.head,
             excluded: end?.excluded ?? []
         )
+        currentTurn = nil
+        turnStart = nil
+        finishingTurn = nil
         lastSummary = summary
         environment.notifier.turnDidEnd(summary)
     }

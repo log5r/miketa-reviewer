@@ -80,6 +80,8 @@ final class TurnCoordinatorTests {
 
         let log: CallLog
         let state = Mutex(State())
+        /// 記録の前に呼ぶ（記録の途中に出来事が届く場合を作る）
+        let beforeRecord = Mutex<(@Sendable (SnapshotKind) async -> Void)?>(nil)
 
         init(log: CallLog) {
             self.log = log
@@ -87,6 +89,9 @@ final class TurnCoordinatorTests {
 
         func record(_ kind: SnapshotKind, scope: SnapshotScope) async throws -> Snapshot {
             log.append("record \(kind.rawValue) \(scope.component)")
+            if let beforeRecord = beforeRecord.withLock({ $0 }) {
+                await beforeRecord(kind)
+            }
             return try state.withLock { state in
                 if state.failingKinds.contains(kind) { throw FakeError(name: "record \(kind.rawValue)") }
                 state.count += 1
@@ -158,8 +163,16 @@ final class TurnCoordinatorTests {
     @MainActor
     final class Holder {
         var coordinator: TurnCoordinator?
+        var sendErrors: [TurnSendError] = []
         func deliver(_ event: AgentEvent) async {
             await coordinator?.handle(event)
+        }
+        func trySend() async {
+            do {
+                _ = try await coordinator?.send(TurnCoordinatorTests.message)
+            } catch {
+                sendErrors.append(error)
+            }
         }
     }
 
@@ -336,6 +349,87 @@ final class TurnCoordinatorTests {
             "save", "record turn-start session-1", "prompt",
             "record turn-end session-1", "changes", "notify turn end",
         ])
+    }
+
+    /// 終了時の記録の途中は、まだターン中として扱う。送れず、同じターンの終わりと CLI の終了を重ねて処理しない
+    @Test func turnStaysBusyUntilTheEndIsRecorded() async throws {
+        let holder = Holder()
+        let (coordinator, _) = makeCoordinator()
+        holder.coordinator = coordinator
+        let turn = try await coordinator.send(Self.message)
+        snapshots.beforeRecord.withLock { hook in
+            hook = { kind in
+                guard kind == .turnEnd else { return }
+                await holder.trySend()
+                await holder.deliver(AgentEvent(.turnEnded(turn, .endTurn)))
+                await holder.deliver(AgentEvent(.terminated(AgentTermination(reason: .exited(1), diagnostics: "late"))))
+            }
+        }
+
+        await coordinator.handle(AgentEvent(.turnEnded(turn, .endTurn)))
+
+        #expect(holder.sendErrors.count == 1)
+        if case .turnInProgress? = holder.sendErrors.first {} else {
+            Issue.record("expected turnInProgress, got \(holder.sendErrors)")
+        }
+        #expect(coordinator.currentTurn == nil)
+        #expect(notifier.summaries.map(\.stopReason) == [.endTurn])
+        #expect(log.entries.filter { $0.hasPrefix("record turn-end") }.count == 1)
+        snapshots.beforeRecord.withLock { $0 = nil }
+        let second = try await coordinator.send(Self.message)
+        #expect(second == "turn-2")
+    }
+
+    /// `prompt` が戻る前に CLI が終わっても、戻った後にターンを終わらせる
+    @Test func terminationBeforePromptReturnsEndsTheTurn() async throws {
+        let holder = Holder()
+        let session = FakeSession(log: log, beforeReturn: { _ in
+            await holder.deliver(AgentEvent(.terminated(AgentTermination(reason: .exited(1), diagnostics: "panic: boom"))))
+        })
+        let (coordinator, _) = makeCoordinator(session: session)
+        holder.coordinator = coordinator
+
+        let turn = try await coordinator.send(Self.message)
+
+        #expect(coordinator.currentTurn == nil)
+        #expect(coordinator.lastSummary?.turn == turn)
+        #expect(coordinator.lastSummary?.stopReason == .error(message: "panic: boom"))
+        #expect(log.entries.suffix(3) == ["record turn-end session-1", "changes", "notify turn end"])
+    }
+
+    /// `prompt` が戻る前にターンの終わりと CLI の終了の両方が届いたら、ターンの終わりを使う
+    @Test func earlyEndWinsOverEarlyTermination() async throws {
+        let holder = Holder()
+        let session = FakeSession(log: log, beforeReturn: { turn in
+            await holder.deliver(AgentEvent(.turnEnded(turn, .endTurn)))
+            await holder.deliver(AgentEvent(.terminated(AgentTermination(reason: .closed))))
+        })
+        let (coordinator, _) = makeCoordinator(session: session)
+        holder.coordinator = coordinator
+
+        _ = try await coordinator.send(Self.message)
+
+        #expect(notifier.summaries.map(\.stopReason) == [.endTurn])
+    }
+
+    /// 送れなかった送信の途中に届いた CLI の終了は、次の送信に持ち越さない
+    @Test func earlyTerminationIsDroppedWhenPromptFails() async throws {
+        let holder = Holder()
+        let failing = FakeSession(log: log, promptError: FakeError(name: "closed"))
+        let (coordinator, _) = makeCoordinator(session: failing)
+        holder.coordinator = coordinator
+        snapshots.beforeRecord.withLock { hook in
+            hook = { kind in
+                guard kind == .turnStart else { return }
+                await holder.deliver(AgentEvent(.terminated(AgentTermination(reason: .closed))))
+            }
+        }
+
+        await #expect(throws: TurnSendError.self) {
+            try await coordinator.send(Self.message)
+        }
+        #expect(coordinator.currentTurn == nil)
+        #expect(notifier.summaries.isEmpty)
     }
 
     // MARK: 送らないとき
