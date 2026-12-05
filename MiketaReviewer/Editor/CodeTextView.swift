@@ -38,6 +38,8 @@ final class CodeTextView: NSTextView {
     private var lastCurrentLineRect: NSRect?
     /// 表示中の文書のシンタックスハイライト（T17）。選択の変化と IME の変換の終わりを知らせる
     weak var highlightController: SyntaxHighlightController?
+    /// 表示中の文書のガターの変更マーカー（T50）。IME の変換の終わりを知らせる
+    weak var changeMarkerController: ChangeMarkerController?
 
     /// TextKit 1 の構成（NSTextStorage、NSLayoutManager、NSTextContainer）で作る。
     /// `NSTextView(usingTextLayoutManager: false)` と同じ構成で、サブクラスから指定できる初期化子を使う。
@@ -301,6 +303,7 @@ final class CodeTextView: NSTextView {
         super.unmarkText()
         textDidChangeForGutter()
         highlightController?.markedTextDidEnd()
+        changeMarkerController?.markedTextDidEnd()
     }
 
     private func textDidChangeForGutter() {

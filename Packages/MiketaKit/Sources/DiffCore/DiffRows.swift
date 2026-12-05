@@ -220,6 +220,55 @@ public enum DiffRowBuilder {
             newLineWithoutBreak: diff.new.endsWithLineBreak ? nil : diff.new.lineCount - 1)
     }
 
+    /// 1 つの変更だけの行（ガターの変更マーカーのポップオーバー。仕様 ED-07、T50）。
+    /// ファイル見出し、ハンク見出し、折りたたみの行を作らない。前後の文脈は、隣の変更までの変更のない行に収める。
+    /// 行番号はファイル全体のもので、`hunks` と `changeRows` は 1 つずつになる
+    /// - Parameters:
+    ///   - index: `diff.lines.changes` の番号（範囲内であること）
+    ///   - context: 変更の前後に見せる、変更のない行の数（0 以上）
+    public static func rows(forChange index: Int, in diff: FileDiff, layout: DiffLayout, context: Int) -> DiffRows {
+        let changes = diff.lines.changes
+        let change = changes[index]
+        let context = max(context, 0)
+        let previousEnd = index == 0 ? 0 : changes[index - 1].old.upperBound
+        let nextStart = index + 1 < changes.count ? changes[index + 1].old.lowerBound : diff.old.lineCount
+        let top = min(context, change.old.lowerBound - previousEnd)
+        let bottom = min(context, nextStart - change.old.upperBound)
+
+        var rows: [DiffRow] = []
+        rows.reserveCapacity(top + bottom + change.old.count + change.new.count)
+        for offset in stride(from: top, to: 0, by: -1) {
+            rows.append(.context(old: change.old.lowerBound - offset, new: change.new.lowerBound - offset))
+        }
+        let first = rows.count
+        switch layout {
+        case .inline:
+            for line in change.old { rows.append(.removed(old: line)) }
+            for line in change.new { rows.append(.added(new: line)) }
+        case .sideBySide:
+            for offset in 0..<max(change.old.count, change.new.count) {
+                rows.append(.pair(
+                    old: offset < change.old.count ? change.old.lowerBound + offset : nil,
+                    new: offset < change.new.count ? change.new.lowerBound + offset : nil))
+            }
+        }
+        let changeRows = first..<rows.count
+        for offset in 0..<bottom {
+            rows.append(.context(old: change.old.upperBound + offset, new: change.new.upperBound + offset))
+        }
+        let hunk = DiffHunk(
+            old: (change.old.lowerBound - top)..<(change.old.upperBound + bottom),
+            new: (change.new.lowerBound - top)..<(change.new.upperBound + bottom),
+            changes: index..<(index + 1),
+            precedingRegion: nil)
+        return DiffRows(
+            rows: rows,
+            hunks: [hunk],
+            changeRows: [changeRows],
+            oldLineWithoutBreak: diff.old.endsWithLineBreak ? nil : diff.old.lineCount - 1,
+            newLineWithoutBreak: diff.new.endsWithLineBreak ? nil : diff.new.lineCount - 1)
+    }
+
     /// 行の数の見積もり（配列の確保に使う）
     private static func estimatedRowCount(_ diff: FileDiff, context: Int) -> Int {
         var count = 2

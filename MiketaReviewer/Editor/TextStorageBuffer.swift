@@ -10,7 +10,8 @@ import WorkspaceKit
 /// 1 つの文書に 1 つ作り、タブを切り替えても textStorage ごと保つ（T11）。`CodeTextView.attach(_:)` で
 /// エディタに載せる。
 ///
-/// 文字の変化は、文書に渡した後で `editObserver`（シンタックスハイライト。T17）にも渡す。
+/// 文字の変化は、文書に渡した後で `editObserver`（シンタックスハイライト。T17）と、`addEditObserver(_:)` で足した相手
+/// （ガターの変更マーカー。T50）にも渡す。
 final class TextStorageBuffer: NSObject, TextBuffer, NSTextStorageDelegate {
     /// 本文。エディタの NSLayoutManager がこれを表示する
     let textStorage: NSTextStorage
@@ -20,6 +21,8 @@ final class TextStorageBuffer: NSObject, TextBuffer, NSTextStorageDelegate {
     var appliedStyle: EditorTextStyle?
     /// 文字の変化を受け取る相手（シンタックスハイライト。設計書 8.1）。1 つだけで、弱く持つ
     weak var editObserver: (any TextStorageEditObserving)?
+    /// ほかに文字の変化を受け取る相手（ガターの変更マーカー。T50）。弱く持つ
+    private var additionalEditObservers: [WeakEditObserver] = []
 
     init(text: String) {
         textStorage = NSTextStorage(string: text)
@@ -33,6 +36,16 @@ final class TextStorageBuffer: NSObject, TextBuffer, NSTextStorageDelegate {
         let document = TextDocument(decoded: decoded, diskFingerprint: diskFingerprint, buffer: buffer)
         buffer.document = document
         return document
+    }
+
+    /// 文字の変化を受け取る相手を足す（`editObserver` の後に、足した順に呼ぶ）。弱く持つ
+    func addEditObserver(_ observer: any TextStorageEditObserving) {
+        additionalEditObservers.removeAll { $0.observer == nil || $0.observer === observer }
+        additionalEditObservers.append(WeakEditObserver(observer: observer))
+    }
+
+    func removeEditObserver(_ observer: any TextStorageEditObserving) {
+        additionalEditObservers.removeAll { $0.observer == nil || $0.observer === observer }
     }
 
     // MARK: - TextBuffer
@@ -93,7 +106,15 @@ final class TextStorageBuffer: NSObject, TextBuffer, NSTextStorageDelegate {
             changeInLength: delta
         )
         editObserver?.textStorageDidEditCharacters(in: editedRange, changeInLength: delta)
+        for entry in additionalEditObservers {
+            entry.observer?.textStorageDidEditCharacters(in: editedRange, changeInLength: delta)
+        }
     }
+}
+
+/// 弱く持つ文字の変化の受け手
+private struct WeakEditObserver {
+    weak var observer: (any TextStorageEditObserving)?
 }
 
 /// テキストビューの選択と表示の位置を、本文の置き換えをまたいで保つ（T13。設計書 8.1）

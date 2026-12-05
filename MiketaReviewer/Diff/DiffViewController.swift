@@ -15,6 +15,9 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     private(set) var content: DiffViewContent
     /// 変更の前後に見せる行の数
     let contextLineCount: Int
+    /// この変更（`LineDiff.changes` の番号）だけを見せる（ガターの変更マーカーのポップオーバー。T50）。
+    /// nil ならファイル全体（見出しと折りたたみの行を含む）
+    let focusedChange: Int?
     /// 組み立てた行
     private(set) var rows: DiffRows
     private var expansions = DiffExpansions()
@@ -92,6 +95,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         content: DiffViewContent,
         layout: DiffLayout = .sideBySide,
         context: Int = 3,
+        focusedChange: Int? = nil,
         style: EditorTextStyle,
         language: LanguageID? = nil,
         inlineOptions: InlineDiffOptions = .init(),
@@ -102,13 +106,14 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     ) {
         self.content = content
         contextLineCount = context
+        self.focusedChange = focusedChange
         self.language = language
         self.highlighter = highlighter
         self.inlineDiffer = inlineDiffer
         decorations = DiffDecorations(
             content: content, language: language, inlineOptions: inlineOptions, highlighter: highlighter, inlineDiffer: inlineDiffer
         )
-        rows = DiffRowBuilder.rows(for: content.diff, layout: layout, context: context)
+        rows = Self.makeRows(for: content.diff, layout: layout, context: context, focusedChange: focusedChange, expansions: DiffExpansions())
         renderContext = DiffRenderContext(
             layout: layout,
             style: style,
@@ -385,13 +390,29 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         }
     }
 
+    // MARK: - 行の組み立て
+
+    private func makeRows(for diff: FileDiff, layout: DiffLayout) -> DiffRows {
+        Self.makeRows(for: diff, layout: layout, context: contextLineCount, focusedChange: focusedChange, expansions: expansions)
+    }
+
+    /// 行を組み立てる。`focusedChange` があれば、その変更だけ（範囲の外ならファイル全体）
+    private static func makeRows(
+        for diff: FileDiff, layout: DiffLayout, context: Int, focusedChange: Int?, expansions: DiffExpansions
+    ) -> DiffRows {
+        guard let focusedChange, diff.lines.changes.indices.contains(focusedChange) else {
+            return DiffRowBuilder.rows(for: diff, layout: layout, context: context, expansions: expansions)
+        }
+        return DiffRowBuilder.rows(forChange: focusedChange, in: diff, layout: layout, context: context)
+    }
+
     // MARK: - 展開（DF-04）
 
     /// 折りたたみを展開する。行の識別子の差から、消えた行を削除し、増えた行を挿入する（表を作り直さない）
     func expand(_ gap: DiffGap, _ direction: DiffExpansionDirection) {
         expansions.expand(gap, direction)
         rowsWillChange()
-        apply(DiffRowBuilder.rows(for: content.diff, layout: layout, context: contextLineCount, expansions: expansions))
+        apply(makeRows(for: content.diff, layout: layout))
         rowsDidChange()
         requestVisibleDecorations()
     }
@@ -437,7 +458,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         replaceDecorations()
         widestTextWidth = Self.widestTextWidth(of: newContent, style: renderContext.style)
         renderContext.update(lineCount: max(newContent.oldLines.count, newContent.newLines.count))
-        rows = DiffRowBuilder.rows(for: newContent.diff, layout: layout, context: contextLineCount, expansions: expansions)
+        rows = makeRows(for: newContent.diff, layout: layout)
         rowsDidChange()
         guard isViewLoaded else { return }
         tableView.reloadData()
@@ -455,7 +476,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         let anchor = isViewLoaded ? visibleAnchor() : nil
         rowsWillChange()
         renderContext.layout = newLayout
-        rows = DiffRowBuilder.rows(for: content.diff, layout: newLayout, context: contextLineCount, expansions: expansions)
+        rows = makeRows(for: content.diff, layout: newLayout)
         rowsDidChange()
         guard isViewLoaded else { return }
         tableView.reloadData()

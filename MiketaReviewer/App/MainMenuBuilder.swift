@@ -385,6 +385,9 @@ struct MainMenuBuilder {
         menu.addItem(title: SourceControlStrings.unstage, action: #selector(ChangesNavigatorViewController.unstageSelectedChanges(_:)))
         menu.addItem(title: SourceControlStrings.discard, action: #selector(ChangesNavigatorViewController.discardSelectedChanges(_:)))
         menu.addItem(.separator())
+        // エディタのガターの変更マーカー（T50）。受け手はエディタの画面（本文にフォーカスがあるとき）。キー等価は付けない
+        menu.addItem(title: ChangeMarkerPresentation.showChangeMenuTitle, action: #selector(DocumentViewController.showChangeForCurrentLine(_:)))
+        menu.addItem(.separator())
         // リモート操作とブランチ（T48）。受け手はワークスペースのウィンドウ。キー等価は付けない（Xcode の Integrate にもない）
         menu.addItem(title: SourceControlPresentation.fetch, action: #selector(WorkspaceWindowController.fetchFromRemote(_:)))
         menu.addItem(title: SourceControlPresentation.pull, action: #selector(WorkspaceWindowController.pullFromRemote(_:)))

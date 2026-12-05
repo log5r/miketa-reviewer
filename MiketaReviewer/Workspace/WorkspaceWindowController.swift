@@ -83,6 +83,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             commands: fileCommands
         )
         editorTabs.diffLineOperator = session.repository
+        editorTabs.changeMarkerBaseProvider = session.repository
         editorTabs.onHasTabsChange = { [weak editorArea, weak editorTabs] hasTabs in
             editorArea?.contentViewController = hasTabs ? editorTabs : nil
         }

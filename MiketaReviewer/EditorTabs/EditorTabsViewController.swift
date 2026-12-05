@@ -26,6 +26,8 @@ final class EditorTabsViewController: NSViewController {
     var onRecreateRequest: (@MainActor (OpenDocument) -> Void)?
     /// 差分のタブの選んだ変更の操作の受け手（T46。ウィンドウのコントローラがリポジトリのモデルを渡す）。nil なら操作を出さない
     var diffLineOperator: (any DiffLineOperating)?
+    /// エディタのガターの変更マーカーの相手の口（T50。`RepositoryModel`）。nil なら印を出さない
+    var changeMarkerBaseProvider: (any ChangeMarkerBaseProviding)?
     /// 差分のタブの破棄の確認と知らせ（テストで差し替える）
     var diffPrompter: any ChangesPrompting = ChangesAlert()
 
@@ -210,7 +212,8 @@ final class EditorTabsViewController: NSViewController {
             settings: settings,
             locator: locator,
             commands: commands,
-            iconProvider: iconProvider
+            iconProvider: iconProvider,
+            changeMarkerBaseProvider: changeMarkerBaseProvider
         )
         // バナーの操作のうち、ウィンドウの流れ（確認、シート）を通すもの（設計書 2.2）
         controller.onCloseRequest = { [weak self] document in self?.onCloseRequest?(document) }
