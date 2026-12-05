@@ -16,6 +16,10 @@ final class ExternalChangesUITests: XCTestCase {
     private static let conflictBannerIdentifier = "disk-conflict-banner"
     /// アプリの `EditorBannerKind.missingOnDisk.accessibilityIdentifier`
     private static let missingBannerIdentifier = "missing-file-banner"
+    /// アプリの `EditorTabBarView.diskComparisonTabAccessibilityIdentifierPrefix`
+    private static let diskComparisonTabPrefix = "editor-disk-comparison-tab:"
+    /// アプリの `DiffViewController.tableAccessibilityIdentifier`
+    private static let diffTableIdentifier = "diff-table"
     /// 監視の変化が届くまでの待ち（FSEvents の遅れとまとめの間隔を含む）
     private static let watchTimeout: TimeInterval = 10
 
@@ -123,6 +127,36 @@ final class ExternalChangesUITests: XCTestCase {
         XCTAssertTrue(conflict.buttons["Keep My Changes"].exists)
         XCTAssertTrue(conflict.buttons["Load Disk Version"].exists)
         XCTAssertTrue(waitForValue(of: editor, toBe: "alpha!"))
+        XCTAssertEqual(try String(contentsOf: fileURL("a.txt", in: launch), encoding: .utf8), "beta")
+    }
+
+    /// 衝突のバナーの「比較する」で、ディスクの内容とエディタの内容の差分が、ディスクとの比較のタブで開く（ED-04、DF-19。T51）。
+    /// 比べるだけで、衝突は解かず、ディスクも書き換えない
+    @MainActor
+    func testCompareFromTheConflictBannerOpensTheDiff() throws {
+        let launch = try UITestLaunch(for: self)
+        try Data("alpha".utf8).write(to: fileURL("a.txt", in: launch))
+        let app = makeApplication(launch)
+        let window = launchWindow(app)
+        let editor = openInTab("a.txt", expecting: "alpha", in: window)
+        append("!", to: editor, expecting: "alpha!", in: app)
+        try Data("beta".utf8).write(to: fileURL("a.txt", in: launch))
+        let conflict = banner(Self.conflictBannerIdentifier, in: window)
+        XCTAssertTrue(conflict.waitForExistence(timeout: Self.watchTimeout))
+
+        conflict.buttons["Compare"].click()
+
+        let comparisonTab = window.descendant(identifiedBy: Self.tabBarIdentifier)
+            .descendant(identifiedBy: Self.diskComparisonTabPrefix + "a.txt")
+        XCTAssertTrue(comparisonTab.waitForExistence(timeout: 5))
+        XCTAssertEqual(comparisonTab.label, "a.txt, Disk Comparison")
+        let table = window.tables.element(identifiedBy: Self.diffTableIdentifier)
+        XCTAssertTrue(table.waitForExistence(timeout: 10))
+        // 旧側（ディスク）と新側（エディタ）の行が両方出る
+        for text in ["beta", "alpha!"] {
+            let row = table.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "\(text) の行が出ない")
+        }
         XCTAssertEqual(try String(contentsOf: fileURL("a.txt", in: launch), encoding: .utf8), "beta")
     }
 

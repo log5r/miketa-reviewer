@@ -95,11 +95,15 @@ struct TextReplacement: Sendable, Equatable {
 
 extension OpenDocuments: WorkspaceChangeReceiving {
     /// 作業ツリーの変化のうち、開いている文書のパスにかかるものについて、ディスクとの照合を予約する（設計 2.5）。
-    /// `.repository` は受けない
+    /// ディスクとの比較のタブ（T51）は計算し直す。`.repository` は受けない
     public func workspaceDidChange(_ change: WorkspaceChange) {
         guard case .workTree(let changes) = change else { return }
-        for document in documents where document.kind == .file && changes.scope(affecting: document.path) != nil {
-            requestDiskCheck(document)
+        for document in documents where changes.scope(affecting: document.path) != nil {
+            switch document.kind {
+            case .file: requestDiskCheck(document)
+            case .diskComparison: refreshDiskComparison(at: document.path)
+            case .diff: break
+            }
         }
     }
 
@@ -248,6 +252,8 @@ extension OpenDocuments: WorkspaceChangeReceiving {
             apply(.decoded(prepared.decoded, fingerprint), to: document)
         }
         setDiskStatus(.present, of: document)
+        // 本文が変わったので、ディスクとの比較のタブ（T51）を計算し直す
+        refreshDiskComparison(at: path)
         return .done
     }
 
@@ -264,6 +270,7 @@ extension OpenDocuments: WorkspaceChangeReceiving {
         guard !document.isSaving, document.path == path, ContentToken(document.content) == token else { return false }
         apply(.decoded(prepared.decoded, fingerprint), to: document)
         setDiskStatus(.present, of: document)
+        refreshDiskComparison(at: path)
         return true
     }
 

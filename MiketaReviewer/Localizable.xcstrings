@@ -56,6 +56,17 @@
         }
       }
     },
+    "%@, Disk Comparison" : {
+      "comment" : "Accessibility label of a tab comparing the editor's unsaved contents with the file on disk. The argument is the file name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@、ディスクとの比較"
+          }
+        }
+      }
+    },
     "%@, Edited, Not on Disk" : {
       "comment" : "Accessibility label of an editor tab with unsaved changes whose file is no longer on disk. The argument is the file name",
       "localizations" : {
@@ -569,6 +580,17 @@
         }
       }
     },
+    "Compare" : {
+      "comment" : "Banner button that opens a diff of the editor's unsaved contents against the file on disk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "比較する"
+          }
+        }
+      }
+    },
     "Comparison" : {
       "comment" : "Accessibility label of the pop-up button that chooses what a diff tab compares",
       "localizations" : {
@@ -730,6 +752,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」の選択した変更を破棄しますか？"
+          }
+        }
+      }
+    },
+    "Editor vs. Disk" : {
+      "comment" : "Heading in a diff tab that compares the editor's unsaved contents with the file on disk",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エディタ対ディスク"
           }
         }
       }
@@ -2045,6 +2078,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このファイル名は、行ごとの操作で Git に渡せません。「変更」ナビゲータで、ファイル全体をステージ、アンステージ、または破棄してください。"
+          }
+        }
+      }
+    },
+    "The file on disk or the editor’s contents couldn’t be read." : {
+      "comment" : "Message shown in a tab comparing the editor's unsaved contents with the file on disk, when either side can't be read",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスク上のファイルかエディタの内容を読めませんでした。"
           }
         }
       }
