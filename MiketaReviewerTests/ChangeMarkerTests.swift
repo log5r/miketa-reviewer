@@ -469,7 +469,9 @@ final class DocumentChangeMarkerTests {
         let controller = try fixture.controller(for: document)
         let markers = try #require(controller.changeMarkerController)
         let editor = try #require(controller.editor)
-        await waitForCondition { !editor.gutter.changeMarkers.isEmpty }
+        // 相手を読み始めるまで待ち、読み込みと比較（メインアクターの外）は終わるまで待つ（時間の上限で切らない。CI は遅い）
+        await waitForCondition { provider.readCount > 0 }
+        await markers.waitUntilIdle()
         #expect(editor.gutter.changeMarkers == [ChangeMarker(kind: .modified, lines: 1..<2, change: 0)])
         #expect(provider.requestedPaths.last == WorkspacePath("a.txt"))
         #expect(editor.textView.accessibilityCustomRotors().map(\.label) == [ChangeMarkerPresentation.rotorLabel])
