@@ -108,5 +108,12 @@ struct FileLocationTests {
         #expect(link("file:///Users/me/project/a.swift") == FileLocation(path: path("a.swift")))
         #expect(link("https://example.com/a.swift") == nil)
         #expect(link("/etc/hosts") == nil)
+        // ルートのファイルと行（Foundation は `main.swift` をスキームとみなす）
+        #expect(link("main.swift:12") == FileLocation(path: path("main.swift"), line: 12))
+        #expect(link("main.swift:12:3") == FileLocation(path: path("main.swift"), line: 12, column: 3))
+        #expect(link("main.swift:12-20") == FileLocation(path: path("main.swift"), line: 12))
+        #expect(link("tel:5551234") == nil)
+        #expect(link("mailto:me@example.com") == nil)
+        #expect(link("main.swift:abc") == nil)
     }
 }

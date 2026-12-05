@@ -84,7 +84,9 @@ public struct FileLocationResolver: Sendable {
     /// ファイルの URL と、スキームのない相対・絶対パスを受ける。パスの末尾の `:12`、`:12:3` と、断片の `L12`、`L12C3`、
     /// `L12-L20` を行と桁にする。ほかのスキーム（`https` など）とワークスペースの外は nil
     public func location(fromLink url: URL) -> FileLocation? {
-        guard url.scheme == nil || url.scheme == "file" else { return nil }
+        if let scheme = url.scheme, scheme != "file" {
+            return location(fromSchemeLikePath: url.absoluteString, scheme: scheme)
+        }
         var path = url.path(percentEncoded: false)
         var line: Int?
         var column: Int?
@@ -97,6 +99,17 @@ public struct FileLocationResolver: Sendable {
             path = String(path[pathRange])
         }
         return location(path: path, line: line, column: column)
+    }
+
+    /// `[a](main.swift:12)` の行き先は、Foundation が `main.swift` をスキームとみなす。スキームが拡張子を持つ名前で、
+    /// その後が行番号（と桁、行の範囲）だけなら、ルートのファイルと行として読む。ほかのスキーム（`https`、`tel` など）は nil
+    private func location(fromSchemeLikePath string: String, scheme: String) -> FileLocation? {
+        guard scheme.contains("."), !scheme.hasPrefix("."), !scheme.hasSuffix("."),
+              let match = Self.trailingPosition.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)),
+              let pathRange = Range(match.range(at: 1), in: string), string[pathRange] == scheme else { return nil }
+        return location(
+            path: scheme, line: Self.integer(in: string, match.range(at: 2)), column: Self.integer(in: string, match.range(at: 3))
+        )
     }
 
     // MARK: - 本文

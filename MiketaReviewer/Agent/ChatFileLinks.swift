@@ -44,7 +44,7 @@ nonisolated struct ChatFileLinks: Sendable {
 
     /// 本文の参照をリンクにする。
     ///
-    /// - Markdown のリンクのうち、行き先がファイル（スキームなし、`file`）のものは、ワークスペースのあるファイルなら
+    /// - Markdown のリンクのうち、行き先がファイル（スキームなし、`file`、`main.swift:12` のようなルートのファイルと行）のものは、ワークスペースのあるファイルなら
     ///   参照のリンクに直し、そうでなければリンクを外す。ほかのスキーム（`https` など）はそのままにする
     /// - リンクでない部分の `path:line` などを探してリンクにする。`excluding`（コードブロック）の中は探さない
     func apply(to text: NSMutableAttributedString, excluding excluded: [NSRange] = []) {
@@ -53,11 +53,13 @@ nonisolated struct ChatFileLinks: Sendable {
         text.enumerateAttribute(.link, in: whole) { value, range, _ in
             guard let value else { return }
             let url: URL? = (value as? URL) ?? (value as? String).flatMap { URL(string: $0) }
-            guard let url, url.scheme == nil || url.scheme == "file" else {
+            // `main.swift:12` は `main.swift` がスキームに見えるが、リゾルバがファイルと行として読む
+            let reference = url.flatMap(resolver.location(fromLink:))
+            guard let url, url.scheme == nil || url.scheme == "file" || reference != nil else {
                 linked.append(range)
                 return
             }
-            if let reference = resolver.location(fromLink: url), let link = linkURL(for: reference) {
+            if let reference, let link = linkURL(for: reference) {
                 text.addAttribute(.link, value: link, range: range)
                 linked.append(range)
             } else {

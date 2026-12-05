@@ -173,6 +173,14 @@ struct ChatToolPresentationTests {
         let text = ChatMarkdown.render(markdown, links: Self.links).text
         #expect(Self.linkedRuns(text) == ["guide": FileLocation(path: Self.path("docs/guide.md"), line: 3)])
         #expect(Self.links(in: text) == ["guide", "site"])
+
+        // ルートのファイルと行（`main.swift` がスキームに見える）も参照にする
+        let root = ChatMarkdown.render("[entry](README.md:12), [col](README.md:2:5), [none](gone.swift:1)", links: Self.links).text
+        #expect(Self.linkedRuns(root) == [
+            "entry": FileLocation(path: Self.path("README.md"), line: 12),
+            "col": FileLocation(path: Self.path("README.md"), line: 2, column: 5),
+        ])
+        #expect(Self.links(in: root) == ["entry", "col"])
     }
 
     /// ツール呼び出しの要約のパスは、場所へのリンクにする。ワークスペースの外はリンクにしない
