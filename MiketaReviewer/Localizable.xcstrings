@@ -382,6 +382,17 @@
         }
       }
     },
+    "Accept Edits" : {
+      "comment" : "Agent permission mode that allows file edits without asking",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集を自動で許可"
+          }
+        }
+      }
+    },
     "Add Selection to Agent" : {
       "comment" : "Agent menu item that attaches the selected lines of the editor or the diff to the message field",
       "localizations" : {
@@ -470,6 +481,39 @@
         }
       }
     },
+    "Allow Once" : {
+      "comment" : "Button and Agent menu item that allows the agent's pending permission request this time only",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今回だけ許可"
+          }
+        }
+      }
+    },
+    "Allowed for this session" : {
+      "comment" : "State of a permission request in the agent conversation that was always allowed",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションの間は許可しました"
+          }
+        }
+      }
+    },
+    "Allowed once" : {
+      "comment" : "State of a permission request in the agent conversation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今回だけ許可しました"
+          }
+        }
+      }
+    },
     "Also used as the number of spaces the Tab key inserts in files whose indentation can’t be detected." : {
       "comment" : "Explanation below the tab width field in Settings",
       "localizations" : {
@@ -477,6 +521,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "インデントを判定できないファイルで、Tab キーが入れるスペースの数にもなります。"
+          }
+        }
+      }
+    },
+    "Always Allow" : {
+      "comment" : "Button and Agent menu item that allows the agent's pending permission request and similar ones for the rest of the session",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常に許可"
           }
         }
       }
@@ -525,6 +580,28 @@
         }
       }
     },
+    "Ask for Permission" : {
+      "comment" : "Agent permission mode that asks before each tool that needs permission (Claude Code's default)",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "権限を確認"
+          }
+        }
+      }
+    },
+    "Auto" : {
+      "comment" : "Agent permission mode that decides permissions automatically without asking",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動"
+          }
+        }
+      }
+    },
     "Autosave:" : {
       "comment" : "Label of the autosave option in Settings",
       "localizations" : {
@@ -543,6 +620,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "バイナリファイル"
+          }
+        }
+      }
+    },
+    "Bypass Permissions" : {
+      "comment" : "Agent permission mode that skips all permission checks",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "権限の確認を省略"
           }
         }
       }
@@ -987,6 +1075,28 @@
         }
       }
     },
+    "Couldn't change the model." : {
+      "comment" : "Shown in the agent panel when switching the model fails",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルを変えられませんでした。"
+          }
+        }
+      }
+    },
+    "Couldn't change the permission mode." : {
+      "comment" : "Shown in the agent panel when switching the permission mode fails",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "権限モードを変えられませんでした。"
+          }
+        }
+      }
+    },
     "Couldn't send the message." : {
       "comment" : "Shown in the agent panel when a message fails to send",
       "localizations" : {
@@ -994,6 +1104,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "メッセージを送信できませんでした。"
+          }
+        }
+      }
+    },
+    "Couldn't send your answer to the agent." : {
+      "comment" : "Shown in the agent panel when the answer to a permission request fails to send",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントに応答を送れませんでした。"
           }
         }
       }
@@ -1031,6 +1152,17 @@
         }
       }
     },
+    "Default" : {
+      "comment" : "Item of the agent's permission mode, model, or reasoning effort pop-up button when the current value is the CLI's default and unknown",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "既定"
+          }
+        }
+      }
+    },
     "Default layout:" : {
       "comment" : "Label of the default diff layout pop-up button in Settings",
       "localizations" : {
@@ -1049,6 +1181,61 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ を削除"
+          }
+        }
+      }
+    },
+    "Denied" : {
+      "comment" : "State of a permission request in the agent conversation",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拒否しました"
+          }
+        }
+      }
+    },
+    "Denied: %@" : {
+      "comment" : "State of a denied permission request in the agent conversation. The argument is the reason the user gave",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拒否しました: %@"
+          }
+        }
+      }
+    },
+    "Deny" : {
+      "comment" : "Default button of the alert that denies the agent's permission request",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拒否"
+          }
+        }
+      }
+    },
+    "Deny this request?" : {
+      "comment" : "Title of the alert that denies the agent's permission request",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この要求を拒否しますか？"
+          }
+        }
+      }
+    },
+    "Deny…" : {
+      "comment" : "Button and Agent menu item that denies the agent's pending permission request. Opens an alert to give a reason",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拒否…"
           }
         }
       }
@@ -1115,6 +1302,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更内容の破棄:"
+          }
+        }
+      }
+    },
+    "Don't Ask" : {
+      "comment" : "Agent permission mode that denies anything not allowed beforehand instead of asking",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認しない"
           }
         }
       }
@@ -1581,6 +1779,17 @@
         }
       }
     },
+    "In this mode, the agent edits files and runs commands without asking you first. Use it only in a folder you trust and whose changes you can undo." : {
+      "comment" : "Message of the warning before switching to an agent permission mode that skips permission prompts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このモードでは、エージェントは確認せずにファイルを編集し、コマンドを実行します。信頼していて、変更を元に戻せるフォルダでだけ使ってください。"
+          }
+        }
+      }
+    },
     "Index vs. HEAD" : {
       "comment" : "Comparison in a diff tab: the staged version compared with the last commit",
       "localizations" : {
@@ -1856,6 +2065,17 @@
         }
       }
     },
+    "Model" : {
+      "comment" : "Accessibility label of the pop-up button that chooses the agent's model",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデル"
+          }
+        }
+      }
+    },
     "Moved %@" : {
       "comment" : "A tool call in the agent conversation. The argument is a file path",
       "localizations" : {
@@ -1929,6 +2149,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "進行中の Git の操作はありません。"
+          }
+        }
+      }
+    },
+    "No longer needed" : {
+      "comment" : "State of a permission request in the agent conversation that the agent withdrew",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取り下げられました"
           }
         }
       }
@@ -2038,6 +2269,17 @@
         }
       }
     },
+    "Permission Mode" : {
+      "comment" : "Accessibility label of the pop-up button that chooses the agent's permission mode",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "権限モード"
+          }
+        }
+      }
+    },
     "Permission requested: %@" : {
       "comment" : "A permission request in the agent conversation. The argument is a short description of the tool call",
       "localizations" : {
@@ -2056,6 +2298,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "計画"
+          }
+        }
+      }
+    },
+    "Plan Mode" : {
+      "comment" : "Agent permission mode that only plans and doesn't change files",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "計画モード"
           }
         }
       }
@@ -2144,6 +2397,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ を読み取り"
+          }
+        }
+      }
+    },
+    "Reason (optional)" : {
+      "comment" : "Placeholder of the text field for the reason in the alert that denies the agent's permission request",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "理由（省略可）"
+          }
+        }
+      }
+    },
+    "Reasoning Effort" : {
+      "comment" : "Accessibility label of the pop-up button that chooses how much the agent's model reasons",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推論の強さ"
           }
         }
       }
@@ -2709,6 +2984,28 @@
         }
       }
     },
+    "Switch" : {
+      "comment" : "Button of the warning that switches to an agent permission mode that skips permission prompts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切り替える"
+          }
+        }
+      }
+    },
+    "Switch to “%@”?" : {
+      "comment" : "Title of the warning before switching to an agent permission mode that skips permission prompts. The argument is the mode name",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」に切り替えますか？"
+          }
+        }
+      }
+    },
     "Symbolic links can only be staged, unstaged, or discarded as a whole." : {
       "comment" : "Alert detail when selected lines can't be staged because the item is a symbolic link",
       "localizations" : {
@@ -3035,6 +3332,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更の前後に出す、変更のない行の数です。"
+          }
+        }
+      }
+    },
+    "The permission mode can't be changed now." : {
+      "comment" : "Tooltip of the disabled permission mode pop-up button in the agent panel",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今は権限モードを変えられません。"
+          }
+        }
+      }
+    },
+    "The reasoning effort can't be changed during this session." : {
+      "comment" : "Tooltip of the disabled reasoning effort pop-up button in the agent panel",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションの途中では推論の強さを変えられません。"
           }
         }
       }
@@ -3486,6 +3805,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ブランチにいないため、プッシュするものがありません。コミットはしていません。"
+          }
+        }
+      }
+    },
+    "You can tell the agent why. It reads your reason and continues the turn." : {
+      "comment" : "Message of the alert that denies the agent's permission request",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "理由をエージェントに伝えられます。エージェントは理由を読んでターンを続けます。"
           }
         }
       }

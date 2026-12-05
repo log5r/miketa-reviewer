@@ -35,7 +35,12 @@ final class AgentAreaTests {
             continuation.yield(AgentEvent(kind, raw: raw.map { RawMessage(Data($0.utf8)) }))
         }
 
-        var capabilities: AgentCapabilities { get async { AgentCapabilities() } }
+        /// 能力。モードとモデルの切り替えはここを変える
+        let currentCapabilities = Mutex(AgentCapabilities(
+            modes: [AgentMode(id: "default"), AgentMode(id: "plan")], currentMode: "default", canSwitchMode: true,
+            models: [AgentModel(id: "sonnet"), AgentModel(id: "opus", efforts: ["low", "high"])], currentModel: "sonnet", canSwitchModel: true
+        ))
+        var capabilities: AgentCapabilities { get async { currentCapabilities.withLock { $0 } } }
 
         func prompt(_ content: [PromptContent]) async throws -> TurnID {
             let turn = state.withLock { state in
@@ -48,13 +53,25 @@ final class AgentAreaTests {
             return turn
         }
 
+        /// Claude Code のセッションと同じく、応答を送る前に取り消し（`permissionRequestResolved`）を出し、
+        /// 出来事の列が先に進む間を置く
         func respond(to request: PermissionRequestID, with decision: PermissionDecision) async throws {
             state.withLock { $0.responses.append(decision) }
+            emit(.permissionRequestResolved(request))
+            for _ in 0..<20 { await Task.yield() }
         }
 
         func interrupt() async throws {}
-        func setMode(_ mode: AgentModeID) async throws {}
-        func setModel(_ model: AgentModelID, effort: ReasoningEffort?) async throws {}
+        func setMode(_ mode: AgentModeID) async throws {
+            currentCapabilities.withLock { $0.currentMode = mode }
+        }
+
+        func setModel(_ model: AgentModelID, effort: ReasoningEffort?) async throws {
+            currentCapabilities.withLock {
+                $0.currentModel = model
+                $0.currentEffort = effort
+            }
+        }
 
         func close() async {
             let first = state.withLock { state in
@@ -306,6 +323,29 @@ final class AgentAreaTests {
     }
 
     /// 権限要求を通知し、応答を記録する
+    /// 始めると能力を読み、切り替えと `capabilitiesChanged` で変わる。閉じると nil にする（AG-08、AG-09。T67）
+    @Test func capabilitiesFollowTheSession() async throws {
+        let area = makeArea()
+        #expect(area.capabilities == nil)
+        try await area.startNewSession(provider: .claudeCode)
+        await settle { area.capabilities != nil }
+        #expect(area.capabilities?.currentMode == "default")
+
+        try await area.setMode("plan")
+        #expect(area.capabilities?.currentMode == "plan")
+        try await area.setModel("opus", effort: "high")
+        #expect(area.capabilities?.currentModel == "opus")
+        #expect(area.capabilities?.currentEffort == "high")
+
+        let session = try #require(provider.lastSession)
+        session.emit(.capabilitiesChanged(AgentCapabilities(currentMode: "acceptEdits")))
+        await settle { area.capabilities?.currentMode == "acceptEdits" }
+
+        await area.close()
+        #expect(area.capabilities == nil)
+        await #expect(throws: AgentAreaError.self) { try await area.setMode("default") }
+    }
+
     @Test func permissionRequestsAreNotifiedAndDecisionsRecorded() async throws {
         let area = makeArea()
         try await area.startNewSession(provider: .claudeCode)
@@ -321,6 +361,15 @@ final class AgentAreaTests {
 
         #expect(session.responses == [.allowOnce])
         #expect(area.conversation.items.last?.content == .permissionRequest(request, .decided(.allowOnce)))
+
+        // CLI の側で取り下げた要求は「取り下げ」にする
+        let withdrawn = PermissionRequest(
+            id: "request-2", toolCall: ToolCall(id: "tool-2", name: "Bash", kind: .execute, title: "rm"), options: [.allowOnce]
+        )
+        session.emit(.permissionRequest(withdrawn))
+        session.emit(.permissionRequestResolved("request-2"))
+        await settle { area.conversation.items.last?.content == .permissionRequest(withdrawn, .resolved) }
+        #expect(area.conversation.items[area.conversation.items.count - 2].content == .permissionRequest(request, .decided(.allowOnce)))
         await area.close()
         let entries = await store.loadTranscript(Self.reference).records.map(\.entry)
         #expect(entries.contains(.permissionDecision("request-1", .allowOnce)))

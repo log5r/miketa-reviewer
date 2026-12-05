@@ -57,6 +57,25 @@ struct MainMenuBuilderTests {
         #expect(add.target == nil)
     }
 
+    /// エージェント > 今回だけ許可（⌃⌘Y）、常に許可（⌃⌥⌘Y）、拒否…（⌃⌘⌫）（T67）。停止の後に区切りでまとめる
+    @Test func agentMenuAnswersPermissionRequests() throws {
+        let menu = try submenu(at: 5)
+        let expected: [(Selector, String, String, NSEvent.ModifierFlags)] = [
+            (#selector(WorkspaceWindowController.allowAgentPermissionOnce(_:)), AgentStrings.allowOnce, "y", [.command, .control]),
+            (#selector(WorkspaceWindowController.allowAgentPermissionAlways(_:)), AgentStrings.allowAlways, "y", [.command, .control, .option]),
+            (#selector(WorkspaceWindowController.denyAgentPermission(_:)), AgentStrings.deny, "\u{8}", [.command, .control]),
+        ]
+        for (action, title, key, modifiers) in expected {
+            let item = try #require(item(in: menu, action: action))
+            #expect(item.title == title)
+            #expect(item.keyEquivalent == key)
+            #expect(item.keyEquivalentModifierMask == modifiers)
+            #expect(item.target == nil)
+        }
+        let groups = menu.items.split(whereSeparator: \.isSeparatorItem).map { $0.compactMap(\.action) }
+        #expect(groups[1] == expected.map(\.0))
+    }
+
     /// ソース管理 > コミット…（T47。計画 2 の G21）。入力欄へ移るだけなので、キー等価を付けない（コミットは入力欄の ⌘↩）
     @Test func sourceControlMenuStartsWithCommit() throws {
         let menu = try submenu(at: 4)

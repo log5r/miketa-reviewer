@@ -46,6 +46,20 @@ final class AgentPanelUITests: XCTestCase {
     ]
     """
 
+    /// 権限要求を出し、応答を受けたら応答を続ける筋書き（T67）
+    private static let permissionScenario = """
+    [
+      {"expect": "control_request:initialize"},
+      {"send": {"type": "control_response", "response": {"subtype": "success", "request_id": "$request_id", "response": {}}}},
+      {"send": {"type": "system", "subtype": "init", "session_id": "fake-session", "permissionMode": "default", "slash_commands": []}},
+      {"expect": "user"},
+      {"send": {"type": "control_request", "request_id": "perm-1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "swift test", "description": "Run the tests"}, "tool_use_id": "toolu_1"}}},
+      {"expect": "control_response"},
+      {"send": {"type": "stream_event", "api_message_id": "msg_1", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done with the tests."}}}},
+      {"send": {"type": "result", "subtype": "success", "is_error": false, "result": "Done with the tests.", "session_id": "fake-session"}}
+    ]
+    """
+
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
@@ -190,6 +204,82 @@ final class AgentPanelUITests: XCTestCase {
         XCTAssertTrue(launch.receivedAgentLines.contains {
             ($0["request"] as? [String: Any])?["subtype"] as? String == "interrupt"
         })
+    }
+
+    /// 権限要求の行の「今回だけ許可」を押すと、CLI に許可が届き、ターンが続く（T67。AG-06）
+    @MainActor
+    func testAllowingAPermissionRequestContinuesTheTurn() throws {
+        let launch = try UITestLaunch(for: self)
+        launch.agentScenario = Self.permissionScenario
+        let (app, window) = try startAndSend("Run the tests", launch: launch)
+        let allow = window.buttons.element(identifiedBy: "agent-permission-allow-once")
+        XCTAssertTrue(allow.waitForExistence(timeout: 10))
+        XCTAssertTrue(window.textViews.element(identifiedBy: "agent-row-permission").exists)
+        allow.click()
+
+        let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        XCTAssertEqual(reply.value as? String, "Done with the tests.")
+        XCTAssertFalse(allow.exists)
+        XCTAssertEqual(try permissionAnswer(in: launch)?["behavior"] as? String, "allow")
+        XCTAssertTrue(app.state == .runningForeground)
+    }
+
+    /// 「拒否…」で理由を書いて拒否すると、その理由が CLI に届く（T67。AG-06）
+    @MainActor
+    func testDenyingWithAReasonSendsTheReason() throws {
+        let launch = try UITestLaunch(for: self)
+        launch.agentScenario = Self.permissionScenario
+        let (app, window) = try startAndSend("Run the tests", launch: launch)
+        let deny = window.buttons.element(identifiedBy: "agent-permission-deny")
+        XCTAssertTrue(deny.waitForExistence(timeout: 10))
+        deny.click()
+
+        let sheet = window.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        let field = sheet.textFields.element(identifiedBy: "agent-deny-reason-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Run only the fast tests")
+        sheet.buttons["Deny"].click()
+
+        let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        let answer = try XCTUnwrap(try permissionAnswer(in: launch))
+        XCTAssertEqual(answer["behavior"] as? String, "deny")
+        XCTAssertEqual(answer["message"] as? String, "Run only the fast tests")
+        XCTAssertTrue(app.state == .runningForeground)
+    }
+
+    /// 新しいセッションを始めて本文を送る
+    @MainActor
+    private func startAndSend(_ text: String, launch: UITestLaunch) throws -> (XCUIApplication, XCUIElement) {
+        let app = launch.makeApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)"]
+        app.launch()
+        let window = UITestLaunch.workspaceWindows(of: app).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        app.menuBars.menuBarItems["Agent"].click()
+        app.menuItems["New Session"].click()
+        let field = window.textViews.element(identifiedBy: Self.messageFieldIdentifier)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let send = window.buttons.element(identifiedBy: Self.sendButtonIdentifier)
+        XCTAssertTrue(send.waitForEnabled(timeout: 10))
+        field.click()
+        field.typeText(text)
+        send.click()
+        return (app, window)
+    }
+
+    /// 偽の CLI が受け取った権限要求への応答（`control_response` の `response.response`）
+    @MainActor
+    private func permissionAnswer(in launch: UITestLaunch) throws -> [String: Any]? {
+        for line in launch.receivedAgentLines where line["type"] as? String == "control_response" {
+            let response = line["response"] as? [String: Any]
+            if response?["request_id"] as? String == "perm-1" {
+                return response?["response"] as? [String: Any]
+            }
+        }
+        return nil
     }
 }
 

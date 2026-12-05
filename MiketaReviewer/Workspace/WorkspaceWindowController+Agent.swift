@@ -109,6 +109,26 @@ extension WorkspaceWindowController {
         agentPanel.stopTurn(sender)
     }
 
+    // MARK: - 権限要求（AG-06。T67）
+
+    /// エージェント > 今回だけ許可（⌃⌘Y）。応答を待っている最初の権限要求に応える
+    @objc func allowAgentPermissionOnce(_ sender: Any?) {
+        showAgentPanel()
+        agentPanel.respondToPendingPermission(.allowOnce)
+    }
+
+    /// エージェント > 常に許可（⌃⌥⌘Y）。範囲はセッションの間（M9）
+    @objc func allowAgentPermissionAlways(_ sender: Any?) {
+        showAgentPanel()
+        agentPanel.respondToPendingPermission(.allowAlways)
+    }
+
+    /// エージェント > 拒否…（⌃⌘⌫）。理由を尋ねてから応える
+    @objc func denyAgentPermission(_ sender: Any?) {
+        showAgentPanel()
+        agentPanel.respondToPendingPermission(.deny)
+    }
+
     // MARK: - 参照の添付（AG-05、FT-07、DF-16。T66）
 
     /// 入力欄に参照を入れられるか（信頼済みで、エージェントがある）

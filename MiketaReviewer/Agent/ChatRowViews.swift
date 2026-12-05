@@ -12,6 +12,9 @@ enum ChatRowLayout {
     static let bubbleCornerRadius: CGFloat = 8
     /// 折りたためる行の、開閉の三角の幅（本文はその右から）
     static let disclosureWidth: CGFloat = 16
+    /// 権限要求のボタンの列の高さと、本文との間（T67）
+    static let choiceRowHeight: CGFloat = 24
+    static let choiceRowSpacing: CGFloat = 6
 
     /// 本文の左の余白（行の左右の余白の内側）
     static func textLeading(_ content: ChatRowContent) -> CGFloat {
@@ -27,7 +30,8 @@ enum ChatRowLayout {
     /// 行の高さ
     static func height(of content: ChatRowContent, rowWidth: CGFloat) -> CGFloat {
         let padding = content.style == .user ? bubblePadding * 2 : 0
-        return ceil(textHeight(content.text, width: textWidth(rowWidth: rowWidth, content: content))) + padding + verticalInset * 2
+        let choices = content.permissionChoices.isEmpty ? 0 : choiceRowSpacing + choiceRowHeight
+        return ceil(textHeight(content.text, width: textWidth(rowWidth: rowWidth, content: content))) + padding + choices + verticalInset * 2
     }
 
     private static let storage = NSTextStorage()
@@ -93,6 +97,16 @@ final class ChatRowCellView: NSTableCellView {
         case .agent: "agent-row-agent"
         case .secondary: "agent-row-secondary"
         case .notice: "agent-row-notice"
+        case .permission: "agent-row-permission"
+        }
+    }
+
+    /// 権限要求のボタンの識別子（UI テスト。NFR-09）
+    static func choiceAccessibilityIdentifier(_ choice: PermissionChoice) -> String {
+        switch choice {
+        case .allowOnce: "agent-permission-allow-once"
+        case .allowAlways: "agent-permission-allow-always"
+        case .deny: "agent-permission-deny"
         }
     }
 
@@ -105,6 +119,10 @@ final class ChatRowCellView: NSTableCellView {
     private(set) var content = ChatRowContent(style: .agent, text: NSAttributedString())
     var style: ChatRowContent.Style { content.style }
     var onToggleDisclosure: (@MainActor () -> Void)?
+    /// 権限要求のボタンを押したときに呼ぶ（T67）
+    var onPermissionChoice: (@MainActor (PermissionChoice) -> Void)?
+    /// 権限要求のボタンの列（標準のプッシュボタン）
+    let choiceStack = NSStackView()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -117,9 +135,13 @@ final class ChatRowCellView: NSTableCellView {
         disclosureButton.target = self
         disclosureButton.action = #selector(toggleDisclosure(_:))
         disclosureButton.setAccessibilityIdentifier(Self.disclosureAccessibilityIdentifier)
+        choiceStack.orientation = .horizontal
+        choiceStack.spacing = 8
+        choiceStack.alignment = .centerY
         addSubview(bubble)
         addSubview(disclosureButton)
         addSubview(bodyView)
+        addSubview(choiceStack)
     }
 
     @available(*, unavailable)
@@ -134,6 +156,7 @@ final class ChatRowCellView: NSTableCellView {
         disclosureButton.state = content.disclosure == .expanded ? .on : .off
         disclosureButton.setAccessibilityLabel(content.disclosure == .expanded ? AgentStrings.hideDetails : AgentStrings.showDetails)
         bodyView.setText(content.text)
+        updateChoiceButtons(content.permissionChoices)
         bodyView.setAccessibilityIdentifier(Self.accessibilityIdentifier(content.style))
         if content.style == .user {
             bodyView.setAccessibilityLabel(AgentStrings.you)
@@ -145,6 +168,37 @@ final class ChatRowCellView: NSTableCellView {
 
     @objc private func toggleDisclosure(_ sender: Any?) {
         onToggleDisclosure?()
+    }
+
+    /// 権限要求のボタンを選択肢に合わせる。同じ選択肢なら作り直さない
+    private func updateChoiceButtons(_ choices: [PermissionChoice]) {
+        choiceStack.isHidden = choices.isEmpty
+        let current = choiceStack.arrangedSubviews.compactMap { ($0 as? NSButton)?.tag }
+        guard current != choices.map(Self.tag) else { return }
+        choiceStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for choice in choices {
+            let button = NSButton(title: choice.title, target: self, action: #selector(choosePermission(_:)))
+            button.bezelStyle = .push
+            button.controlSize = .small
+            button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            button.tag = Self.tag(choice)
+            button.setAccessibilityIdentifier(Self.choiceAccessibilityIdentifier(choice))
+            choiceStack.addArrangedSubview(button)
+        }
+    }
+
+    private static func tag(_ choice: PermissionChoice) -> Int {
+        PermissionChoice.allCases.firstIndex(of: choice) ?? 0
+    }
+
+    @objc private func choosePermission(_ sender: NSButton) {
+        guard PermissionChoice.allCases.indices.contains(sender.tag) else { return }
+        onPermissionChoice?(PermissionChoice.allCases[sender.tag])
+    }
+
+    /// 権限要求のボタン（テスト用）
+    var choiceButtons: [NSButton] {
+        choiceStack.arrangedSubviews.compactMap { $0 as? NSButton }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -167,7 +221,16 @@ final class ChatRowCellView: NSTableCellView {
             bodyView.frame = outer.insetBy(dx: ChatRowLayout.bubblePadding, dy: ChatRowLayout.bubblePadding)
         } else {
             let leading = ChatRowLayout.textLeading(content)
-            bodyView.frame = NSRect(x: outer.minX + leading, y: outer.minY, width: max(outer.width - leading, 0), height: outer.height)
+            var text = NSRect(x: outer.minX + leading, y: outer.minY, width: max(outer.width - leading, 0), height: outer.height)
+            if !choiceStack.isHidden {
+                // ボタンの列は本文の下
+                let row = ChatRowLayout.choiceRowHeight + ChatRowLayout.choiceRowSpacing
+                text.size.height = max(outer.height - row, 0)
+                if !isFlipped { text.origin.y = outer.minY + row }
+                let y = isFlipped ? outer.maxY - ChatRowLayout.choiceRowHeight : outer.minY
+                choiceStack.frame = NSRect(x: text.minX, y: y, width: text.width, height: ChatRowLayout.choiceRowHeight)
+            }
+            bodyView.frame = text
         }
         if !disclosureButton.isHidden {
             // 三角は本文の 1 行目の中ほどに置く

@@ -24,7 +24,11 @@ enum AgentTestSupport {
             continuation.yield(AgentEvent(kind))
         }
 
-        var capabilities: AgentCapabilities { get async { AgentCapabilities() } }
+        /// 能力（T67）。モードとモデルの切り替えはここを変え、`setModel` の呼び出しを覚える
+        let currentCapabilities = Mutex(AgentCapabilities())
+        let responses = Mutex<[PermissionDecision]>([])
+        let modelChanges = Mutex<[(AgentModelID, ReasoningEffort?)]>([])
+        var capabilities: AgentCapabilities { get async { currentCapabilities.withLock { $0 } } }
 
         func prompt(_ content: [PromptContent]) async throws -> TurnID {
             let turn = state.withLock { state in
@@ -36,13 +40,25 @@ enum AgentTestSupport {
             return turn
         }
 
-        func respond(to request: PermissionRequestID, with decision: PermissionDecision) async throws {}
+        func respond(to request: PermissionRequestID, with decision: PermissionDecision) async throws {
+            responses.withLock { $0.append(decision) }
+            emit(.permissionRequestResolved(request))
+        }
         let interruptCount = Mutex(0)
         func interrupt() async throws {
             interruptCount.withLock { $0 += 1 }
         }
-        func setMode(_ mode: AgentModeID) async throws {}
-        func setModel(_ model: AgentModelID, effort: ReasoningEffort?) async throws {}
+        func setMode(_ mode: AgentModeID) async throws {
+            currentCapabilities.withLock { $0.currentMode = mode }
+        }
+
+        func setModel(_ model: AgentModelID, effort: ReasoningEffort?) async throws {
+            modelChanges.withLock { $0.append((model, effort)) }
+            currentCapabilities.withLock {
+                $0.currentModel = model
+                $0.currentEffort = effort
+            }
+        }
 
         func close() async {
             let first = state.withLock { state in
@@ -60,6 +76,8 @@ enum AgentTestSupport {
         let detection: Mutex<AgentDetection>
         let sessions = Mutex<[FakeSession]>([])
         let detectCount = Mutex(0)
+        /// 始めたセッションの能力（T67）
+        let sessionCapabilities = Mutex(AgentCapabilities())
         /// 探す前に呼ぶ（探している間の操作を試すために待たせる）
         let beforeDetect = Mutex<(@Sendable () async -> Void)?>(nil)
 
@@ -90,6 +108,8 @@ enum AgentTestSupport {
                 sessions.append(session)
                 return session
             }
+            let capabilities = sessionCapabilities.withLock { $0 }
+            session.currentCapabilities.withLock { $0 = capabilities }
             return session
         }
 

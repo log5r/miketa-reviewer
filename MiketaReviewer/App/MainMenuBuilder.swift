@@ -436,6 +436,20 @@ struct MainMenuBuilder {
         )
         menu.addItem(title: AgentStrings.stop, action: #selector(WorkspaceWindowController.stopAgentTurn(_:)), key: ".")
         menu.addItem(.separator())
+        // 権限要求への応答（T67）。応答を待っている最初の要求に応える。⌃⌘ にそろえ、Y（許可）と ⌫（拒否）
+        menu.addItem(
+            title: AgentStrings.allowOnce,
+            action: #selector(WorkspaceWindowController.allowAgentPermissionOnce(_:)), key: "y", modifiers: [.command, .control]
+        )
+        menu.addItem(
+            title: AgentStrings.allowAlways,
+            action: #selector(WorkspaceWindowController.allowAgentPermissionAlways(_:)), key: "y", modifiers: [.command, .control, .option]
+        )
+        menu.addItem(
+            title: AgentStrings.deny,
+            action: #selector(WorkspaceWindowController.denyAgentPermission(_:)), key: "\u{8}", modifiers: [.command, .control]
+        )
+        menu.addItem(.separator())
         menu.addItem(
             title: AgentStrings.addSelectionToAgent,
             action: #selector(WorkspaceWindowController.addSelectionToAgent(_:)), key: "a", modifiers: [.command, .control]

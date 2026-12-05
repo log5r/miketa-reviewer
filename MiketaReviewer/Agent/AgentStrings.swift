@@ -185,4 +185,92 @@ enum AgentStrings {
             String(localized: "The connection to Claude Code was lost.", comment: "Notice in the agent conversation when the connection to the agent was lost")
         }
     }
+
+    // MARK: - 権限要求（T67。AG-06）
+
+    static let allowOnce = String(localized: "Allow Once", comment: "Button and Agent menu item that allows the agent's pending permission request this time only")
+    static let allowAlways = String(
+        localized: "Always Allow",
+        comment: "Button and Agent menu item that allows the agent's pending permission request and similar ones for the rest of the session"
+    )
+    static let deny = String(
+        localized: "Deny…",
+        comment: "Button and Agent menu item that denies the agent's pending permission request. Opens an alert to give a reason"
+    )
+    static let denyConfirm = String(localized: "Deny", comment: "Default button of the alert that denies the agent's permission request")
+    static let denyTitle = String(localized: "Deny this request?", comment: "Title of the alert that denies the agent's permission request")
+    static let denyMessage = String(
+        localized: "You can tell the agent why. It reads your reason and continues the turn.",
+        comment: "Message of the alert that denies the agent's permission request"
+    )
+    static let denyReasonPlaceholder = String(
+        localized: "Reason (optional)",
+        comment: "Placeholder of the text field for the reason in the alert that denies the agent's permission request"
+    )
+    static let cancel = String(localized: "Cancel", comment: "Button that closes an alert without doing anything")
+    static let permissionAllowed = String(localized: "Allowed once", comment: "State of a permission request in the agent conversation")
+    static let permissionAllowedAlways = String(
+        localized: "Allowed for this session",
+        comment: "State of a permission request in the agent conversation that was always allowed"
+    )
+    static let permissionDenied = String(localized: "Denied", comment: "State of a permission request in the agent conversation")
+    static func permissionDenied(reason: String) -> String {
+        String(localized: "Denied: \(reason)", comment: "State of a denied permission request in the agent conversation. The argument is the reason the user gave")
+    }
+    static let permissionWithdrawn = String(
+        localized: "No longer needed",
+        comment: "State of a permission request in the agent conversation that the agent withdrew"
+    )
+    static let respondFailed = String(
+        localized: "Couldn't send your answer to the agent.",
+        comment: "Shown in the agent panel when the answer to a permission request fails to send"
+    )
+
+    // MARK: - モードとモデル（T67。AG-08、AG-09）
+
+    static let permissionMode = String(localized: "Permission Mode", comment: "Accessibility label of the pop-up button that chooses the agent's permission mode")
+    static let model = String(localized: "Model", comment: "Accessibility label of the pop-up button that chooses the agent's model")
+    static let reasoningEffort = String(
+        localized: "Reasoning Effort",
+        comment: "Accessibility label of the pop-up button that chooses how much the agent's model reasons"
+    )
+    static let effortFixed = String(
+        localized: "The reasoning effort can't be changed during this session.",
+        comment: "Tooltip of the disabled reasoning effort pop-up button in the agent panel"
+    )
+    static let modeFixed = String(
+        localized: "The permission mode can't be changed now.",
+        comment: "Tooltip of the disabled permission mode pop-up button in the agent panel"
+    )
+    static let modeChangeFailed = String(localized: "Couldn't change the permission mode.", comment: "Shown in the agent panel when switching the permission mode fails")
+    static let modelChangeFailed = String(localized: "Couldn't change the model.", comment: "Shown in the agent panel when switching the model fails")
+
+    /// 権限モードの表示名。知っている Claude Code のモードは訳し、知らないものは CLI の名前か ID
+    static func modeName(_ id: AgentModeID, name: String?) -> String {
+        switch id.rawValue {
+        case "default": String(localized: "Ask for Permission", comment: "Agent permission mode that asks before each tool that needs permission (Claude Code's default)")
+        case "acceptEdits": String(localized: "Accept Edits", comment: "Agent permission mode that allows file edits without asking")
+        case "plan": String(localized: "Plan Mode", comment: "Agent permission mode that only plans and doesn't change files")
+        case "auto": String(localized: "Auto", comment: "Agent permission mode that decides permissions automatically without asking")
+        case "dontAsk": String(localized: "Don't Ask", comment: "Agent permission mode that denies anything not allowed beforehand instead of asking")
+        case "bypassPermissions": String(localized: "Bypass Permissions", comment: "Agent permission mode that skips all permission checks")
+        default: name ?? id.rawValue
+        }
+    }
+
+    static func skipModeTitle(_ mode: String) -> String {
+        String(
+            localized: "Switch to “\(mode)”?",
+            comment: "Title of the warning before switching to an agent permission mode that skips permission prompts. The argument is the mode name"
+        )
+    }
+    static let skipModeMessage = String(
+        localized: "In this mode, the agent edits files and runs commands without asking you first. Use it only in a folder you trust and whose changes you can undo.",
+        comment: "Message of the warning before switching to an agent permission mode that skips permission prompts"
+    )
+    /// 権限モード、モデル、推論の強さの今の値が分からないとき（CLI の既定）
+    static let defaultChoice = String(
+        localized: "Default", comment: "Item of the agent's permission mode, model, or reasoning effort pop-up button when the current value is the CLI's default and unknown"
+    )
+    static let skipModeConfirm = String(localized: "Switch", comment: "Button of the warning that switches to an agent permission mode that skips permission prompts")
 }
