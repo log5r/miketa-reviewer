@@ -55,6 +55,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     let agentArea: AgentArea?
     /// 送る前の未保存の確認（T75）。ウィンドウができる前にエージェントの領域へ渡すので、ウィンドウは後から入れる
     let unsavedSendPrompt: UnsavedSendPrompt
+    /// エージェントが作業中のときに閉じる前に確かめる部品（T76）
+    let agentStopPrompter: any AgentStopPrompting
+    /// 閉じたときに始めた、エージェントのセッションを閉じる処理（T76。`WorkspaceWindowManager` が終わるまで持つ）
+    private(set) var agentClosing: Task<Void, Never>?
     /// インスペクタの対話パネル（T64）
     let agentPanel: AgentPanelViewController
     /// エージェントの領域の状態の保存の購読（T64。`+Agent`）
@@ -80,6 +84,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     ///   - fileCommands: ファイルのコマンドが使うペーストボード、Finder に表示、デフォルトのアプリで開く（テストで差し替える）
     ///   - agentHosting: エージェントのプロバイダを得る口。省くとセッションのホストを使う（テストで差し替える）
     ///   - attention: エージェントのターンの終わりと権限要求を知らせる先（T74。アプリ全体で 1 つ）。nil なら知らせない
+    ///   - agentStopPrompter: エージェントが作業中のときに閉じる前に確かめる部品（T76。テストで差し替える）
     init(
         session: WorkspaceSession,
         folderIdentity: WorkspaceFolder.Identity,
@@ -90,8 +95,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
         sourceControlPrompter: any SourceControlPrompting = SourceControlAlert(),
         agentHosting: (any AgentHosting)? = nil,
-        attention: AgentAttentionCenter? = nil
+        attention: AgentAttentionCenter? = nil,
+        agentStopPrompter: any AgentStopPrompting = AgentStopAlert()
     ) {
+        self.agentStopPrompter = agentStopPrompter
         self.session = session
         self.folderIdentity = folderIdentity
         self.stateKeeper = stateKeeper
@@ -519,9 +526,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private(set) var isReviewingUnsavedChanges = false
     /// 閉じる流れの最中のタブ（同じタブの確認を重ねない）
     private var closingDocuments: Set<ObjectIdentifier> = []
+    /// ウィンドウを閉じる前に、エージェントを終える確認を出している（T76）
+    private(set) var isConfirmingAgentStop = false
     /// 閉じる流れ（タブ、ウィンドウ、終了）のどれかの最中か
     var isClosingWithReview: Bool {
-        isReviewingUnsavedChanges || !closingDocuments.isEmpty
+        isReviewingUnsavedChanges || isConfirmingAgentStop || !closingDocuments.isEmpty
     }
     /// 動いている閉じる流れ（テストで終わりを待つ）
     private(set) var closeFlowTask: Task<Void, Never>?
@@ -659,16 +668,25 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         return text.contentRevision == revision
     }
 
-    /// ウィンドウを閉じるのを、未保存の確認を済ませるまで止める（⇧⌘W、閉じるボタン、タブがないときの ⌘W）。
-    /// 未保存の文書も進行中の保存もなければすぐ閉じる。あれば確認の流れを始め、閉じてよければ `close()` で閉じる
+    /// ウィンドウを閉じるのを、エージェントを終える確認（T76）と未保存の確認を済ませるまで止める
+    /// （⇧⌘W、閉じるボタン、タブがないときの ⌘W）。エージェントが作業中でなく、未保存の文書も進行中の保存もなければすぐ閉じる。
+    /// あれば確認の流れを始め、閉じてよければ `close()` で閉じる
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         // タブを閉じる流れの最中は閉じない（確認を重ねない。流れが終わってから閉じ直せる）
         guard !isClosingWithReview else { return false }
-        guard hasUnsavedDocuments || session.documents.documents.contains(where: \.isSaving) else {
+        let needsAgentConfirmation = isAgentWorking
+        guard needsAgentConfirmation || hasUnsavedDocuments || session.documents.documents.contains(where: \.isSaving) else {
             return true
         }
         closeFlowTask = Task { [weak self] in
-            guard let self, await self.reviewUnsavedChanges(summary: .closingWindow).approved else { return }
+            guard let self else { return }
+            if needsAgentConfirmation {
+                self.isConfirmingAgentStop = true
+                let confirmed = await self.agentStopPrompter.confirmStop(.closingWindow, on: self.window)
+                self.isConfirmingAgentStop = false
+                guard confirmed else { return }
+            }
+            guard await self.reviewUnsavedChanges(summary: .closingWindow).approved else { return }
             // 最後の判定から await を挟まずに閉じる（確かめていない編集が入る隙間を作らない）。close() は windowShouldClose を呼ばない
             self.window?.close()
         }
@@ -809,8 +827,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         guard canRevokeTrust, case .ask(_, let prompter) = trustPolicy, let window else { return }
         isPresentingTrustPrompt = true
         let folderName = window.title
-        Task {
-            let confirmed = await prompter.confirmRevoke(folderName: folderName, on: window)
+        let interruptsAgent = isAgentWorking
+        trustRevocation = Task {
+            let confirmed = await prompter.confirmRevoke(folderName: folderName, interruptsAgent: interruptsAgent, on: window)
             isPresentingTrustPrompt = false
             guard confirmed else { return }
             do {
@@ -819,8 +838,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                 // 記録を消せなくても、このウィンドウは制限モードになっている。次に開くときは信頼済みのまま開く
                 Self.trustLogger.error("Could not remove the trust decision: \(String(describing: error), privacy: .private)")
             }
+            // 制限モードではエージェントのセッションを動かさない（T76。WS-07）。作業中かどうかによらず閉じる
+            await stopAgentSession()?.value
         }
     }
+
+    /// 動いている信頼の取り消し（確認から、エージェントのセッションを閉じ終えるまで。テストで終わりを待つ）
+    private(set) var trustRevocation: Task<Void, Never>?
 
     /// 信頼を取り消せるか（信頼済みで、確認のシートを出していない）
     var canRevokeTrust: Bool {
@@ -873,7 +897,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         proposalObservation = nil
         agentToolbarObservation?.cancel()
         agentToolbarObservation = nil
-        closeAgentArea()
+        // CLI を終えるのを待たずに閉じる。終わるまでの待ちは WorkspaceWindowManager が持つ（T76）
+        agentClosing = closeAgentArea()
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
         stateKeeper.saveNow()
         onClose?(self)

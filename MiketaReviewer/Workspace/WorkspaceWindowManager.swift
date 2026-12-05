@@ -43,6 +43,12 @@ final class WorkspaceWindowManager {
     private var cascadePoint = NSPoint.zero
     /// 閉じたウィンドウの、終わっていない状態の保存
     private var closingSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// 閉じたウィンドウの、終わっていないエージェントのセッションを閉じる処理（T76）
+    private var closingAgents: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// エージェントが作業中のときに閉じる・終了する前に確かめる部品（T76）。各ウィンドウに渡し、終了の前の確認にも使う
+    let agentStopPrompter: any AgentStopPrompting
+    /// エージェントのプロバイダを得る口。nil ならセッションのホストを使う（テストで差し替える）
+    private let agentHosting: (any AgentHosting)?
     /// git の実行ファイルの設定の購読（T52）
     private var gitPathObservation: Task<Void, Never>?
     /// `claude` の実行ファイルの設定の購読（T75）
@@ -60,9 +66,13 @@ final class WorkspaceWindowManager {
         agents: LocalAgentConfiguration? = nil,
         unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
         attention: AgentAttentionCenter? = nil,
+        agentStopPrompter: any AgentStopPrompting = AgentStopAlert(),
+        agentHosting: (any AgentHosting)? = nil,
         presentWindow: @escaping @MainActor (WorkspaceWindowController) -> Void = WorkspaceWindowManager.showWindow
     ) {
         self.attention = attention
+        self.agentStopPrompter = agentStopPrompter
+        self.agentHosting = agentHosting
         self.stateStorage = stateStorage
         self.trustPolicy = trustPolicy
         self.settings = settings
@@ -188,7 +198,9 @@ final class WorkspaceWindowManager {
             settings: settings,
             fileCommands: fileCommands,
             unsavedChangesPrompter: unsavedChangesPrompter,
-            attention: attention
+            agentHosting: agentHosting,
+            attention: attention,
+            agentStopPrompter: agentStopPrompter
         )
         controller.onClose = { [weak self] closed in
             self?.windowDidClose(closed)
@@ -219,6 +231,36 @@ final class WorkspaceWindowManager {
         closingSaves[key] = Task { [weak self] in
             await keeper.flush()
             self?.closingSaves[key] = nil
+        }
+        if let agentClosing = controller.agentClosing {
+            closingAgents[key] = Task { [weak self] in
+                await agentClosing.value
+                self?.closingAgents[key] = nil
+            }
+        }
+    }
+
+    /// 終了の前に、エージェントを終える確認を出す（終了の段階 `stop-agents`。T76、設計書 2.2）。終了してよければ true。
+    ///
+    /// 作業中のウィンドウがなければ確かめない。1 つならそのウィンドウを前に出してシート、2 つ以上ならアプリのモーダルで確かめる。
+    /// 閉じる確認の最中なら、確認を重ねずに終了をやめる
+    func confirmStoppingAgentsBeforeTermination() async -> Bool {
+        let working = windowControllers.filter(\.isAgentWorking)
+        guard !working.isEmpty else { return true }
+        guard !windowControllers.contains(where: \.isClosingWithReview) else { return false }
+        if working.count == 1, let controller = working.first {
+            presentWindow(controller)
+            return await agentStopPrompter.confirmStop(.quitting(count: 1), on: controller.window)
+        }
+        return await agentStopPrompter.confirmStop(.quitting(count: working.count), on: nil)
+    }
+
+    /// 開いているウィンドウと閉じたばかりのウィンドウのエージェントのセッションをすべて閉じ、終わるまで待つ（終了時。T76）。
+    /// 開いているウィンドウの状態の購読は止めない（終了の流れがやり直しになっても、次に送ると再開する）
+    func stopAllAgentSessions() async {
+        let stopping = windowControllers.compactMap { $0.stopAgentSession() } + Array(closingAgents.values)
+        for task in stopping {
+            await task.value
         }
     }
 

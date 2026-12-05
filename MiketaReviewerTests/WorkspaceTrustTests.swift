@@ -20,6 +20,8 @@ final class FakeTrustPrompter: WorkspaceTrustPrompting {
     private(set) var decisionRequests: [String] = []
     private(set) var confirmationRequests: [String] = []
     private(set) var revokeRequests: [String] = []
+    /// 取り消しの確認で、エージェントの中断を書くよう求められたか（T76）
+    private(set) var revokeInterruptions: [Bool] = []
     private var pendingDecision: CheckedContinuation<TrustDecision?, Never>?
 
     func canPresent(on window: NSWindow) -> Bool {
@@ -37,8 +39,9 @@ final class FakeTrustPrompter: WorkspaceTrustPrompting {
         return confirmationAnswer
     }
 
-    func confirmRevoke(folderName: String, on window: NSWindow) async -> Bool {
+    func confirmRevoke(folderName: String, interruptsAgent: Bool, on window: NSWindow) async -> Bool {
         revokeRequests.append(folderName)
+        revokeInterruptions.append(interruptsAgent)
         return revokeAnswer
     }
 

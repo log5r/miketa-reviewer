@@ -6,9 +6,9 @@ import os
 /// `applicationShouldTerminate` で `.terminateLater` を返し、段階を順に動かしてから
 /// `reply(toApplicationShouldTerminate:)` で答える。どれかの段階が `.cancel` を返すと、終了しない。
 ///
-/// 段階の順序（後続のタスクは前に足す）:
+/// 段階の順序:
 /// 1. 未保存の確認（T12）。キャンセルされたら `.cancel`
-/// 2. エージェントの終了（フェーズ 3）
+/// 2. エージェントの終了（T76）。作業中なら確かめ、キャンセルされたら `.cancel`。上限の時間を過ぎたら待たずに進む
 /// 3. 状態の保存（T03）。上限の時間を過ぎたら待たずに進む
 ///
 /// すべての段階が進んだら、終了を許す直前に `isReadyToTerminate`（同期）で確かめ、偽なら段階を最初からやり直す
@@ -60,6 +60,28 @@ final class TerminationFlow {
     static func reviewUnsavedChangesStep(review: @escaping @MainActor () async -> Bool) -> Step {
         Step(name: "review-unsaved-changes") {
             await review() ? .proceed : .cancel
+        }
+    }
+
+    /// エージェントの終了の上限の時間（T76）。CLI はプロセスグループごと KILL まで送るので、普段は猶予のうちに終わる
+    static let agentStoppingTimeout: Duration = .seconds(5)
+
+    /// エージェントを終える段階（T76。設計書 2.2 の「エージェントの終了」）。`confirm` が false（キャンセル）なら `.cancel`。
+    /// 続けるなら `stop` を始め、`timeout` を過ぎたら待たずに進む。確認の時間は上限に含めない
+    static func stopAgentsStep(
+        timeout: Duration = agentStoppingTimeout,
+        clock: some Clock<Duration> = ContinuousClock(),
+        confirm: @escaping @MainActor () async -> Bool,
+        stop: @escaping @MainActor () async -> Void
+    ) -> Step {
+        Step(name: "stop-agents") {
+            guard await confirm() else { return .cancel }
+            let finished = await runWithTimeout(timeout, clock: clock, operation: stop)
+            if !finished {
+                Logger(subsystem: AppLog.subsystem, category: "App.termination")
+                    .error("Stopping the agents did not finish within the time limit")
+            }
+            return .proceed
         }
     }
 

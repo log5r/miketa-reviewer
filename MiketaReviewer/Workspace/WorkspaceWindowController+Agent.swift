@@ -83,11 +83,23 @@ extension WorkspaceWindowController {
     }
 
     /// エージェントのセッションを閉じる（ウィンドウを閉じるとき）。CLI を終え、記録を書き終えるまでの待ちは
-    /// 返した Task が持つ。終了の流れでの扱いは T76
+    /// 返した Task が持つ。状態の購読も止める
     @discardableResult
     func closeAgentArea() -> Task<Void, Never>? {
         agentStateObservation?.cancel()
         agentStateObservation = nil
+        return stopAgentSession()
+    }
+
+    /// エージェントが作業中か（T76。開始、再開、ターン。送信の最中と権限待ちを含む）。閉じる・終了する・信頼を取り消す前に確かめる
+    var isAgentWorking: Bool {
+        agentArea != nil && agentPanel.model.state.isBusy
+    }
+
+    /// エージェントのセッションを閉じる（T76。終了の流れと信頼の取り消し）。ウィンドウは開いたままなので、状態の購読は止めない
+    /// （セッションの参照は残り、次に送ると再開する）。CLI を終え、記録を書き終えるまでの待ちは返した Task が持つ
+    @discardableResult
+    func stopAgentSession() -> Task<Void, Never>? {
         guard let agentArea else { return nil }
         return Task { await agentArea.close() }
     }

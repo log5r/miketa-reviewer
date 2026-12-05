@@ -83,10 +83,44 @@ struct TerminationFlowTests {
         hang.release()
     }
 
-    /// アプリの終了の流れは、未保存の確認（T12）の後に状態を保存する。
+    /// アプリの終了の流れは、未保存の確認（T12）、エージェントの終了（T76）、状態の保存の順に動く。
     @Test func appTerminationFlowReviewsUnsavedChangesThenSavesWorkspaceState() throws {
         let delegate = try #require(NSApplication.shared.delegate as? AppDelegate)
-        #expect(delegate.terminationFlow.steps.map(\.name) == ["review-unsaved-changes", "save-state"])
+        #expect(delegate.terminationFlow.steps.map(\.name) == ["review-unsaved-changes", "stop-agents", "save-state"])
+    }
+
+    /// エージェントの終了の段階は、確認でキャンセルされたら終えずに終了をやめる（T76）
+    @Test func stopAgentsStepCancelsWithoutStoppingWhenNotConfirmed() async {
+        var stops = 0
+        let step = TerminationFlow.stopAgentsStep { false } stop: { stops += 1 }
+        #expect(await step.run() == .cancel)
+        #expect(stops == 0)
+    }
+
+    /// 続けるなら、終わるのを待ってから進む。確認にかかった時間は上限に含めない
+    @Test func stopAgentsStepWaitsForAgentsToStop() async {
+        var stopped = false
+        let step = TerminationFlow.stopAgentsStep(timeout: .seconds(10)) {
+            try? await Task.sleep(for: .milliseconds(20))
+            return true
+        } stop: {
+            try? await Task.sleep(for: .milliseconds(20))
+            stopped = true
+        }
+
+        #expect(await step.run() == .proceed)
+        #expect(stopped)
+    }
+
+    /// 終わらなければ、上限の時間を過ぎたら待たずに進む（終了できなくならない）
+    @Test func stopAgentsStepProceedsAfterTimeout() async {
+        let hang = HangingOperation()
+        let step = TerminationFlow.stopAgentsStep(timeout: .milliseconds(50)) { true } stop: {
+            await hang.wait()
+        }
+
+        #expect(await step.run() == .proceed)
+        hang.release()
     }
 
     /// 未保存の確認の段階は、確認がキャンセルされたら（保存に失敗したら）終了をやめる

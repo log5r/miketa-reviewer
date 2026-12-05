@@ -17,8 +17,9 @@ protocol WorkspaceTrustPrompting {
     func askForDecision(folderName: String, on window: NSWindow) async -> TrustDecision?
     /// 制限モードから信頼済みに切り替える前の確認。信頼するなら true
     func confirmTrust(folderName: String, on window: NSWindow) async -> Bool
-    /// 信頼を取り消す前の確認（T34）。取り消すなら true
-    func confirmRevoke(folderName: String, on window: NSWindow) async -> Bool
+    /// 信頼を取り消す前の確認（T34）。取り消すなら true。
+    /// `interruptsAgent` が真（エージェントが作業中）なら、今のターンを中断してエージェントを終えることも書く（T76）
+    func confirmRevoke(folderName: String, interruptsAgent: Bool, on window: NSWindow) async -> Bool
 }
 
 /// 信頼の確認を、ウィンドウのシート（`NSAlert`）で出す（設計書 2.2）。
@@ -52,8 +53,8 @@ struct WorkspaceTrustAlert: WorkspaceTrustPrompting {
         return response == .alertFirstButtonReturn
     }
 
-    func confirmRevoke(folderName: String, on window: NSWindow) async -> Bool {
-        let response = await Self.makeRevokeAlert(folderName: folderName).beginSheetModal(for: window)
+    func confirmRevoke(folderName: String, interruptsAgent: Bool, on window: NSWindow) async -> Bool {
+        let response = await Self.makeRevokeAlert(folderName: folderName, interruptsAgent: interruptsAgent).beginSheetModal(for: window)
         return response == .alertSecondButtonReturn
     }
 
@@ -105,16 +106,17 @@ struct WorkspaceTrustAlert: WorkspaceTrustPrompting {
     ///
     /// NSAlert は 1 つ目のボタンの既定のキーを題名の言語で変える（英語の「Cancel」は Esc、日本語は Return。実機、
     /// macOS 27）ので、キーは明示する
-    static func makeRevokeAlert(folderName: String) -> NSAlert {
+    static func makeRevokeAlert(folderName: String, interruptsAgent: Bool = false) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = String(
             localized: "Revoke trust in “\(folderName)”?",
             comment: "Title of the alert shown before revoking trust in a folder. The argument is the folder name"
         )
-        alert.informativeText = String(
+        let explanation = String(
             localized: "MiketaReviewer stops running Git in this folder and returns to Restricted Mode. Git operations you already started finish first. You’ll be asked again the next time you open the folder.",
             comment: "Explanation in the alert shown before revoking trust in a folder"
         )
+        alert.informativeText = interruptsAgent ? [explanation, AgentStopAlert.revokeInterruptsAgent].joined(separator: "\n\n") : explanation
         let cancel = alert.addButton(withTitle: String(localized: "Cancel", comment: "Button that closes an alert without doing anything"))
         cancel.setAccessibilityIdentifier(ButtonIdentifier.revokeCancel)
         cancel.keyEquivalent = "\r"
