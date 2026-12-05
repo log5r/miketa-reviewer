@@ -7,8 +7,9 @@ import XCTest
 /// ファイル名やフォルダ名、製品名、記号など、英字のままでよい語（`allowedWords`）を除いた後に、英字が 2 文字以上
 /// 続く部分が残る文字列を、訳していない文言として報告する。本文（テキストビューの値）は集めない。
 /// 見る画面: ウェルカムウィンドウ、ワークスペースのウィンドウ（メニューバーの各メニューとサブメニュー、ツールバー、
-/// ツリーのコンテキストメニュー、タブ）、設定ウィンドウの 2 つのペイン、信頼確認のシートと制限モードの表示、
-/// クイックオープン、外部変更のバナー（衝突、ディスク上にない）
+/// ツリーのコンテキストメニュー、タブ）、設定ウィンドウの 4 つのペイン、信頼確認のシートと制限モードの表示、
+/// クイックオープン、外部変更のバナー（衝突、ディスク上にない）。フェーズ 2 の画面（T53）: 「変更」ナビゲータとその
+/// コンテキストメニュー、コミットの入力欄、ブランチピッカー、差分のタブと比較対象のメニュー、進行中の操作のバナー
 final class JapaneseLocalizationUITests: XCTestCase {
     /// アプリの `FileNavigatorViewController.outlineAccessibilityIdentifier`
     private static let outlineIdentifier = "file-tree"
@@ -26,6 +27,19 @@ final class JapaneseLocalizationUITests: XCTestCase {
     private static let missingBannerIdentifier = "missing-file-banner"
     /// アプリの `RestrictedModeIndicator` の識別子
     private static let restrictedModeIndicatorIdentifier = "toolbar-restricted-mode"
+    /// アプリの `SettingsIdentifier.gitStatus`。見つけた git のパスと版（データ）なので文言を集めない
+    private static let gitStatusIdentifier = "settings-git-status"
+    /// アプリの `ChangesNavigatorViewController.outlineAccessibilityIdentifier`
+    private static let changesListIdentifier = "changes-list"
+    /// アプリの `CommitViewController.Identifier.panel`
+    private static let commitPanelIdentifier = "commit-panel"
+    /// アプリの `WorkspaceToolbar.SourceControlIdentifier.branchPicker`
+    private static let branchPickerIdentifier = "toolbar-branch-picker"
+    /// アプリの `DiffTabViewController.comparisonAccessibilityIdentifier` と `DiffViewController.tableAccessibilityIdentifier`
+    private static let diffComparisonIdentifier = "diff-comparison"
+    private static let diffTableIdentifier = "diff-table"
+    /// アプリの `EditorBannerKind.inProgressOperation`
+    private static let operationBannerIdentifier = "operation-banner"
     /// 監視の変化が届くまでの待ち（FSEvents の遅れとまとめの間隔を含む）
     private static let watchTimeout: TimeInterval = 10
 
@@ -33,6 +47,13 @@ final class JapaneseLocalizationUITests: XCTestCase {
     private static let allowedWords = [
         "MiketaReviewer", "Miketa", "UTF-8", "CRLF", "LF", "CR", "SF Mono", "Git", "MCP", "Finder", "Mac", "macOS",
         "Tab", "Return", "Esc", "Option", "Shift", "Command", "Control",
+    ]
+
+    /// Git の画面（T53）で英字のままでよい語。git の用語とコマンドの名前（「HEAD」「detached HEAD」、コミットの入力欄の
+    /// 「Amend」「Sign-off」。設計書 2.3 の「コミットの入力欄」）、設定の説明にある名前（「PATH」「/usr/bin/git」「git gui」）、
+    /// このテストのブランチの名前
+    private static let gitWords = [
+        "detached HEAD", "HEAD", "Amend", "Sign-off", "PATH", "/usr/bin/git", "git gui", "main", "topic",
     ]
 
     override func setUpWithError() throws {
@@ -79,14 +100,17 @@ final class JapaneseLocalizationUITests: XCTestCase {
     }
 
     /// `element` とその子孫の、ラベル、題、値、プレースホルダ。テキストビューの値（本文）と `skipping` の題の項目の
-    /// 子孫は集めない
+    /// 子孫は集めない。識別子が `skippingIdentifiers` にある要素（ファイルの中身やパスなどのデータ）は、自分も子孫も集めない
     @MainActor
-    private func texts(in element: XCUIElement, skipping skipped: Set<String> = []) throws -> [Text] {
-        try Self.texts(in: element.snapshot(), path: "", skipping: skipped)
+    private func texts(in element: XCUIElement, skipping skipped: Set<String> = [], skippingIdentifiers skippedIdentifiers: Set<String> = []) throws -> [Text] {
+        try Self.texts(in: element.snapshot(), path: "", skipping: skipped, skippingIdentifiers: skippedIdentifiers)
     }
 
     @MainActor
-    private static func texts(in snapshot: XCUIElementSnapshot, path: String, skipping skipped: Set<String>) -> [Text] {
+    private static func texts(
+        in snapshot: XCUIElementSnapshot, path: String, skipping skipped: Set<String>, skippingIdentifiers skippedIdentifiers: Set<String> = []
+    ) -> [Text] {
+        guard !skippedIdentifiers.contains(snapshot.identifier) else { return [] }
         let place = path + "/" + describe(snapshot)
         var strings = [snapshot.label, snapshot.title, snapshot.placeholderValue ?? ""]
         if snapshot.elementType != .textView, let value = snapshot.value as? String {
@@ -96,7 +120,7 @@ final class JapaneseLocalizationUITests: XCTestCase {
         if skipped.contains(snapshot.title) || skipped.contains(snapshot.label) {
             return own
         }
-        return own + snapshot.children.flatMap { texts(in: $0, path: place, skipping: skipped) }
+        return own + snapshot.children.flatMap { texts(in: $0, path: place, skipping: skipped, skippingIdentifiers: skippedIdentifiers) }
     }
 
     @MainActor
@@ -211,26 +235,31 @@ final class JapaneseLocalizationUITests: XCTestCase {
         assertTranslated(try menuBarTexts(of: app), screen: "メニューバー", allowing: allowed)
     }
 
-    /// 設定ウィンドウの 2 つのペイン
+    /// 設定ウィンドウの 4 つのペイン（一般、エディタ、差分、Git。差分と Git は T52、T53）
     @MainActor
     func testSettingsPanesAreTranslated() throws {
         let launch = try UITestLaunch(for: self)
         let app = try makeApplication(launch)
         _ = launchWindow(app)
-        let allowed = allowedWords(for: launch)
+        let allowed = allowedWords(for: launch) + Self.gitWords
 
         app.typeKey(",", modifierFlags: .command)
         let settings = app.windows.element(identifiedBy: Self.settingsWindowIdentifier)
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         let panes = settings.toolbars.buttons
-        XCTAssertEqual(panes.count, 2)
+        XCTAssertEqual(panes.count, 4)
         for index in 0..<panes.count {
             let pane = panes.element(boundBy: index)
             pane.click()
             XCTAssertTrue(waitUntil { settings.title == pane.title || settings.title == pane.label })
-            assertTranslated(try texts(in: settings), screen: "設定（\(pane.label)）", allowing: allowed)
+            // Git のペインの見つけた git のパスと版はデータなので除く
+            let texts = try texts(in: settings, skippingIdentifiers: [Self.gitStatusIdentifier])
+            assertTranslated(texts, screen: "設定（\(pane.label)）", allowing: allowed)
         }
         // タブ幅の欄とステッパーの名前は 1 度だけ読む（題とアクセシビリティのラベルを重ねない）
+        let editorPane = panes.element(boundBy: 1)
+        editorPane.click()
+        XCTAssertTrue(waitUntil { settings.title == editorPane.title || settings.title == editorPane.label })
         XCTAssertEqual(settings.textFields.element(identifiedBy: "settings-tab-width").label, "タブ幅")
         XCTAssertEqual(settings.steppers.element(identifiedBy: "settings-tab-width-stepper").label, "タブ幅")
     }
@@ -307,6 +336,115 @@ final class JapaneseLocalizationUITests: XCTestCase {
         XCTAssertTrue(missing.waitForExistence(timeout: Self.watchTimeout))
         assertTranslated(try texts(in: missing), screen: "ディスク上にないのバナー", allowing: allowed)
         assertTranslated(try texts(in: window.descendant(identifiedBy: Self.tabBarIdentifier)), screen: "タブバー（衝突とディスク上にない）", allowing: allowed)
+    }
+
+    // MARK: - Git の画面（T53）
+
+    /// 日本語の中身でファイルを書き、開くためのフォルダをリポジトリにして最初のコミットに入れる。ファイル名は
+    /// `fixtureFiles` と同じ（中身は英字を含まない。差分の表に本文が出るため）
+    @MainActor
+    private func makeRepository(_ launch: UITestLaunch) throws {
+        let folder = launch.workspaceFolder
+        for file in Self.fixtureFiles {
+            try Data("一行目\n二行目\n".utf8).write(to: folder.appending(path: file))
+        }
+        try UITestGit.run(["init", "--quiet", "--initial-branch=main"], in: folder)
+        try UITestGit.run(["add", "--all"], in: folder)
+        try UITestGit.run(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "最初"], in: folder)
+    }
+
+    /// git の設定を読まない起動引数を足す
+    @MainActor
+    private func isolateGitConfig(_ app: XCUIApplication) {
+        app.launchArguments += ["-MiketaIsolateGitConfig", "YES"]
+    }
+
+    /// 「変更」ナビゲータ（一覧、コンテキストメニュー、コミットの入力欄）、ブランチピッカー、差分のタブと比較対象のメニュー
+    @MainActor
+    func testSourceControlScreensAreTranslated() throws {
+        let launch = try UITestLaunch(for: self)
+        let app = try makeApplication(launch)
+        isolateGitConfig(app)
+        try makeRepository(launch)
+        let folder = launch.workspaceFolder
+        // ステージ済みと未ステージの両方、未ステージだけ、未追跡の変更を作る
+        try Data("一行目\n変えた行\n".utf8).write(to: folder.appending(path: "alpha.txt"))
+        try UITestGit.run(["add", "alpha.txt"], in: folder)
+        try Data("一行目\n変えた行\n三行目\n".utf8).write(to: folder.appending(path: "alpha.txt"))
+        try Data("一行目\n".utf8).write(to: folder.appending(path: "beta.txt"))
+        try Data("新しい\n".utf8).write(to: folder.appending(path: "gamma.txt"))
+        try UITestGit.run(["branch", "topic"], in: folder)
+        let window = launchWindow(app)
+        let allowed = allowedWords(for: launch) + Self.gitWords + ["gamma.txt"]
+
+        // 「変更」ナビゲータ（⌘2）とコミットの入力欄
+        app.typeKey("2", modifierFlags: .command)
+        let list = window.outlines.element(identifiedBy: Self.changesListIdentifier)
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        let row = list.descendant(identifiedBy: "change-unstaged-alpha.txt")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(list.descendant(identifiedBy: "change-untracked-gamma.txt").waitForExistence(timeout: 10))
+        XCTAssertTrue(window.descendant(identifiedBy: Self.commitPanelIdentifier).waitForExistence(timeout: 10))
+        assertTranslated(try texts(in: window), screen: "「変更」ナビゲータとコミットの入力欄", allowing: allowed)
+
+        // 一覧のコンテキストメニュー
+        row.rightClick()
+        let contextMenu = window.menus.firstMatch
+        XCTAssertTrue(contextMenu.waitForExistence(timeout: 5))
+        assertTranslated(try texts(in: contextMenu), screen: "「変更」ナビゲータのコンテキストメニュー", allowing: allowed)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(contextMenu.waitForNonExistence(timeout: 5))
+
+        // ブランチピッカーのメニュー（ブランチの一覧と「新しいブランチ…」）
+        let picker = window.descendant(identifiedBy: Self.branchPickerIdentifier)
+        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        picker.click()
+        XCTAssertTrue(picker.menuItems.firstMatch.waitForExistence(timeout: 5))
+        assertTranslated(try texts(in: picker), screen: "ブランチピッカー", allowing: allowed)
+        app.typeKey(.escape, modifierFlags: [])
+
+        // 差分のタブ（ハンク見出しのボタン、比較対象のポップアップボタンとそのメニュー）
+        row.doubleClick()
+        XCTAssertTrue(window.tables.element(identifiedBy: Self.diffTableIdentifier).waitForExistence(timeout: 10))
+        XCTAssertTrue(window.descendant(identifiedBy: "diff-hunk-stage").waitForExistence(timeout: 10))
+        assertTranslated(try texts(in: window), screen: "差分のタブ", allowing: allowed)
+        let comparison = window.popUpButtons.element(identifiedBy: Self.diffComparisonIdentifier)
+        comparison.click()
+        XCTAssertTrue(comparison.menuItems.firstMatch.waitForExistence(timeout: 5))
+        assertTranslated(try texts(in: comparison), screen: "差分の比較対象のメニュー", allowing: allowed)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    /// 進行中の操作（競合したマージ）のバナーと、そのときの「ソース管理」のメニュー
+    @MainActor
+    func testOperationBannerIsTranslated() throws {
+        let launch = try UITestLaunch(for: self)
+        let app = try makeApplication(launch)
+        isolateGitConfig(app)
+        try makeRepository(launch)
+        let folder = launch.workspaceFolder
+        let file = folder.appending(path: "alpha.txt")
+        let commit = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-am"]
+        try UITestGit.run(["switch", "--quiet", "--create", "topic"], in: folder)
+        try Data("話題の行\n".utf8).write(to: file)
+        try UITestGit.run(commit + ["話題"], in: folder)
+        try UITestGit.run(["switch", "--quiet", "main"], in: folder)
+        try Data("本線の行\n".utf8).write(to: file)
+        try UITestGit.run(commit + ["本線"], in: folder)
+        try UITestGit.run(["merge", "--no-edit", "topic"], in: folder, expectingSuccess: false)
+        let window = launchWindow(app)
+        let allowed = allowedWords(for: launch) + Self.gitWords
+
+        let banner = window.descendant(identifiedBy: Self.operationBannerIdentifier)
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        assertTranslated(try texts(in: banner), screen: "進行中の操作のバナー", allowing: allowed)
+
+        let sourceControl = app.menuBars.menuBarItems["ソース管理"]
+        XCTAssertTrue(sourceControl.exists)
+        sourceControl.click()
+        XCTAssertTrue(sourceControl.menus.firstMatch.waitForExistence(timeout: 5))
+        assertTranslated(try texts(in: sourceControl), screen: "マージ中の「ソース管理」のメニュー", allowing: allowed)
+        app.typeKey(.escape, modifierFlags: [])
     }
 
     // MARK: - 補助
