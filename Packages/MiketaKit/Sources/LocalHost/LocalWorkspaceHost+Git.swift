@@ -8,8 +8,8 @@ import WorkspaceKit
 public struct LocalGitConfiguration: Sendable {
     /// 解決済みのシェル環境（設計 4.2）。git を探す PATH と、git に渡す環境の元
     public var shellEnvironment: ShellEnvironment
-    /// 設定の git のパス（SET-05）。nil なら探す（設計 4.3）
-    public var gitOverride: URL?
+    /// 設定の git のパス（SET-05）を読む。nil なら探す（設計 4.3）。開くたびに呼ぶので、設定を変えた後に開くと新しいパスで探す（T52）
+    public var gitOverride: @Sendable () async -> URL?
     /// git の実行の設定。`environmentOverrides` でユーザーの git の設定を隔離する（設計 10.2 の `-MiketaIsolateGitConfig`）
     public var executor: GitRepositoryExecutor.Configuration
     public var runner: any ProcessRunning
@@ -17,7 +17,7 @@ public struct LocalGitConfiguration: Sendable {
 
     public init(
         shellEnvironment: ShellEnvironment,
-        gitOverride: URL? = nil,
+        gitOverride: @escaping @Sendable () async -> URL? = { nil },
         executor: GitRepositoryExecutor.Configuration = .init(),
         runner: any ProcessRunning = ProcessRunner(),
         locator: ExecutableLocator = ExecutableLocator()
@@ -40,7 +40,7 @@ extension LocalWorkspaceHost {
         }
         let environment = try await configuration.shellEnvironment.resolved().environment
         let located = try await GitRepositoryExecutor.locateGit(
-            override: configuration.gitOverride,
+            override: await configuration.gitOverride(),
             environment: environment,
             locator: configuration.locator
         )
@@ -61,7 +61,7 @@ extension LocalWorkspaceHost {
         }
         let environment = try await configuration.shellEnvironment.resolved().environment
         let located = try await GitRepositoryExecutor.locateGit(
-            override: configuration.gitOverride,
+            override: await configuration.gitOverride(),
             environment: environment,
             locator: configuration.locator
         )

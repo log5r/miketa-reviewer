@@ -269,4 +269,41 @@ final class DiffTabUITests: XCTestCase {
             return text.contains("line 3\n") && !text.contains("changed 3\n") && text.contains("changed 35\n")
         })
     }
+
+    /// 設定の「差分」で既定のレイアウトをインラインにすると、次に開く差分のタブはインラインで始まる（T52。SET-04）。
+    /// 設定ウィンドウの識別子は `settings-window`、ペインはツールバーのボタン「Diff」、既定のレイアウトのポップアップは
+    /// `settings-diff-layout`
+    @MainActor
+    func testDefaultLayoutSettingAppliesToTheNextDiffTab() throws {
+        let launch = try UITestLaunch(for: self)
+        try makeChangedRepository(launch)
+        let app = makeApplication(launch)
+        let window = launchChanges(app)
+
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.windows.matching(exactIdentifier: "settings-window").firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let diffPane = settings.toolbars.buttons["Diff"]
+        XCTAssertTrue(diffPane.waitForExistence(timeout: 5))
+        diffPane.click()
+        let layout = settings.popUpButtons.element(identifiedBy: "settings-diff-layout")
+        XCTAssertTrue(layout.waitForExistence(timeout: 5))
+        layout.click()
+        let inline = layout.menuItems["Inline"]
+        XCTAssertTrue(inline.waitForExistence(timeout: 5))
+        inline.click()
+        XCTAssertTrue(waitForValue(of: layout, toBe: "Inline", timeout: 5))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+
+        let a = row("unstaged", "a.txt", in: window)
+        XCTAssertTrue(a.waitForExistence(timeout: 10))
+        a.click()
+        XCTAssertTrue(window.tables.element(identifiedBy: Identifier.table).waitForExistence(timeout: 10))
+
+        // インラインで始まったので、表示メニューの項目は「並べて表示」に切り替える項目になる
+        app.menuBars.menuBarItems["View"].click()
+        XCTAssertTrue(app.menuBars.menuItems["Show Diff Side by Side"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+    }
 }

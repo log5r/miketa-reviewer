@@ -92,6 +92,9 @@ struct RemoteOperationsTests {
 
         client.setRemotes([])
         await remote.refreshRefs()
+        // 直前の読み直しで変わったブランチの見出しは、購読から遅れて届き、別の読み直しを始める。それがこの読み直しの
+        // 途中で始まると、こちらの結果は捨てられる。後から始めた読み直しが当たるまで待つ
+        await waitUntil { remote.remotes == [] }
         #expect(remote.blocker(for: .fetch) == .noRemote)
         #expect(remote.blocker(for: .push) == .noRemote)
         await close(session)

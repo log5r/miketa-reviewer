@@ -1,8 +1,9 @@
 import AppKit
+import DiffCore
 import Observation
 import WorkspaceKit
 
-/// アプリの設定（設計書 2.2、7.1。仕様 SET-02、SET-03、ED-08）。`AppServices` が 1 つだけ持つ。
+/// アプリの設定（設計書 2.2、7.1。仕様 SET-02〜SET-05、ED-08）。`AppServices` が 1 つだけ持つ。
 ///
 /// 値は `AppServices.userDefaults` に保存する（`UserDefaults.standard` を直接使わない）。読み込むときと
 /// 書き込むときに不正な値を直す。`@Observable` なので、変更は開いているエディタに即時に伝わる（設計書 2.4。
@@ -22,6 +23,12 @@ final class AppSettings {
         static let editorTabWidth = "EditorTabWidth"
         static let editorWrapsLines = "EditorWrapsLines"
         static let autosavesWhenInactive = "AutosaveWhenInactive"
+        static let diffLayout = "DiffDefaultLayout"
+        static let diffContextLines = "DiffContextLines"
+        static let inlineDiffGranularity = "DiffInlineGranularity"
+        static let gitExecutablePath = "GitExecutablePath"
+        static let confirmsDiscardingChanges = "GitConfirmsDiscard"
+        static let lineStagingOrder = "GitLineStagingOrder"
     }
 
     // MARK: - 一般（SET-02）
@@ -80,12 +87,70 @@ final class AppSettings {
         AutosavePolicy(savesWhenInactive: autosavesWhenInactive)
     }
 
+    // MARK: - 差分（SET-04。T52）
+
+    /// 差分ビューの既定のレイアウト。差分のタブが差分ビューを作るときに読む（開いている差分ビューは変えない。設計書 8.2）
+    var diffLayout: DiffLayout {
+        didSet { defaults.set(diffLayout.storageValue, forKey: Key.diffLayout) }
+    }
+
+    /// 変更の前後に見せる、変更のない行の数。開いている差分ビューにも当てる
+    var diffContextLines: Int {
+        didSet {
+            let sanitized = Self.sanitizedDiffContextLines(diffContextLines)
+            guard sanitized == diffContextLines else {
+                diffContextLines = sanitized
+                return
+            }
+            defaults.set(diffContextLines, forKey: Key.diffContextLines)
+        }
+    }
+
+    /// 行内差分の粒度。開いている差分ビューにも当てる
+    var inlineDiffGranularity: InlineGranularity {
+        didSet { defaults.set(inlineDiffGranularity.storageValue, forKey: Key.inlineDiffGranularity) }
+    }
+
+    // MARK: - Git（SET-05。T52）
+
+    /// git の実行ファイルの手動指定。nil なら探す（設計書 4.3）。ワークスペースのホストが開くたびに読む
+    var gitExecutablePath: URL? {
+        didSet {
+            let sanitized = gitExecutablePath.flatMap(Self.sanitizedGitExecutablePath)
+            guard sanitized == gitExecutablePath else {
+                gitExecutablePath = sanitized
+                return
+            }
+            if let gitExecutablePath {
+                defaults.set(gitExecutablePath.path(percentEncoded: false), forKey: Key.gitExecutablePath)
+            } else {
+                defaults.removeObject(forKey: Key.gitExecutablePath)
+            }
+        }
+    }
+
+    /// 変更の破棄（ファイル、ハンク、行）の前に確認するか（計画 2 の K7）。強制プッシュと中止の確認はこの設定によらない
+    var confirmsDiscardingChanges: Bool {
+        didSet { defaults.set(confirmsDiscardingChanges, forKey: Key.confirmsDiscardingChanges) }
+    }
+
+    /// 変更の一部の行だけをステージ・アンステージ・破棄するときの並び（上級者向け。仕様 DF-15）
+    var lineStagingOrder: IndexEdit.LineOrder {
+        didSet { defaults.set(lineStagingOrder.storageValue, forKey: Key.lineStagingOrder) }
+    }
+
     // MARK: - 既定値と範囲
 
     static let defaultTabWidth = 4
     static let tabWidthRange = 1...16
     static let defaultWrapsLines = true
     static let defaultAutosavesWhenInactive = AutosavePolicy.default.savesWhenInactive
+    static let defaultDiffLayout = DiffLayout.sideBySide
+    static let defaultDiffContextLines = 3
+    static let diffContextLinesRange = 0...20
+    static let defaultInlineDiffGranularity = InlineGranularity.word
+    static let defaultConfirmsDiscardingChanges = true
+    static let defaultLineStagingOrder = IndexEdit.LineOrder.paired
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -105,11 +170,39 @@ final class AppSettings {
             ?? Self.defaultWrapsLines
         autosavesWhenInactive = (userDefaults.object(forKey: Key.autosavesWhenInactive) as? NSNumber)?.boolValue
             ?? Self.defaultAutosavesWhenInactive
+        diffLayout = userDefaults.string(forKey: Key.diffLayout).flatMap(DiffLayout.init(storageValue:))
+            ?? Self.defaultDiffLayout
+        diffContextLines = Self.sanitizedDiffContextLines(
+            (userDefaults.object(forKey: Key.diffContextLines) as? NSNumber)?.intValue ?? Self.defaultDiffContextLines
+        )
+        inlineDiffGranularity = userDefaults.string(forKey: Key.inlineDiffGranularity).flatMap(InlineGranularity.init(storageValue:))
+            ?? Self.defaultInlineDiffGranularity
+        // 見つからないときは、保存したパスを消さずに探す（git が戻れば次の起動で使う。設計書 7.1）
+        gitExecutablePath = userDefaults.string(forKey: Key.gitExecutablePath)
+            .flatMap { Self.sanitizedGitExecutablePath(URL(filePath: $0)) }
+        confirmsDiscardingChanges = (userDefaults.object(forKey: Key.confirmsDiscardingChanges) as? NSNumber)?.boolValue
+            ?? Self.defaultConfirmsDiscardingChanges
+        lineStagingOrder = userDefaults.string(forKey: Key.lineStagingOrder).flatMap(IndexEdit.LineOrder.init(storageValue:))
+            ?? Self.defaultLineStagingOrder
     }
 
     /// 範囲外のタブ幅を範囲に収める
     static func sanitizedTabWidth(_ width: Int) -> Int {
         min(max(width, tabWidthRange.lowerBound), tabWidthRange.upperBound)
+    }
+
+    /// 範囲外の文脈行数を範囲に収める
+    static func sanitizedDiffContextLines(_ lines: Int) -> Int {
+        min(max(lines, diffContextLinesRange.lowerBound), diffContextLinesRange.upperBound)
+    }
+
+    /// 使える git のパスか。絶対パスのファイルの URL で、何かが存在するときだけ（実行できるか、版は探すときに確かめる）。
+    /// 使えなければ nil
+    static func sanitizedGitExecutablePath(_ url: URL) -> URL? {
+        guard url.isFileURL else { return nil }
+        let path = url.standardizedFileURL.path(percentEncoded: false)
+        guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { return nil }
+        return URL(filePath: path, directoryHint: .notDirectory)
     }
 
     /// エディタが使う値の写し。`Observations` で変化を受け取るのに使う
@@ -184,4 +277,51 @@ nonisolated struct EditorSettingsSnapshot: Sendable, Hashable {
     var font: EditorFont
     var tabWidth: Int
     var wrapsLines: Bool
+}
+
+// MARK: - 保存する文字列（設計書 7.1）
+
+extension DiffLayout {
+    /// UserDefaults に保存する文字列。変えると以前の値が読めなくなるので変えない
+    nonisolated var storageValue: String {
+        switch self {
+        case .sideBySide: "sideBySide"
+        case .inline: "inline"
+        }
+    }
+
+    nonisolated init?(storageValue: String) {
+        guard let value = Self.allCases.first(where: { $0.storageValue == storageValue }) else { return nil }
+        self = value
+    }
+}
+
+extension InlineGranularity {
+    /// UserDefaults に保存する文字列。変えると以前の値が読めなくなるので変えない
+    nonisolated var storageValue: String {
+        switch self {
+        case .word: "word"
+        case .character: "character"
+        }
+    }
+
+    nonisolated init?(storageValue: String) {
+        guard let value = Self.allCases.first(where: { $0.storageValue == storageValue }) else { return nil }
+        self = value
+    }
+}
+
+extension IndexEdit.LineOrder {
+    /// UserDefaults に保存する文字列。変えると以前の値が読めなくなるので変えない
+    nonisolated var storageValue: String {
+        switch self {
+        case .paired: "paired"
+        case .keptLinesFirst: "keptLinesFirst"
+        }
+    }
+
+    nonisolated init?(storageValue: String) {
+        guard let value = Self.allCases.first(where: { $0.storageValue == storageValue }) else { return nil }
+        self = value
+    }
 }

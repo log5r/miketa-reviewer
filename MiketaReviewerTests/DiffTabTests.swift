@@ -414,6 +414,41 @@ final class DiffTabTests {
         #expect(diffView.layout != before)
     }
 
+    // MARK: - 設定（T52。SET-04）
+
+    /// 差分ビューは、作るときに設定の既定のレイアウト、文脈行数、行内差分の粒度で始まる
+    @Test(arguments: DiffLayout.allCases)
+    func diffViewStartsWithTheSettings(layout: DiffLayout) async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        let fixture = try makeFixture()
+        fixture.settings.diffLayout = layout
+        fixture.settings.diffContextLines = 7
+        fixture.settings.inlineDiffGranularity = .character
+        let (_, controller) = try openDiff(fixture)
+        let diffView = try #require(controller.diffViewController)
+        #expect(diffView.layout == layout)
+        #expect(diffView.contextLineCount == 7)
+        #expect(diffView.inlineGranularity == .character)
+    }
+
+    /// 文脈行数と粒度の変更は開いている差分ビューに届く。既定のレイアウトの変更は開いている差分ビューを変えない
+    @Test func settingsChangesReachTheOpenDiffView() async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        let fixture = try makeFixture()
+        let (_, controller) = try openDiff(fixture)
+        let diffView = try #require(controller.diffViewController)
+        #expect(diffView.layout == .sideBySide)
+        #expect(diffView.contextLineCount == 3)
+
+        fixture.settings.diffContextLines = 0
+        fixture.settings.inlineDiffGranularity = .character
+        fixture.settings.diffLayout = .inline
+        await yieldUntil { diffView.contextLineCount == 0 && diffView.inlineGranularity == .character }
+        #expect(diffView.layout == .sideBySide)
+    }
+
     /// 次・前のファイルへ移ったときの変更は、差分を出したときに見せる。出した後なら、すぐに見せる。案内を出したら捨てる（T45）
     @Test func revealChangeWaitsForTheDiff() async throws {
         defer { tearDown() }

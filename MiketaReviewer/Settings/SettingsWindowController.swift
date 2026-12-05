@@ -22,12 +22,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     let settings: AppSettings
+    /// 解決した git（「Git」のペイン。T52）
+    let gitStatus: GitExecutableStatus
     let tabViewController: SettingsTabViewController
     private let userDefaults: UserDefaults
+    /// 解決した git の表示が変わったら、「Git」のペインの高さに合わせ直す
+    private var gitStatusObservation: Task<Void, Never>?
 
-    /// - Parameter animatesResize: ペインの切り替えで大きさをアニメーションで変えるか（ユニットテストでは偽）
-    init(settings: AppSettings, userDefaults: UserDefaults, animatesResize: Bool = true) {
+    /// - Parameters:
+    ///   - gitStatus: 「Git」のペインに出す、解決した git（T52）
+    ///   - animatesResize: ペインの切り替えで大きさをアニメーションで変えるか（ユニットテストでは偽）
+    init(settings: AppSettings, userDefaults: UserDefaults, gitStatus: GitExecutableStatus, animatesResize: Bool = true) {
         self.settings = settings
+        self.gitStatus = gitStatus
         self.userDefaults = userDefaults
         tabViewController = SettingsTabViewController()
         tabViewController.tabStyle = .toolbar
@@ -45,9 +52,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.setAccessibilityIdentifier(Self.windowIdentifier)
         super.init(window: window)
 
-        let context = SettingsPaneContext(settings: settings) { [weak self] in
-            self?.chooseFont(nil)
-        }
+        let context = SettingsPaneContext(
+            settings: settings,
+            chooseFont: { [weak self] in self?.chooseFont(nil) },
+            gitStatus: gitStatus,
+            chooseGit: { [weak self] in self?.chooseGitExecutable(nil) }
+        )
         for pane in SettingsPane.allCases {
             let item = NSTabViewItem(viewController: SettingsPaneHostingController(pane: pane, context: context))
             item.identifier = pane.rawValue
@@ -63,6 +73,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
 
         tabViewController.fitWindowToSelectedPane(animated: false)
+        observeGitStatus()
         if let descriptor = userDefaults.string(forKey: DefaultsKey.windowFrame) {
             window.setFrame(from: descriptor)
             tabViewController.fitWindowToSelectedPane(animated: false)
@@ -115,6 +126,60 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// フォントパネルに出す項目（書体、大きさ、コレクション）。色や効果は出さない
     @objc func validModesForFontPanel(_ fontPanel: NSFontPanel) -> NSFontPanel.ModeMask {
         [.face, .size, .collection]
+    }
+
+    // MARK: - git の実行ファイル（SET-05。T52。設計書 2.3）
+
+    isolated deinit {
+        gitStatusObservation?.cancel()
+    }
+
+    /// 理由の文は行数が変わるので、表示が変わるたびに「Git」のペインを選んでいればウィンドウの高さを合わせ直す
+    private func observeGitStatus() {
+        let gitStatus = gitStatus
+        gitStatusObservation = Task { [weak self] in
+            for await _ in Observations({ gitStatus.state }) {
+                guard let self else { return }
+                if self.tabViewController.selectedPane == .git {
+                    self.tabViewController.fitWindowToSelectedPane(animated: true)
+                }
+            }
+        }
+    }
+
+    /// 「選択…」。git の実行ファイルを選ぶパネルをシートで出し、選んだパスを設定に入れる
+    @objc func chooseGitExecutable(_ sender: Any?) {
+        guard let window else { return }
+        let panel = Self.makeGitPanel(current: settings.gitExecutablePath, located: gitStatus.state)
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.applyChosenGit(url)
+        }
+    }
+
+    /// 選んだ git のパスを設定に入れる（使えるかは `GitExecutableStatus` が探し直して示す）
+    func applyChosenGit(_ url: URL) {
+        settings.gitExecutablePath = url
+    }
+
+    /// git を選ぶパネル。ファイルだけを選べ、隠しファイル（`/usr/bin` など）も出す。最初のディレクトリは、今の手動指定か
+    /// 解決した git のディレクトリ
+    static func makeGitPanel(current: URL?, located: GitExecutableStatus.State) -> NSOpenPanel {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.treatsFilePackagesAsDirectories = true
+        panel.resolvesAliases = false
+        panel.message = SettingsStrings.chooseGitPanelMessage
+        panel.prompt = SettingsStrings.chooseGitPanelPrompt
+        if let current {
+            panel.directoryURL = current.deletingLastPathComponent()
+        } else if case .found(let path, _) = located {
+            panel.directoryURL = URL(filePath: path).deletingLastPathComponent()
+        }
+        return panel
     }
 
     // MARK: - NSWindowDelegate

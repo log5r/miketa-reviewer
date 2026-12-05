@@ -371,6 +371,17 @@
         }
       }
     },
+    "Advanced" : {
+      "comment" : "Heading of the advanced section at the end of the Git pane in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上級者向け"
+          }
+        }
+      }
+    },
     "Also used as the number of spaces the Tab key inserts in files whose indentation can’t be detected." : {
       "comment" : "Explanation below the tab width field in Settings",
       "localizations" : {
@@ -400,6 +411,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "外観:"
+          }
+        }
+      }
+    },
+    "Ask before discarding changes" : {
+      "comment" : "Checkbox in Settings that asks for confirmation before discarding changes to files, hunks, and lines",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更内容を破棄する前に確認"
           }
         }
       }
@@ -492,6 +514,28 @@
         }
       }
     },
+    "Character" : {
+      "comment" : "Inline diff granularity option in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字"
+          }
+        }
+      }
+    },
+    "Choose" : {
+      "comment" : "Default button of the panel that chooses the Git executable from Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択"
+          }
+        }
+      }
+    },
     "Choose a remote to push to." : {
       "comment" : "Title of the sheet that asks which remote to push a branch without upstream to",
       "localizations" : {
@@ -499,6 +543,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "プッシュ先のリモートを選んでください。"
+          }
+        }
+      }
+    },
+    "Choose the Git executable to use." : {
+      "comment" : "Message of the panel that chooses the Git executable from Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使う Git の実行ファイルを選択してください。"
+          }
+        }
+      }
+    },
+    "Choose…" : {
+      "comment" : "Button in Settings that opens a panel to choose the Git executable",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択…"
           }
         }
       }
@@ -624,6 +690,28 @@
         }
       }
     },
+    "Context lines" : {
+      "comment" : "Accessibility label of the context lines field and stepper in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文脈の行数"
+          }
+        }
+      }
+    },
+    "Context:" : {
+      "comment" : "Label of the number of context lines in a diff in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文脈:"
+          }
+        }
+      }
+    },
     "Continue" : {
       "comment" : "Banner button that continues a rebase, cherry-pick, or revert",
       "localizations" : {
@@ -701,6 +789,17 @@
         }
       }
     },
+    "Default layout:" : {
+      "comment" : "Label of the default diff layout pop-up button in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトのレイアウト:"
+          }
+        }
+      }
+    },
     "Description" : {
       "comment" : "Placeholder of the commit message body in the Changes navigator",
       "localizations" : {
@@ -713,7 +812,7 @@
       }
     },
     "Diff" : {
-      "comment" : "Accessibility label of the table that shows a diff",
+      "comment" : "Accessibility label of the table that shows a diff, and the Diff pane of Settings",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -752,6 +851,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」の選択した変更を破棄しますか？"
+          }
+        }
+      }
+    },
+    "Discarding changes:" : {
+      "comment" : "Label of the discard confirmation option in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更内容の破棄:"
           }
         }
       }
@@ -866,6 +976,17 @@
         }
       }
     },
+    "Find Automatically" : {
+      "comment" : "Button in Settings that stops using the chosen Git executable and looks for Git instead",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動で探す"
+          }
+        }
+      }
+    },
     "Find Next" : {
       "comment" : "Edit > Find menu item",
       "localizations" : {
@@ -921,6 +1042,17 @@
         }
       }
     },
+    "Force pushing and aborting a merge, rebase, cherry-pick, or revert always ask first." : {
+      "comment" : "Explanation below the discard confirmation checkbox in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強制プッシュと、マージ、リベース、チェリーピック、リバートの中止は、この設定によらず確認します。"
+          }
+        }
+      }
+    },
     "General" : {
       "comment" : "Settings pane and the title of the Settings window while the pane is selected",
       "localizations" : {
@@ -928,6 +1060,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "一般"
+          }
+        }
+      }
+    },
+    "Git" : {
+      "comment" : "Settings pane and the title of the Settings window while the pane is selected",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git"
           }
         }
       }
@@ -1042,6 +1185,28 @@
         }
       }
     },
+    "Git:" : {
+      "comment" : "Label of the Git executable in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git:"
+          }
+        }
+      }
+    },
+    "Highlight changes by:" : {
+      "comment" : "Label of the inline diff granularity pop-up button in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行内の変更の強調:"
+          }
+        }
+      }
+    },
     "Horizontal Position" : {
       "comment" : "Accessibility label of the horizontal scroller under a diff",
       "localizations" : {
@@ -1053,6 +1218,17 @@
         }
       }
     },
+    "How changes within a line are highlighted." : {
+      "comment" : "Explanation below the inline diff granularity in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行の中で変わった部分を、この単位で強調します。"
+          }
+        }
+      }
+    },
     "Hunk, %@" : {
       "comment" : "VoiceOver label of a hunk header row in a diff. The argument is the header such as @@ -1,7 +1,8 @@",
       "localizations" : {
@@ -1060,6 +1236,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ハンク、%@"
+          }
+        }
+      }
+    },
+    "If you don’t choose one, MiketaReviewer uses the first Git on your login shell’s PATH, then /usr/bin/git. Git %@ or later is required." : {
+      "comment" : "Explanation below the Git executable in Settings. The argument is the minimum Git version",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択しないときは、ログインシェルの PATH で最初に見つかる Git を使い、見つからなければ /usr/bin/git を使います。Git %@ 以降が必要です。"
           }
         }
       }
@@ -1093,6 +1280,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ファイルの索引を作成中…"
+          }
+        }
+      }
+    },
+    "Inline" : {
+      "comment" : "Default diff layout option in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インライン"
           }
         }
       }
@@ -1218,6 +1416,17 @@
         }
       }
     },
+    "lines" : {
+      "comment" : "Unit after the context lines field in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行"
+          }
+        }
+      }
+    },
     "Lines deleted after line %lld" : {
       "comment" : "Description of a change marker for lines deleted at the end of the file. The argument is the line number above the deletion",
       "localizations" : {
@@ -1247,6 +1456,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ディスクの内容を読み込む"
+          }
+        }
+      }
+    },
+    "Looking for Git…" : {
+      "comment" : "Shown in Settings while looking for the Git executable",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git を探しています…"
+          }
+        }
+      }
+    },
+    "Match git gui" : {
+      "comment" : "Line staging order option in Settings that puts all kept lines first, like git gui",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "git gui に合わせる"
           }
         }
       }
@@ -1396,6 +1627,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」の一部だけをステージ、アンステージ、または破棄することはできません。"
+          }
+        }
+      }
+    },
+    "Partial line staging:" : {
+      "comment" : "Label of the line staging order pop-up button in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行単位のステージ:"
           }
         }
       }
@@ -1708,6 +1950,17 @@
         }
       }
     },
+    "Side by Side" : {
+      "comment" : "Default diff layout option in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "並べて表示"
+          }
+        }
+      }
+    },
     "Sign-off" : {
       "comment" : "Checkbox under the commit message that adds a Signed-off-by trailer",
       "localizations" : {
@@ -1902,6 +2155,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "件名"
+          }
+        }
+      }
+    },
+    "Swap Line by Line" : {
+      "comment" : "Line staging order option in Settings (default). Old and new lines are interleaved so a selected row swaps sides",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行ごとに入れ替える"
           }
         }
       }
@@ -2159,6 +2423,17 @@
         }
       }
     },
+    "The number of unchanged lines shown around each change." : {
+      "comment" : "Explanation below the context lines field in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更の前後に出す、変更のない行の数です。"
+          }
+        }
+      }
+    },
     "The rebase couldn’t be aborted." : {
       "comment" : "Alert title when git rebase --abort failed",
       "localizations" : {
@@ -2412,6 +2687,17 @@
         }
       }
     },
+    "View > Show Diff Inline changes only the diff you’re viewing." : {
+      "comment" : "Explanation below the default diff layout in Settings. View > Show Diff Inline is the menu item",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「表示」>「差分をインラインで表示」は、見ている差分だけを切り替えます。"
+          }
+        }
+      }
+    },
     "View > Wrap Lines changes only the editor you’re using." : {
       "comment" : "Explanation below the line wrapping checkbox in Settings. View > Wrap Lines is the menu item",
       "localizations" : {
@@ -2430,6 +2716,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ウインドウが非アクティブになったとき"
+          }
+        }
+      }
+    },
+    "When you stage, unstage, or discard some of the lines in a change, “Swap Line by Line” replaces each selected line in place, so a row you select side by side swaps sides. “Match git gui” puts all the lines you keep first, then the lines you selected." : {
+      "comment" : "Explanation below the line staging order in Settings. The quoted names are the options",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更の一部の行だけをステージ、アンステージ、破棄するときの並びです。「行ごとに入れ替える」は選んだ行をその位置で置き換えるので、並べた表示で選んだ行は左右がそのまま入れ替わります。「git gui に合わせる」は、残す行をすべて先に置き、選んだ行をその後に置きます。"
+          }
+        }
+      }
+    },
+    "Word" : {
+      "comment" : "Inline diff granularity option in Settings",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "単語"
           }
         }
       }
@@ -3728,6 +4036,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 個の項目をゴミ箱に入れますか?"
+          }
+        }
+      }
+    },
+    "“%@” doesn’t exist." : {
+      "comment" : "Shown in Settings when the chosen Git doesn’t exist. The argument is the path",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」は存在しません。"
           }
         }
       }

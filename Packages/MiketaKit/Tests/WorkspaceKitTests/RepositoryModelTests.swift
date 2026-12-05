@@ -293,6 +293,70 @@ struct RepositoryModelTests {
         await close(session)
     }
 
+    // MARK: - 開き直し（T52。仕様 SET-05）
+
+    /// git の実行ファイルの設定が変わったら、読み込み済みでも開き直して状態を読む
+    @Test func reopenOpensAgainWhenLoaded() async throws {
+        let session = await startSession()
+        try await session.decideTrust(.trusted)
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+        #expect(git.openCount == 1)
+
+        session.repository.reopen()
+        #expect(Self.isState(session.repository.state, "loading"))
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+        #expect(git.openCount == 2)
+        #expect(client.statusCount == 2)
+        await close(session)
+    }
+
+    /// 使えなかったときも開き直す（設定で使える git を選んだ）
+    @Test func reopenRecoversFromUnavailable() async throws {
+        let session = await startSession()
+        git.setOutcome(.failure(FakeGitError(name: "gitUnsupported")))
+        try await session.decideTrust(.trusted)
+        await waitUntil { Self.isState(session.repository.state, "unavailable") }
+
+        git.setOutcome(.repository(FakeGit.location(workTree: root.path(percentEncoded: false))))
+        session.repository.reopen()
+        await waitUntil { Self.isState(session.repository.state, "loaded") }
+        #expect(git.openCount == 2)
+        await close(session)
+    }
+
+    /// 開いている最中に開き直すと、前の結果は捨て、後から開いたものを当てる
+    @Test func reopenDuringOpenDiscardsTheFirstResult() async throws {
+        let session = await startSession()
+        git.holdOpens()
+        try await session.decideTrust(.trusted)
+        await git.waitForOpens(1)
+
+        git.setOutcome(.notRepository)
+        session.repository.reopen()
+        await git.waitForOpens(2)
+        git.releaseOpens()
+        await waitUntil { Self.isState(session.repository.state, "notRepository") }
+        await settle()
+        #expect(client.statusCount == 0)
+        #expect(Self.isState(session.repository.state, "notRepository"))
+        await close(session)
+    }
+
+    /// 未確認と制限モードでは開かない（git を実行しない。WS-07）
+    @Test(arguments: [TrustDecision?.none, .restricted])
+    func reopenDoesNothingWhenNotTrusted(decision: TrustDecision?) async throws {
+        let session = await startSession()
+        if let decision {
+            try await session.decideTrust(decision)
+        }
+        await waitUntil { Self.isState(session.repository.state, decision == .restricted ? "restricted" : "unchecked") }
+
+        session.repository.reopen()
+        await settle()
+        #expect(git.openCount == 0)
+        await close(session)
+    }
+
     /// 最初の状態の読み取りに失敗したら `.unavailable`
     @Test func initialStatusFailureIsUnavailable() async throws {
         let session = await startSession()

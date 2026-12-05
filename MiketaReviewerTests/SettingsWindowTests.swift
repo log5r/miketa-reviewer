@@ -27,13 +27,21 @@ func yieldUntil(
 struct SettingsWindowTests {
     private func makeController(
         defaults: UserDefaults = EditorTestSupport.makeUserDefaults(),
-        settings: AppSettings? = nil
+        settings: AppSettings? = nil,
+        locate: @escaping GitExecutableStatus.Locate = SettingsWindowTests.foundGit
     ) -> SettingsWindowController {
-        SettingsWindowController(
-            settings: settings ?? AppSettings(userDefaults: defaults),
+        let settings = settings ?? AppSettings(userDefaults: defaults)
+        return SettingsWindowController(
+            settings: settings,
             userDefaults: defaults,
+            gitStatus: GitExecutableStatus(settings: settings, locate: locate),
             animatesResize: false
         )
+    }
+
+    /// git を実行しない探し方。手動指定があればそれを、なければ `/usr/bin/git` を返す
+    nonisolated static let foundGit: GitExecutableStatus.Locate = { override in
+        GitExecutableStatus.Located(url: override ?? URL(filePath: "/usr/bin/git"), version: "git version 2.50.1")
     }
 
     // MARK: - ウィンドウの体裁
@@ -60,15 +68,17 @@ struct SettingsWindowTests {
         #expect(!(window is NSPanel))
     }
 
-    /// ペインは「一般」と「エディタ」の 2 つだけ。中身は SwiftUI を NSHostingController で載せる
-    @Test func hasGeneralAndEditorPanes() throws {
+    /// ペインは「一般」「エディタ」「差分」「Git」の 4 つ（T52）。中身は SwiftUI を NSHostingController で載せる
+    @Test func hasGeneralEditorDiffAndGitPanes() throws {
         let controller = makeController()
         let items = controller.tabViewController.tabViewItems
-        #expect(items.map { $0.identifier as? String } == ["general", "editor"])
-        #expect(items.map(\.label) == [String(localized: "General"), String(localized: "Editor")])
+        #expect(items.map { $0.identifier as? String } == ["general", "editor", "diff", "git"])
+        #expect(items.map(\.label) == [
+            String(localized: "General"), String(localized: "Editor"), String(localized: "Diff"), String(localized: "Git"),
+        ])
         #expect(items.allSatisfy { $0.image != nil })
         let panes = items.compactMap { $0.viewController as? SettingsPaneHostingController }
-        #expect(panes.map(\.pane) == [.general, .editor])
+        #expect(panes.map(\.pane) == [.general, .editor, .diff, .git])
         #expect(panes.allSatisfy { $0.sizingOptions.isEmpty })
     }
 
@@ -124,6 +134,54 @@ struct SettingsWindowTests {
     @Test func unknownSavedPaneOpensGeneral() {
         let defaults = EditorTestSupport.makeUserDefaults { $0.set("agents", forKey: SettingsWindowController.DefaultsKey.selectedPane) }
         #expect(makeController(defaults: defaults).selectedPane == .general)
+    }
+
+    /// 「差分」と「Git」のペインも、幅はほかと同じで、高さは中身の理想の高さ（T52）
+    @Test func diffAndGitPanesFitTheWindow() throws {
+        let controller = makeController()
+        let window = try #require(controller.window)
+        let contentView = try #require(window.contentView)
+        for pane in [SettingsPane.diff, .git] {
+            let hosting = try #require(
+                controller.tabViewController.tabViewItems.compactMap { $0.viewController as? SettingsPaneHostingController }
+                    .first { $0.pane == pane }
+            )
+            controller.selectedPane = pane
+            #expect(window.title == pane.title)
+            #expect(hosting.idealContentSize.width == SettingsPane.contentWidth)
+            #expect(hosting.idealContentSize.height > 0)
+            #expect(contentView.frame.size == hosting.idealContentSize)
+        }
+    }
+
+    // MARK: - git の実行ファイル（SET-05。T52）
+
+    /// 選んだ git のパスが設定に入る。存在しないパスは入らない（探す）
+    @Test func chosenGitGoesToTheSettings() throws {
+        let defaults = EditorTestSupport.makeUserDefaults()
+        let settings = AppSettings(userDefaults: defaults)
+        let controller = makeController(defaults: defaults, settings: settings)
+
+        controller.applyChosenGit(URL(filePath: "/bin/sh"))
+        #expect(settings.gitExecutablePath == URL(filePath: "/bin/sh"))
+        #expect(defaults.string(forKey: AppSettings.Key.gitExecutablePath) == "/bin/sh")
+
+        controller.applyChosenGit(URL(filePath: "/no/such/git"))
+        #expect(settings.gitExecutablePath == nil)
+        #expect(defaults.object(forKey: AppSettings.Key.gitExecutablePath) == nil)
+    }
+
+    /// git を選ぶパネルはファイルだけで、隠しファイルも出す。最初のディレクトリは手動指定か、解決した git のディレクトリ
+    @Test func gitPanelStartsAtTheCurrentGit() {
+        let chosen = SettingsWindowController.makeGitPanel(current: URL(filePath: "/opt/homebrew/bin/git"), located: .locating)
+        #expect(chosen.canChooseFiles)
+        #expect(!chosen.canChooseDirectories)
+        #expect(!chosen.allowsMultipleSelection)
+        #expect(chosen.showsHiddenFiles)
+        #expect(chosen.directoryURL?.path(percentEncoded: false).hasPrefix("/opt/homebrew/bin") == true)
+
+        let located = SettingsWindowController.makeGitPanel(current: nil, located: .found(path: "/usr/bin/git", version: "git version 2.50.1"))
+        #expect(located.directoryURL?.path(percentEncoded: false).hasPrefix("/usr/bin") == true)
     }
 
     // MARK: - フォント（SET-03）

@@ -3,6 +3,7 @@ import GitCLI
 import GitKit
 @testable import LocalHost
 import ProcessKit
+import Synchronization
 import Testing
 import WorkspaceKit
 
@@ -70,11 +71,14 @@ struct LocalGitIntegrationTests {
         return path
     }
 
-    private func makeHost(_ path: String, git: Bool = true) throws -> LocalWorkspaceHost {
+    private func makeHost(
+        _ path: String, git: Bool = true, gitOverride: @escaping @Sendable () async -> URL? = { nil }
+    ) throws -> LocalWorkspaceHost {
         var executor = GitRepositoryExecutor.Configuration()
         executor.environmentOverrides = Self.isolation
         let configuration = LocalGitConfiguration(
             shellEnvironment: ShellEnvironment(fixed: ProcessEnvironment(environment)),
+            gitOverride: gitOverride,
             executor: executor
         )
         return try LocalWorkspaceHost(folder: URL(filePath: path, directoryHint: .isDirectory), git: git ? configuration : nil)
@@ -93,6 +97,33 @@ struct LocalGitIntegrationTests {
 
     private static func snapshot(_ session: WorkspaceSession) -> RepositorySnapshot? {
         if case .loaded(let snapshot) = session.repository.state { snapshot } else { nil }
+    }
+
+    // MARK: - git のパスの設定（T52。仕様 SET-05）
+
+    /// 設定の git のパスは開くたびに読む。存在しないパスでは理由つきで使えず、設定を戻して開き直すと開ける
+    @Test(.timeLimit(.minutes(1)))
+    func gitOverrideIsReadOnEachOpen() async throws {
+        let repository = try makeRepository("repo")
+        let override = Mutex<URL?>(URL(filePath: base + "/missing/git"))
+        let host = try makeHost(repository, gitOverride: { override.withLock { $0 } })
+        let session = makeSession(host)
+        session.start()
+        try await session.decideTrust(.trusted)
+        #expect(try await eventually {
+            if case .unavailable = session.repository.state { true } else { false }
+        })
+        guard case .unavailable(let error) = session.repository.state else { return }
+        guard case GitError.gitNotFound(let url) = error else {
+            Issue.record("git が見つからない理由でない: \(error)")
+            return
+        }
+        #expect(url?.path(percentEncoded: false) == base + "/missing/git")
+
+        override.withLock { $0 = nil }
+        session.repository.reopen()
+        #expect(try await eventually { Self.snapshot(session) != nil })
+        await close(session)
     }
 
     // MARK: - 制限モード（仕様 WS-07、NFR-11）

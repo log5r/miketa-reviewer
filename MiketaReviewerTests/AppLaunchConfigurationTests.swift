@@ -160,19 +160,31 @@ struct AppLaunchConfigurationTests {
         #expect(!DebugLaunchOptions(arguments: ["app", "-MiketaIsolateGitConfig", "1"]).isolatesGitConfig)
     }
 
-    @Test func gitConfigurationIsolatesOnlyWithTheArgument() {
+    @Test func gitConfigurationIsolatesOnlyWithTheArgument() async {
         let shellEnvironment = ShellEnvironment(fixed: ProcessEnvironment(["PATH": "/usr/bin"]))
+        let settings = EditorTestSupport.makeSettings()
         let normal = AppLaunchConfiguration(isUnitTestHost: false, debugOptions: DebugLaunchOptions())
-            .makeGitConfiguration(shellEnvironment: shellEnvironment)
+            .makeGitConfiguration(shellEnvironment: shellEnvironment, settings: settings)
         #expect(normal.executor.environmentOverrides.isEmpty)
-        #expect(normal.gitOverride == nil)
+        #expect(await normal.gitOverride() == nil)
         #expect(normal.shellEnvironment === shellEnvironment)
 
         let isolated = AppLaunchConfiguration(
             isUnitTestHost: false,
             debugOptions: DebugLaunchOptions(arguments: ["app", "-MiketaIsolateGitConfig", "YES"])
-        ).makeGitConfiguration(shellEnvironment: shellEnvironment)
+        ).makeGitConfiguration(shellEnvironment: shellEnvironment, settings: settings)
         #expect(isolated.executor.environmentOverrides == ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"])
+    }
+
+    /// 設定の git のパス（SET-05）は、ホストが開くたびに読む（T52）。変えた後に読むと新しい値になる
+    @Test func gitConfigurationReadsTheSettingEachTime() async throws {
+        let settings = EditorTestSupport.makeSettings()
+        let configuration = AppLaunchConfiguration(isUnitTestHost: false, debugOptions: DebugLaunchOptions())
+            .makeGitConfiguration(shellEnvironment: ShellEnvironment(fixed: ProcessEnvironment([:])), settings: settings)
+        #expect(await configuration.gitOverride() == nil)
+
+        settings.gitExecutablePath = URL(filePath: "/bin/sh")
+        #expect(await configuration.gitOverride() == URL(filePath: "/bin/sh"))
     }
 
     /// 通常の起動では、ログインシェルから取得する。作っただけでは取得を始めない（始めるのは AppDelegate）

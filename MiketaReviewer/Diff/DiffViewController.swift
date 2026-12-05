@@ -13,8 +13,13 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     static let tableAccessibilityIdentifier = "diff-table"
 
     private(set) var content: DiffViewContent
-    /// 変更の前後に見せる行の数
-    let contextLineCount: Int
+    /// 変更の前後に見せる行の数（設定は T52。SET-04）。変えると展開を捨てて組み立て直し、見ていた行の近くを見せたままにする
+    var contextLineCount: Int {
+        didSet {
+            guard contextLineCount != oldValue else { return }
+            contextLineCountDidChange()
+        }
+    }
     /// この変更（`LineDiff.changes` の番号）だけを見せる（ガターの変更マーカーのポップオーバー。T50）。
     /// nil ならファイル全体（見出しと折りたたみの行を含む）
     let focusedChange: Int?
@@ -80,7 +85,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         }
     }
 
-    /// 行内差分の粒度（設定は T52）
+    /// 行内差分の粒度（設定は T52。SET-04）
     var inlineGranularity: InlineGranularity {
         get { decorations.inlineOptions.granularity }
         set { decorations.inlineOptions.granularity = newValue }
@@ -477,6 +482,24 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         rowsWillChange()
         renderContext.layout = newLayout
         rows = makeRows(for: content.diff, layout: newLayout)
+        rowsDidChange()
+        guard isViewLoaded else { return }
+        tableView.reloadData()
+        updateHorizontalScroller()
+        if let anchor {
+            restore(anchor)
+        }
+        requestVisibleDecorations()
+    }
+
+    // MARK: - 文脈行数の変更（T52。SET-04）
+
+    /// 文脈行数が変わった。展開の状態は折りたたみの区間に結び付くので捨て、見ていた行の近くを見せたまま組み立て直す
+    private func contextLineCountDidChange() {
+        let anchor = isViewLoaded ? visibleAnchor() : nil
+        rowsWillChange()
+        expansions = DiffExpansions()
+        rows = makeRows(for: content.diff, layout: layout)
         rowsDidChange()
         guard isViewLoaded else { return }
         tableView.reloadData()

@@ -21,6 +21,7 @@ final class ChangesNavigatorViewController: NSViewController {
 
     private let locator: WorkspaceFileLocator
     private let commands: FileCommandEnvironment
+    private let settings: AppSettings
     private let prompter: any ChangesPrompting
     private let iconProvider = FileTreeIconProvider()
     private let logger = Logger(subsystem: AppLog.subsystem, category: "App.changes")
@@ -58,13 +59,16 @@ final class ChangesNavigatorViewController: NSViewController {
         }
     }
 
+    /// - Parameter settings: 破棄の確認を出すか（`confirmsDiscardingChanges`。SET-05、K7。T52）を、破棄を始めるときに読む
     init(
         session: WorkspaceSession,
         commands: FileCommandEnvironment,
+        settings: AppSettings,
         prompter: any ChangesPrompting = ChangesAlert()
     ) {
         self.session = session
         self.commands = commands
+        self.settings = settings
         self.prompter = prompter
         locator = WorkspaceFileLocator(session: session)
         commitController = CommitViewController(composer: CommitComposer(repository: session.repository, remote: session.remote))
@@ -301,14 +305,16 @@ final class ChangesNavigatorViewController: NSViewController {
         perform { repository in try await repository.unstage(ChangeAction.paths(of: targets)) }
     }
 
-    /// 変更を破棄…（確認つき。K7、K8）
+    /// 変更を破棄…（確認つき。K7、K8。確認は設定で切れる。T52）
     @objc func discardSelectedChanges(_ sender: Any?) {
         let targets = ChangeAction.discard.targets(in: targetItems(for: sender))
         guard canOperate, !targets.isEmpty, let window = view.window else { return }
-        let confirmation = ChangesPresentation.discardConfirmation(for: targets, unsavedDocumentNames: unsavedDocumentNames(among: targets))
+        let confirmation = settings.confirmsDiscardingChanges
+            ? ChangesPresentation.discardConfirmation(for: targets, unsavedDocumentNames: unsavedDocumentNames(among: targets))
+            : nil
         let prompter = prompter
         operationTask = Task { [weak self] in
-            guard await prompter.confirmDiscard(confirmation, on: window) else {
+            if let confirmation, await !prompter.confirmDiscard(confirmation, on: window) {
                 self?.operationTask = nil
                 return
             }

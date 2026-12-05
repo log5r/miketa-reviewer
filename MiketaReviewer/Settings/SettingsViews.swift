@@ -1,4 +1,5 @@
 import AppKit
+import DiffCore
 import SwiftUI
 
 /// UI テストで使う識別子（NFR-09。設計書 2.3）
@@ -11,6 +12,15 @@ enum SettingsIdentifier {
     static let tabWidth = "settings-tab-width"
     static let tabWidthStepper = "settings-tab-width-stepper"
     static let wrapLines = "settings-wrap-lines"
+    static let diffLayout = "settings-diff-layout"
+    static let diffContext = "settings-diff-context"
+    static let diffContextStepper = "settings-diff-context-stepper"
+    static let inlineGranularity = "settings-diff-inline-granularity"
+    static let gitStatus = "settings-git-status"
+    static let chooseGit = "settings-git-choose"
+    static let useDefaultGit = "settings-git-use-default"
+    static let confirmDiscard = "settings-git-confirm-discard"
+    static let lineStagingOrder = "settings-git-line-staging-order"
 }
 
 /// 「一般」のペイン（SET-02）: 外観、自動保存（ED-08。計画 8.3 の G42 の暫定で「非アクティブになったとき」の 1 項目）
@@ -107,6 +117,182 @@ struct EditorSettingsView: View {
             .padding(.top, 8)
         }
         .formStyle(.columns)
+    }
+}
+
+/// 「差分」のペイン（SET-04。T52）: 既定のレイアウト、文脈行数、行内差分の粒度。空白の扱い（DF-08）は P1
+struct DiffSettingsView: View {
+    @Bindable var settings: AppSettings
+
+    /// 文脈行数の欄の書式。範囲外と数でない入力は受け付けない（欄は元の値に戻る）
+    private static let contextFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .none
+        formatter.allowsFloats = false
+        formatter.minimum = NSNumber(value: AppSettings.diffContextLinesRange.lowerBound)
+        formatter.maximum = NSNumber(value: AppSettings.diffContextLinesRange.upperBound)
+        return formatter
+    }()
+
+    var body: some View {
+        Form {
+            LabeledContent(SettingsStrings.diffLayoutLabel) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker(SettingsStrings.diffLayoutLabel, selection: $settings.diffLayout) {
+                        ForEach(DiffLayout.allCases, id: \.self) { layout in
+                            Text(layout.settingsTitle).tag(layout)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier(SettingsIdentifier.diffLayout)
+                    SettingsExplanation(text: SettingsStrings.diffLayoutExplanation)
+                }
+            }
+
+            LabeledContent(SettingsStrings.diffContextLabel) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        // 名前は accessibilityLabel だけで付ける（タブ幅の欄と同じ）
+                        TextField(value: $settings.diffContextLines, formatter: Self.contextFormatter) { EmptyView() }
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 44)
+                            .accessibilityLabel(SettingsStrings.diffContextLines)
+                            .accessibilityIdentifier(SettingsIdentifier.diffContext)
+                        Stepper(value: $settings.diffContextLines, in: AppSettings.diffContextLinesRange) { EmptyView() }
+                            .labelsHidden()
+                            .accessibilityLabel(SettingsStrings.diffContextLines)
+                            .accessibilityIdentifier(SettingsIdentifier.diffContextStepper)
+                        Text(SettingsStrings.lines)
+                            .accessibilityHidden(true)
+                    }
+                    SettingsExplanation(text: SettingsStrings.diffContextExplanation)
+                }
+            }
+            .padding(.top, 8)
+
+            LabeledContent(SettingsStrings.inlineGranularityLabel) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker(SettingsStrings.inlineGranularityLabel, selection: $settings.inlineDiffGranularity) {
+                        ForEach(InlineGranularity.allCases, id: \.self) { granularity in
+                            Text(granularity.settingsTitle).tag(granularity)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier(SettingsIdentifier.inlineGranularity)
+                    SettingsExplanation(text: SettingsStrings.inlineGranularityExplanation)
+                }
+            }
+            .padding(.top, 8)
+        }
+        .formStyle(.columns)
+    }
+}
+
+/// 「Git」のペイン（SET-05、SET-07。T52）: git の実行ファイル、変更の破棄の確認、上級者向けの行単位のステージの並び。
+/// git の挙動の設定（pull の方式など）は置かない（SET-07）。自動 fetch の間隔（GIT-23）は P1
+struct GitSettingsView: View {
+    @Bindable var settings: AppSettings
+    let status: GitExecutableStatus
+    /// 「選択…」。git の実行ファイルを選ぶパネルを出す
+    let chooseGit: () -> Void
+
+    var body: some View {
+        Form {
+            LabeledContent(SettingsStrings.gitExecutableLabel) {
+                VStack(alignment: .leading, spacing: 6) {
+                    GitStatusText(state: status.state)
+                    HStack(spacing: 8) {
+                        Button(SettingsStrings.chooseGit, action: chooseGit)
+                            .accessibilityIdentifier(SettingsIdentifier.chooseGit)
+                        Button(SettingsStrings.useDefaultGit) {
+                            settings.gitExecutablePath = nil
+                        }
+                        .disabled(settings.gitExecutablePath == nil)
+                        .accessibilityIdentifier(SettingsIdentifier.useDefaultGit)
+                    }
+                    SettingsExplanation(text: SettingsStrings.gitExecutableExplanation)
+                }
+            }
+            .onAppear { status.refresh() }
+
+            LabeledContent(SettingsStrings.discardLabel) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(SettingsStrings.confirmDiscard, isOn: $settings.confirmsDiscardingChanges)
+                        .accessibilityIdentifier(SettingsIdentifier.confirmDiscard)
+                    SettingsExplanation(text: SettingsStrings.confirmDiscardExplanation)
+                }
+            }
+            .padding(.top, 8)
+
+            Section {
+                LabeledContent(SettingsStrings.lineStagingOrderLabel) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker(SettingsStrings.lineStagingOrderLabel, selection: $settings.lineStagingOrder) {
+                            ForEach(IndexEdit.LineOrder.allCases, id: \.self) { order in
+                                Text(order.settingsTitle).tag(order)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityIdentifier(SettingsIdentifier.lineStagingOrder)
+                        SettingsExplanation(text: SettingsStrings.lineStagingOrderExplanation)
+                    }
+                }
+            } header: {
+                Text(SettingsStrings.advancedSection)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, 16)
+            }
+        }
+        .formStyle(.columns)
+    }
+}
+
+/// 解決した git のパスと版、または使えない理由。選択でき、読み上げは 1 つの要素にする
+private struct GitStatusText: View {
+    let state: GitExecutableStatus.State
+
+    var body: some View {
+        Group {
+            switch state {
+            case .locating:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(SettingsStrings.locatingGit)
+                        .foregroundStyle(.secondary)
+                }
+            case .found(let path, let version):
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(path)
+                    if !version.isEmpty {
+                        Text(version)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .textSelection(.enabled)
+            case .failed(let reason):
+                Label {
+                    Text(reason)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.yellow)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .frame(maxWidth: 320, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(SettingsIdentifier.gitStatus)
     }
 }
 
