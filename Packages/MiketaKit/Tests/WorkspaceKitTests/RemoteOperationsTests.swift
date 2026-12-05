@@ -461,8 +461,23 @@ struct RemoteOperationsTests {
         #expect(try await session.remote.control(.skip) == .finished)
         await reload(session, to: Self.status(.merge, conflicts: 1))
         try await session.remote.control(.abort)
-        #expect(client.writes == [.control(.revert, .skip), .control(.merge, .abort)])
+        // 中止の前に pre-reset を記録する（計画 3 の M5）
+        #expect(client.writes == [.control(.revert, .skip), .record(.preReset), .control(.merge, .abort)])
         #expect(session.remote.activity == .idle)
+        await close(session)
+    }
+
+    /// pre-reset の記録に失敗したら、中止しない（仕様 RV-01）
+    @Test func abortIsNotRunWhenTheSnapshotFails() async throws {
+        let session = try await loadedSession(Self.status(.rebase, conflicts: 1))
+        client.setRecordFailure(FakeGitError(name: "record"))
+        await #expect(throws: FakeGitError(name: "record")) { try await session.remote.control(.abort) }
+        #expect(client.writes == [.record(.preReset)])
+        #expect(session.remote.activity == .idle)
+        // 続行とスキップは記録しない
+        client.setRecordFailure(nil)
+        try await session.remote.control(.skip)
+        #expect(client.writes == [.record(.preReset), .control(.rebase, .skip)])
         await close(session)
     }
 

@@ -375,4 +375,12 @@ extension GitRepository: SnapshotStore {
     public func record(_ kind: SnapshotKind, scope: SnapshotScope) async throws -> Snapshot {
         try await snapshots.record(kind, scope: scope)
     }
+
+    public func changes(from start: Snapshot, to end: Snapshot) async throws -> [TreeChange] {
+        try await snapshots.changes(from: start, to: end)
+    }
+
+    public func list(scope: SnapshotScope) async throws -> [Snapshot] {
+        try await snapshots.list(scope: scope)
+    }
 }
