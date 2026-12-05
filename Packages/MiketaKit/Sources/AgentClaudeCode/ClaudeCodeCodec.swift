@@ -28,6 +28,8 @@ public struct ClaudeCodeLaunchOptions: Sendable, Hashable {
     public var effort: ReasoningEffort?
     /// 再開するセッション
     public var resume: AgentSessionID?
+    /// 新しいセッションの ID（UUID）。アプリが振り、`--session-id` で渡す。再開のときは使わない
+    public var sessionID: AgentSessionID?
     /// 思考の本文を受け取る（非公開のフラグ。仕様 10.1）
     public var showsThinking: Bool
 
@@ -36,12 +38,14 @@ public struct ClaudeCodeLaunchOptions: Sendable, Hashable {
         model: AgentModelID? = nil,
         effort: ReasoningEffort? = nil,
         resume: AgentSessionID? = nil,
+        sessionID: AgentSessionID? = nil,
         showsThinking: Bool = false
     ) {
         self.mode = mode
         self.model = model
         self.effort = effort
         self.resume = resume
+        self.sessionID = sessionID
         self.showsThinking = showsThinking
     }
 }
@@ -151,6 +155,8 @@ public enum ClaudeCodeCodec {
         }
         if let resume = options.resume {
             arguments += ["--resume", resume.rawValue]
+        } else if let sessionID = options.sessionID {
+            arguments += ["--session-id", sessionID.rawValue]
         }
         return arguments
     }

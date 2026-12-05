@@ -57,9 +57,14 @@ let package = Package(
             dependencies: ["AgentKit", "ProcessKit"],
             swiftSettings: commonSwiftSettings
         ),
+        // 記録を再生する偽のエージェントの CLI（設計書 6.3）。テストだけが使う
+        .executableTarget(
+            name: "FakeAgentCLI",
+            swiftSettings: commonSwiftSettings
+        ),
         .target(
             name: "LocalHost",
-            dependencies: ["WorkspaceKit", "ProcessKit", "GitCLI"],
+            dependencies: ["WorkspaceKit", "ProcessKit", "GitCLI", "AgentKit", "AgentClaudeCode"],
             swiftSettings: commonSwiftSettings
         ),
         .target(
@@ -94,7 +99,7 @@ let package = Package(
         ),
         .testTarget(
             name: "AgentClaudeCodeTests",
-            dependencies: ["AgentClaudeCode", "AgentKit", "ProcessKit"],
+            dependencies: ["AgentClaudeCode", "AgentKit", "ProcessKit", "FakeAgentCLI"],
             resources: [.copy("Fixtures")],
             swiftSettings: commonSwiftSettings
         ),
@@ -110,7 +115,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LocalHostTests",
-            dependencies: ["LocalHost", "WorkspaceKit", "ProcessKit", "GitCLI", "GitKit", "DiffCore"],
+            dependencies: ["LocalHost", "WorkspaceKit", "ProcessKit", "GitCLI", "GitKit", "DiffCore", "AgentKit", "AgentClaudeCode"],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(

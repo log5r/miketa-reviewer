@@ -2491,6 +2491,39 @@ public enum ClaudeCodeCodec {
 
 **確かめたこと（計画 3 の D10）**: 初期化の要求を送らなくても発言を受け付ける（記録 `no-initialize`）。モデルとスラッシュコマンドの一覧が要るので、セッションは最初に送る。推論の強さは `apply_flag_settings` で途中から変えられる。中断した後もセッションは続き、次の発言を受け付ける。
 
+### 6.7 Claude Code のプロバイダとセッション（`AgentClaudeCode`、T59）
+
+```swift
+public struct ClaudeCodeExecutable { var url: URL; var environment: ProcessEnvironment; var version: AgentVersion? }
+public struct ClaudeCodeProvider: AgentProvider {
+    public struct Configuration {
+        var locate: @Sendable () async throws -> ClaudeCodeExecutable?   // 開始と再開のたびに呼ぶ
+        var runner: any ProcessRunning; var timing: ClaudeCodeSession.Timing; var limits: LaunchLimits
+    }
+}
+public actor ClaudeCodeSession: AgentSession {
+    public struct Timing { var initializeTimeout: Duration /* 60 秒 */; var terminationGrace: Duration /* 3 秒 */ }
+}
+public enum ClaudeCodeSessionError: Error {
+    case executableNotFound, startFailed(AgentTermination), startTimedOut(diagnostics: String?)
+    case turnInProgress, unknownPermissionRequest(PermissionRequestID), controlFailed(ClaudeCodeControlError), closed
+}
+public struct ProcessLineTransport: LineTransport   // LongRunningProcess の標準出力の行と標準入力
+// LocalHost
+public struct LocalAgentConfiguration { var shellEnvironment; var claudeOverride: @Sendable () async -> URL?; var runner; var locator; var timing }
+extension ClaudeCodeProvider { static func local(_ configuration: LocalAgentConfiguration) -> ClaudeCodeProvider }
+```
+
+- **開始**: `locate` で `claude` と環境を得て、作業ディレクトリをワークスペースのフォルダにして起動する（仕様 4.6）。新しいセッションの ID はアプリが UUID を振って `--session-id` で渡し、再開は `--resume` に ID を渡す。どちらも CLI が報告する `session_id` と一致する（実機で確認）。思考のフラグは、版が分かって 6.6 の最低版以上のときだけ付ける。起動したら初期化の要求を送り、応答から能力を作ってから返す。応答の前に CLI が終わったら `startFailed`（終了の理由と標準エラーの末尾）、`initializeTimeout` を過ぎたら CLI を終えて `startTimedOut` を投げる。初期化が断られたときは、候補のない能力のまま続ける（発言は受け付けるため。6.6）。
+- **`LocalHost` の組み立て**: 解決済みのシェル環境（4.2）を待ち、`ExecutableLocator` で `claude` を探す（手動指定 → PATH。4.3）。環境は解決済みのシェル環境をそのまま渡し、`LANG` は補わない（計画 3 の D9、8.5 の Q2）。結果はキャッシュしない。
+- **ターン**: `prompt` はターン中なら `turnInProgress` を投げる（計画 3 の M6）。ターンの ID を振って `turnStarted` を出してから本文を送る。`result` を受け取ったら、使用量と `turnEnded` を出す。`system` / `init` で権限モードが変わっていれば `capabilitiesChanged` を出す。
+- **権限要求**: `can_use_tool` は、制御要求の ID と内容を覚えてから `permissionRequest` を出す。`respond` は覚えた内容から 6.6 の応答を作って送り、`permissionRequestResolved` を出す。応答済み、取り下げ済み（`control_cancel_request`）、知らない ID には `unknownPermissionRequest` を投げる。扱わない制御要求にはエラーで応え、`unknown` を出す。
+- **中断、モードとモデル**: `interrupt` はターン中だけ `interrupt` の制御要求を送る（ターンは `cancelled` で終わり、セッションは続く）。`setMode` と `setModel` は制御要求が成功してから能力を変えて `capabilitiesChanged` を出す。断られたら `controlFailed` を投げ、能力は変えない。推論の強さは `set_model` の後に `apply_flag_settings` で変える。
+- **終わり**: 標準出力が閉じたら、CLI が自分で終わるのを `terminationGrace` だけ待ち、終わらなければプロセスグループを終える。待っている権限要求を捨て、`terminated`（終了コードかシグナルと、標準エラーの末尾）を出して列を終える。ターン中に終わっても `turnEnded` は出さず、`terminated` がターンの終わりを兼ねる。`close` はプロセスグループに TERM を送り（`terminationGrace` の後に KILL）、子孫のプロセスも終える。`terminated(.closed)` を出し、以後の操作は `closed` を投げる。
+- **アプリが異常終了したとき**（計画 3 の D11）: CLI は標準入力の終わりを受けて、進行中のターンを終えてから終了コード 0 で終わる（実機で 9〜11 秒）。CLI は残らない。ただしターンの終わりまでは動き続け、権限要求には応えられない。
+- **再開**（D10）: `--resume` で始めても過去のメッセージは流れない。会話の表示はアプリの記録（6.5）から作る。
+- **テスト**: `FakeAgentCLI`（パッケージの実行ターゲット）が筋書きの JSON（`expect`、`send`、`stderr`、`write`、`sleep`、`spawnChild`、`ignoreTerm`、`exit`）を再生し、受け取った行、起動引数、作業ディレクトリをファイルに書き出す。`send` の `"$request_id"` は、最後に受け取った制御要求の ID に置き換える。6.6 の記録をそのまま筋書きにでき、記録の制御要求への応答の ID を、アプリが振った ID に読み替える。テストはリソースのバンドルから上へたどって実行ファイルを探す。実際の CLI のテスト（`MIKETA_LIVE_AGENT_TESTS=1`。`LocalHostTests`）は、一時ディレクトリでの開始、1 ターン、中断、再開と、`LANG` のない環境での日本語を確かめる。
+
 ---
 
 ## 7. 永続化
@@ -3602,7 +3635,7 @@ MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter P
 | nu と fish のシェル環境（4.2） | 開発機に nu と fish がなく、表の引数で実際に取得できるかを確かめていない。nu の `-e` と標準入力が `/dev/null` の組み合わせ、nu と fish から起動した子プロセスに記述子 63 が渡るか | 未確認。自動のテストは偽のシェルで引数だけを確かめる |
 | 折り返しの設定の変更と、個別に切り替えたエディタ（8.1） | 表示メニューの「行を折り返す」で切り替えたエディタを、設定の折り返しを変えたときにどうするか（仕様に定めがない） | 暫定で、切り替えたエディタは閉じるまで自分の状態を保つ（開発者に確認）。案は、設定を変えたら個別の切り替えを捨てて設定に揃える |
 | 等幅でないフォント（2.3） | 標準のフォントパネルでは等幅でないフォントも選べる（SET-03 は「フォント」とだけ定める） | 暫定で、選んだフォントをそのまま使う（ターミナルと同じ。開発者に確認）。案は、等幅でないフォントを受け付けない、等幅フォントだけのポップアップにする |
-| `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 の「`LANG` などを補う」の値と範囲 | フェーズ 2 では補わない（2026-12-03 に決定。仕様 10.8 も直した）。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する。エージェントの CLI に要るかはフェーズ 3 で確かめる |
+| `LANG` を補うか（4.2） | 仕様 10.8 の手順 4 の「`LANG` などを補う」の値と範囲 | フェーズ 2 では補わない（2026-12-03 に決定。仕様 10.8 も直した）。git の実行は 4.4 で `LANG` と `LC_ALL` を固定する。エージェントの CLI には補わなくても日本語を扱えた（フェーズ 3 実装計画の D9）。補うかは同計画の 8.5 の Q2 で確認する |
 | 状態の読み直しの飢餓（2.5 の `RepositoryModel`） | 変化が状態の読み取りより短い間隔で続くと、読み直しがキャンセルされ続け、状態が古いままになる | 既知の限界とする（T34）。案は、一定の時間を超えたらキャンセルせずに読み終えてから次を読む |
 | サブフォルダを開いたときの作業ツリーの変化（3.4） | ワークスペースの外（リポジトリの中）の作業ツリーの変化は監視に届かず、状態を読み直さない。ワークスペースの外の差分のタブ（T55）も、外のファイルを書き換えただけでは計算し直さない | 既知の限界とする（T34）。インデックスと参照の変化は届く |
 | 変更マーカーの比べ直しの待ち時間（8.1） | 入力が止まってから比べ直すまでの時間（仕様 ED-07 は計算し直しの契機だけを定める） | 暫定で 300 ミリ秒（`ChangeMarkerController.defaultDelay`） |
