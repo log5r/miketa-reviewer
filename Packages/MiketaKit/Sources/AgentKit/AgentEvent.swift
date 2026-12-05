@@ -45,7 +45,7 @@ public struct AgentEvent: Sendable, Hashable {
 }
 
 /// 本文や思考の断片
-public struct ContentChunk: Sendable, Hashable {
+public struct ContentChunk: Sendable, Hashable, Codable {
     /// 断片の文字列（Markdown）
     public var text: String
     /// 断片が属するメッセージの ID（分かるとき）。同じ ID の断片を連結する
@@ -70,7 +70,7 @@ public enum ToolCallStatus: String, Sendable, Hashable, Codable {
 }
 
 /// ツール呼び出しが触れる場所（ACP の ToolCallLocation）。AG-12 のファイルの参照に使う
-public struct ToolCallLocation: Sendable, Hashable {
+public struct ToolCallLocation: Sendable, Hashable, Codable {
     /// パス。絶対パスか、セッションの作業ディレクトリからの相対パス
     public var path: String
     /// 1 始まりの行番号（分かるとき）
@@ -84,7 +84,7 @@ public struct ToolCallLocation: Sendable, Hashable {
 
 /// ファイルの編集の提案（AG-07）。Claude Code では権限要求の入力から作る。ファイルを読まないので、
 /// ファイル全体の差分にするのは使う側（T68）が行う
-public enum FileEdit: Sendable, Hashable {
+public enum FileEdit: Sendable, Hashable, Codable {
     /// ファイルの全文を書く（Write）
     case write(path: String, content: String)
     /// 文字列を置き換える（Edit）。`replaceAll` が偽なら最初の 1 か所（一意であることが前提）
@@ -98,7 +98,7 @@ public enum FileEdit: Sendable, Hashable {
 }
 
 /// ツール呼び出しの内容（ACP の ToolCallContent）
-public enum ToolCallContent: Sendable, Hashable {
+public enum ToolCallContent: Sendable, Hashable, Codable {
     /// 文字列（ツールの出力など）
     case text(String)
     /// ファイルの編集
@@ -106,7 +106,7 @@ public enum ToolCallContent: Sendable, Hashable {
 }
 
 /// ツール呼び出し（ACP の tool_call）
-public struct ToolCall: Sendable, Hashable {
+public struct ToolCall: Sendable, Hashable, Codable {
     public var id: ToolCallID
     /// プロバイダでのツールの名前（Read、Edit、Bash など）
     public var name: String
@@ -141,7 +141,7 @@ public struct ToolCall: Sendable, Hashable {
 }
 
 /// ツール呼び出しの更新（ACP の tool_call_update）。nil の項目は変えない
-public struct ToolCallUpdate: Sendable, Hashable {
+public struct ToolCallUpdate: Sendable, Hashable, Codable {
     public var id: ToolCallID
     public var status: ToolCallStatus?
     public var title: String?
@@ -170,14 +170,14 @@ public struct ToolCallUpdate: Sendable, Hashable {
 // MARK: - 計画
 
 /// 計画と TODO（ACP の plan）。届くたびに全体を置き換える
-public struct AgentPlan: Sendable, Hashable {
+public struct AgentPlan: Sendable, Hashable, Codable {
     public var entries: [Entry]
 
     public init(entries: [Entry]) {
         self.entries = entries
     }
 
-    public struct Entry: Sendable, Hashable {
+    public struct Entry: Sendable, Hashable, Codable {
         public var content: String
         public var status: Status
 
@@ -195,7 +195,7 @@ public struct AgentPlan: Sendable, Hashable {
 // MARK: - 権限要求
 
 /// 権限要求（ACP の session/request_permission）
-public struct PermissionRequest: Sendable, Hashable {
+public struct PermissionRequest: Sendable, Hashable, Codable {
     public var id: PermissionRequestID
     /// 要求の対象のツール呼び出し。編集の提案は `content` の `.edit` に入る
     public var toolCall: ToolCall
@@ -224,7 +224,7 @@ public enum PermissionOption: String, Sendable, Hashable, Codable, CaseIterable 
 }
 
 /// 権限要求への応答（設計書 6.1）。「常に」の範囲はセッションの間（仕様 AG-06。CLI の設定ファイルには書かない）
-public enum PermissionDecision: Sendable, Hashable {
+public enum PermissionDecision: Sendable, Hashable, Codable {
     /// 許可する。`revisedEdit` は利用者が直した編集の提案（AG-07。M10）
     case allow(always: Bool, revisedEdit: FileEdit?)
     /// 拒否する。`reason` はエージェントに伝える理由（AG-06）
@@ -252,7 +252,7 @@ public struct UsageUpdate: Sendable, Hashable {
 }
 
 /// ターンの終わり方（ACP の StopReason に、エラーを足したもの）
-public enum StopReason: Sendable, Hashable {
+public enum StopReason: Sendable, Hashable, Codable {
     case endTurn
     case maxTokens
     case maxTurnRequests
@@ -263,7 +263,7 @@ public enum StopReason: Sendable, Hashable {
 }
 
 /// セッションの終わり（設計書 6.2）
-public struct AgentTermination: Sendable, Hashable {
+public struct AgentTermination: Sendable, Hashable, Codable {
     public var reason: Reason
     /// 標準エラーの末尾など、異常終了の手がかり。利用者に見せる
     public var diagnostics: String?
@@ -273,7 +273,7 @@ public struct AgentTermination: Sendable, Hashable {
         self.diagnostics = diagnostics
     }
 
-    public enum Reason: Sendable, Hashable {
+    public enum Reason: Sendable, Hashable, Codable {
         /// アプリが閉じた（`AgentSession.close()`）
         case closed
         /// CLI が終了コードで終わった

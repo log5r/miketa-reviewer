@@ -43,8 +43,8 @@ public protocol TurnNotifying: AnyObject {
 public struct TurnEnvironment {
     /// ワークスペースが信頼済みか（WS-07）
     public var isTrusted: @MainActor () -> Bool
-    /// スナップショット。Git リポジトリでなければ nil（記録しない）
-    public var snapshots: (any SnapshotStore)?
+    /// スナップショット。送るときと終わるときに読む。Git リポジトリでなければ nil（記録しない）
+    public var snapshots: @MainActor () -> (any SnapshotStore)?
     public var documents: any TurnDocumentSaving
     /// 送信の前に保存するか（設定。M7）
     public var savesBeforeAgentMessage: @MainActor () -> Bool
@@ -54,7 +54,7 @@ public struct TurnEnvironment {
 
     public init(
         isTrusted: @escaping @MainActor () -> Bool,
-        snapshots: (any SnapshotStore)?,
+        snapshots: @escaping @MainActor () -> (any SnapshotStore)?,
         documents: any TurnDocumentSaving,
         savesBeforeAgentMessage: @escaping @MainActor () -> Bool,
         askAboutUnsavedDocuments: @escaping @MainActor ([WorkspacePath]) async -> UnsavedDocumentsChoice,
@@ -186,7 +186,7 @@ public final class TurnCoordinator {
         try await saveDocuments()
 
         var start: Snapshot?
-        if let snapshots = environment.snapshots, !withoutSnapshot {
+        if !withoutSnapshot, let snapshots = environment.snapshots() {
             do {
                 start = try await snapshots.record(.turnStart, scope: scope)
             } catch {
@@ -260,7 +260,7 @@ public final class TurnCoordinator {
 
         var end: Snapshot?
         let comparison: TurnSummary.Comparison
-        if let snapshots = environment.snapshots {
+        if let snapshots = environment.snapshots() {
             if let start {
                 do {
                     end = try await snapshots.record(.turnEnd, scope: scope)

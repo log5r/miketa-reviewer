@@ -2,6 +2,7 @@ import AgentClaudeCode
 import AgentKit
 import Foundation
 import ProcessKit
+import WorkspaceKit
 
 /// ローカルのホストがエージェントの CLI を起動するための設定（設計書 6.7）
 public struct LocalAgentConfiguration: Sendable {
@@ -55,5 +56,20 @@ extension ClaudeCodeProvider {
             timing: configuration.timing,
             authStatusTimeout: configuration.authStatusTimeout
         ))
+    }
+}
+
+// MARK: - ホストの口（T63）
+
+extension LocalWorkspaceHost: AgentHosting {
+    /// ワークスペースのフォルダ（正規化したルート）
+    public var agentWorkingDirectory: URL {
+        rootURL
+    }
+
+    /// Claude Code だけを返す（Codex はフェーズ 4）。エージェントの設定がなければ nil
+    public func agentProvider(_ id: AgentProviderID) -> (any AgentProvider)? {
+        guard let agentConfiguration, id == .claudeCode else { return nil }
+        return ClaudeCodeProvider.local(agentConfiguration)
     }
 }

@@ -771,6 +771,7 @@ public func requestOpen(_ request: FileOpenRequest)              // 受け手に
     public private(set) var lastRefreshError: (any Error)?   // 最後の読み直しの失敗。状態は前の読み込み済みのまま
     public func refresh()                              // 読み直しを頼む（読み込み済みと、使えない・リポジトリでないときのやり直し）
     public func reopen()                               // 開き直す（git の実行ファイルの設定が変わった。T52）
+    public var snapshotStore: (any SnapshotStore)? { get }   // 開いたリポジトリ。ターンの境界が使う（6.4。T63）
 }
 public enum RepositoryState: Sendable {
     case unchecked                     // 未確認。始める前と、信頼が未確認（.undetermined）の間
@@ -1259,6 +1260,59 @@ public struct FileNameMatch: Sendable, Hashable, Identifiable {
 | クイックオープン… | ファイル（最近使った項目を開くの次） | ⇧⌘O | `showQuickOpen(_:)` |
 
 - 受け手は `WorkspaceWindowController` なので、ワークスペースのウィンドウがキーでなければ（ウェルカムウィンドウ、設定）無効になる。⇧⌘O はテキスト編集のキーと重ならない（2.1）。⌘P は印刷のまま（仕様 3.1）。
+
+エージェントの領域（T63。仕様 WS-05、WS-07、AG-10、NFR-11。計画 3 の N6）:
+
+ウィンドウのエージェントのセッション（P0 では 1 ウィンドウに 1 つ。6.1）と、その会話を持つモデルを `AgentArea` にする。`WorkspaceKit` に置き、プロバイダ、セッション、ターンの境界（6.4）、記録（6.5）をプロトコル越しに使う。ウィンドウのコントローラが `WorkspaceSession` の信頼とリポジトリを渡して作り（T64）、閉じるときに `close()` を呼ぶ。
+
+```swift
+/// ホストからエージェントのプロバイダを得る口。ローカルのホストは LocalAgentConfiguration を受け取って実装する
+public protocol AgentHosting: Sendable {
+    var agentWorkingDirectory: URL { get }                          // セッションの作業ディレクトリ（仕様 4.6）
+    func agentProvider(_ id: AgentProviderID) -> (any AgentProvider)?   // 使えないプロバイダは nil
+}
+@MainActor @Observable public final class AgentArea {
+    public init(environment: AgentAreaEnvironment)
+    public private(set) var session: AgentAreaSession?        // 今のセッション。なければ nil
+    public private(set) var isStarting: Bool                    // 新しいセッションを始めている最中
+    public private(set) var conversation: ConversationBuilder   // 会話の項目（6.5）
+    public private(set) var lastConversationChange: ConversationChange   // 表示は変わった項目だけを作り直す
+    public private(set) var coordinator: TurnCoordinator?     // 動いているセッションのターンの境界
+    public var state: AgentAreaState { get }                    // ウィンドウの状態に保存するもの（7.2）
+    public func restore(_ state: AgentAreaState) async          // 記録を読んで会話を出す。CLI は起動しない
+    public func startNewSession(provider: AgentProviderID) async throws(AgentAreaError)
+    public func send(_ content: [PromptContent], withoutSnapshot: Bool = false) async throws(AgentAreaError) -> TurnID
+    public func respond(to request: PermissionRequestID, with decision: PermissionDecision) async throws
+    public func interrupt() async throws
+    public func close() async                                  // CLI を終え、記録を書き終えるまで待つ
+}
+public struct AgentAreaEnvironment {
+    var hosting: any AgentHosting
+    var isTrusted: @MainActor () -> Bool                         // WorkspaceSession.isTrusted
+    var store: AgentSessionStore                                 // 索引と記録（6.5、7.2）
+    var turnEnvironment: @MainActor () -> TurnEnvironment        // セッションごとにターンの境界の環境を作る
+    var now: @Sendable () -> Date
+}
+public struct AgentAreaSession {
+    var id: AgentSessionID; var provider: AgentProviderID
+    var status: Status   // suspended（保存した ID。CLI は動いていない）、resuming、running、ended(AgentTermination)
+}
+public enum AgentAreaError: Error {
+    case untrusted                     // WS-07。セッションを作らない
+    case providerUnavailable(AgentProviderID)
+    case noSession, busy               // セッションがない、開始・再開の最中
+    case startFailed(any Error)        // 開始・再開の失敗（プロバイダのエラー）
+    case send(TurnSendError)           // 送信の失敗（6.4）
+}
+```
+
+- 信頼（WS-07、NFR-11）: `startNewSession` と、保存したセッションの再開は、`isTrusted()` が偽なら `untrusted` で断り、プロバイダを呼ばない（CLI を起動しない）。`restore` は CLI を起動しないので、制限モードでも記録を読んで会話を出す。
+- 再開（WS-05、AG-03）: `restore` は保存した ID のセッションを `suspended` にし、記録を読んで会話を組み立てる。CLI は、次に送るときに `resumeSession(保存した ID)` で起動する（開くたびに CLI を起動しない）。起動の後のセッションの ID がプロバイダの返すものと違えば、それを今のセッションにする。セッションが終わった（`ended`）後に送るときも、同じ ID で再開する。
+- 出来事の列: セッションを得たら 1 つの Task で `events` を読み、各出来事を記録し（6.5）、会話に当て、`TurnCoordinator.handle` に渡す。`turnStarted` は、送った本文と組にして記録する（送信の前に本文を覚えて `turnStarted` で使う。送信が戻ってもまだ届いていなければ、ターンの ID と組にして残す）。送信（再開を含む）の最中の送信は、覚えた本文に触れる前に `send(.turnInProgress)` で断る。権限要求への応答（`respond`）も記録する。`terminated` を受けたら `ended` にして、`TurnCoordinator` を手放す。
+- ターンの要約: `turnEnvironment()` が返す環境の通知の受け手を `AgentArea` に差し替えて `TurnCoordinator` を作る。`AgentArea` は要約を記録してから元の受け手（アプリ）に渡す。権限要求の通知もそのまま渡す。
+- ホスト: `LocalWorkspaceHost` は `agents: LocalAgentConfiguration?`（6.7）を受け取り、`AgentHosting` を実装する。作業ディレクトリは正規化したルート、プロバイダは `.claudeCode` のときだけ `ClaudeCodeProvider.local(_:)` を返す（Codex はフェーズ 4）。設定がなければどのプロバイダも nil。
+- 索引（AG-10）: セッションを始めたら索引に足し（作成日時、更新日時）、最初の送信の本文から題名を作る（最初の文字列の内容の 1 行目。前後の空白を除き、80 文字までで切る）。ターンが終わるたびに更新日時を進める。
+- 閉じる: `close()` は出来事の列の Task を止めずにセッションを閉じ（`terminated` まで読む）、記録を書き終えるまで待つ。開始・再開の最中なら、プロバイダの呼び出しが終わるのを待ち、できたセッションを付けずに閉じる（開始・再開の側は `startFailed(CancellationError())` を投げる）。中断の確認（AG-03）は T76 で作る。
 
 ---
 
@@ -2441,7 +2495,7 @@ public final class TurnCoordinator {
 }
 public struct TurnEnvironment {
     var isTrusted: @MainActor () -> Bool
-    var snapshots: (any SnapshotStore)?                  // Git リポジトリでなければ nil（記録しない）
+    var snapshots: @MainActor () -> (any SnapshotStore)?   // 送るときと終わるときに読む。Git リポジトリでなければ nil（記録しない）
     var documents: any TurnDocumentSaving
     var savesBeforeAgentMessage: @MainActor () -> Bool   // 設定（M7。既定でオン）
     var askAboutUnsavedDocuments: @MainActor ([WorkspacePath]) async -> UnsavedDocumentsChoice   // 切ったとき
@@ -2479,8 +2533,44 @@ public enum TurnSendError: Error {
 
 ### 6.5 会話の記録
 
-- Claude Code のセッションは、アプリ側に索引（ID、題名、日時）と、受け取ったイベントの記録（`raw` をそのまま並べた JSON Lines）を持つ（4.6、AG-10）。保存先は 7.1 に従う。
+- Claude Code のセッションは、アプリ側に索引（ID、題名、日時）と、会話の記録（JSON Lines）を持つ（4.6、AG-10）。保存先は 7.1 に従う。
 - Codex は CLI の `thread/list` と `thread/read` を使い、アプリ側には索引だけを持つ。
+
+記録の形式と会話の組み立て（T63。計画 3 の N6）:
+
+```swift
+/// 記録の 1 行の中身。出来事（6.2）のうち表示に使うものと、アプリの側の出来事
+public enum TranscriptEntry: Sendable, Hashable, Codable {
+    case turnStarted(TurnID, prompt: [PromptContent])      // 送った本文と組にする
+    case messageChunk(ContentChunk), thoughtChunk(ContentChunk)
+    case toolCall(ToolCall), toolCallUpdate(ToolCallUpdate), plan(AgentPlan)
+    case permissionRequest(PermissionRequest), permissionRequestResolved(PermissionRequestID)
+    case permissionDecision(PermissionRequestID, PermissionDecision)   // アプリが応えた
+    case turnEnded(TurnID, StopReason)
+    case turnSummary(TurnSummaryRecord)                    // TurnSummary（6.4）の保存する形
+    case terminated(AgentTermination)
+    case unknown                                           // 未知の出来事。raw だけを残す
+    case other                                             // 表示に使わない出来事（使用量、能力の変化）。raw だけを残す
+}
+public struct TranscriptRecord: Sendable, Hashable { var date: Date; var entry: TranscriptEntry; var raw: RawMessage? }
+/// 会話の項目を組み立てる（純粋。記録の読み込みと、受け取るたびの更新に同じものを使う）
+public struct ConversationBuilder: Sendable {
+    public private(set) var items: [ConversationItem]
+    public mutating func apply(_ entry: TranscriptEntry) -> ConversationChange   // none、appended(index)、updated(index)
+}
+public struct ConversationItem: Sendable, Hashable, Identifiable {
+    var id: Int                          // 組み立てた順の番号
+    var content: Content                 // userMessage、agentMessage、thought、toolCall、plan、
+                                         // permissionRequest(要求, 状態)、turnSummary、notice
+}
+```
+
+- 1 行目は見出し `{"formatVersion":1,"provider":"claude-code","sessionID":"…"}`。2 行目からは 1 行に 1 つの `{"date":"…","entry":{…},"raw":…}`。`entry` は Swift の `Codable` の合成した形（列挙の場合の名前をキーにしたオブジェクト）で、`raw` は受け取った行を JSON の値として埋め込む（JSON として読めない行は文字列にする）。`raw` は出来事が持つときだけ書く（6.2 の規則で、1 つのメッセージの行は 1 度だけ書かれる）。
+- `raw` を並べるだけにしないのは、出来事への変換がプロバイダとセッションの状態（ターンの ID など）に依存し、記録だけからは組み立て直せないためである。表示には `entry` を使い、`raw` はプロバイダ固有の情報を失わないために残す。
+- 表示に使わない出来事（`usage`、`capabilitiesChanged`）は、`raw` を持つときだけ `other` として書き、持たなければ書かない（受け取った行を失わないため。使用量の表示は T72 で決める）。`unknown` は `raw` と合わせて書く。
+- 書き込み: 追記だけにする。メインアクターで記録を列に入れ、1 つの Task が順にまとめて書く（順序を保つ）。書き込みの失敗はログ（`WorkspaceKit.agent`）に残して続ける。セッションの ID がファイル名に使えなければ（英数字、`-`、`_`、`.` だけでない、`.` で始まる）記録しない。
+- 読み込み: 見出しが読めない、`formatVersion` がない、未来の版なら、`StateFile` と同じ規則で退避し（`<名前>.unreadable-<日時>.jsonl`）、記録なしで開く。2 行目からは行ごとに読み、読めない行（異常終了で途中まで書いた最後の行、知らない種類）を飛ばす。
+- 組み立て: 本文と思考の断片は、直前の項目が同じ種類で、`messageID` が同じ（どちらも nil を含む）なら連結し、違えば新しい項目にする。ツール呼び出しの更新は、同じ ID の項目に、nil でない項目だけを当てる（ID の項目がなければ捨てる）。権限要求は「待ち」で足し、応答（`permissionDecision`）と取り消し（`permissionRequestResolved`）で状態を変える。ターンの要約は項目にする。エラーで終わったターン（`turnEnded` の `error`）と予期しない終了（`terminated`）は知らせの項目にする。`unknown` は項目にしない。`turnEnded`（エラー以外）は項目にしない（要約が出るため）。
 
 ### 6.6 Claude Code のコーデック（`AgentClaudeCode`）
 
@@ -2627,7 +2717,7 @@ public enum ClaudeCodeAuthStatus { static func loginState(exitCode: Int32, stand
 ├─ trust.json                    信頼の記録（正規化パス → 判定、日時）
 └─ workspaces/<SHA-256(正規化パス) の 16 進>/
    ├─ workspace.json             元のパス、作成日時、最後に開いた日時
-   ├─ window-state.json          WS-05 の復元の範囲（ナビゲータの種類、ツリーの展開、タブ、カーソルとスクロールの位置、分割の幅）
+   ├─ window-state.json          WS-05 の復元の範囲（ナビゲータの種類、ツリーの展開、タブ、カーソルとスクロールの位置、分割の幅、エージェントのセッションの ID）
    ├─ agent-sessions.json        エージェントのセッションの索引
    ├─ transcripts/<session-id>.jsonl   会話の記録（6.5）
    ├─ review-comments.json       レビューコメント（RV-08、P1。P0 はメモリ上だけ）
@@ -2720,6 +2810,37 @@ public struct WindowState: PersistedState {           // window-state.json（WS-
     public var layout: WindowLayout
     public var fileTree: FileTreeState                // T08
     public var openDocuments: OpenDocumentsState      // T11。タブ、並び、選択中のタブ、カーソルとスクロールの位置
+    public var agent: AgentAreaState                  // T63。今のエージェントのセッション（2.5 のエージェントの領域）
+}
+public struct AgentAreaState: Codable, Sendable, Equatable {
+    public var session: AgentSessionReference?        // なければ nil（セッションを始めていない）
+}
+public struct AgentSessionReference: Codable, Sendable, Hashable {
+    public var provider: AgentProviderID
+    public var id: AgentSessionID
+}
+public struct AgentSessionIndex: PersistedState {     // agent-sessions.json（AG-10）
+    public var sessions: [AgentSessionRecord]         // 作成日時の順
+}
+public struct AgentSessionRecord: Codable, Sendable, Hashable {
+    public var provider: AgentProviderID
+    public var id: AgentSessionID
+    public var title: String?                         // 最初の送信の本文から作る（2.5）
+    public var createdAt: Date
+    public var updatedAt: Date
+}
+/// 索引と会話の記録（6.5）の読み書き。ワークスペースの状態のディレクトリを受け取る
+@MainActor public final class AgentSessionStore {
+    public init(directoryURL: URL)                    // workspaces/<識別子>/
+    public func loadIndex() async -> AgentSessionIndex
+    public func updateIndex(_ body: @escaping (inout AgentSessionIndex) -> Void)   // 読み直してから順に書く
+    public func loadTranscript(_ session: AgentSessionReference) async -> TranscriptLoadResult
+    public func recorder(for session: AgentSessionReference) -> TranscriptRecorder?   // ID がファイル名に使えなければ nil
+    public func flush() async                         // 始めた書き込みが終わるまで待つ
+}
+@MainActor public final class TranscriptRecorder {
+    public func append(_ record: TranscriptRecord)    // 列に入れる。書くのはメインアクターの外
+    public func flush() async
 }
 public struct OpenDocumentsState: Codable, Sendable, Equatable {
     public var tabs: [OpenDocumentTabState]           // タブの並び。同じパスは 1 つ、プレビューは多くても 1 つ
@@ -2783,6 +2904,12 @@ extension CoalescingPolicy {
 - 保存のきっかけ: 復元の後に、ウィンドウのコントローラが `Observations { fileTree.expandedPaths }` を購読し、変わるたびに `stateKeeper.update` で写す。ユーザーの展開と折りたたみ、復元した後の除去、T14・T15 の付け替えは、どれもこの経路で保存される。まとめて書くのは `WorkspaceStateKeeper`。購読を復元の後に始めるのは、読み込む前の空の集合で保存済みの状態を上書きしないためである。購読の Task はウィンドウのコントローラが持ち、閉じるときに止める。
 - 購読の確かめ方（T24）: 購読の配送は非同期で、いつ届くかを外から知る手段がない。そのため、ウィンドウのコントローラにテスト用の入口 `waitForSubscribedState(where:) async` を置く。ツリーの展開状態と開いているタブの購読が `stateKeeper.update` で写すたびに、待っている条件を `stateKeeper.windowState` で確かめ、満たしたものを返す（呼んだ時点で満たしていればすぐ返る）。テストは実時間で待たず、変化を起こしてからこれを待つ（`recordCurrentState()` を呼ばない）。満たされないまま止まらないよう、テストには `.timeLimit` を付ける。制限は 5 分にする。テストは並行して始まり、メインアクターを待つ時間も制限に数えられるので、CI（アプリのテスト全体が 1 分を超える）では 1 分だと止まっていなくても時間切れになった。
 - ツリーの選択とスクロール位置は保存しない（WS-05）。
+
+エージェントのセッションと索引（T63。仕様 WS-05、AG-10）:
+
+- ウィンドウの状態の `agent` は `{"session": {"id": "…", "provider": "claude-code"}}`。セッションがなければ `session` を書かない。読めなければ nil にする（版は上げない）。`AgentArea.state` が変わるたびに、ウィンドウのコントローラが `stateKeeper.update` で写す（T64）。
+- 索引 `agent-sessions.json` は `{"formatVersion":1,"sessions":[…]}`。項目ごとに読み、`provider`、`id`、`createdAt`、`updatedAt` のどれかが読めない項目は捨てる。同じプロバイダと ID の 2 つ目以降も捨てる。読めない版の扱いは `StateFile` の規則のとおり。
+- 索引の更新は、前の更新が書き終わるのを待ってからファイルを読み直し、変更を当てて書く（`WorkspaceTrustStore` と同じ。7.3）。読み直しが `failed` なら書かない。
 
 開いているタブ（T11、仕様 WS-05）:
 

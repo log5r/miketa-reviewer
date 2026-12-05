@@ -177,37 +177,7 @@ public struct StateFile<Value: PersistedState>: Sendable {
 
     /// ファイルを `<名前>.unreadable-<UTC の日時>.json` に移し、古い退避を消す。移せなければ nil
     func quarantine(now: Date) -> URL? {
-        let directory = url.deletingLastPathComponent()
-        let base = url.deletingPathExtension().lastPathComponent
-        let pathExtension = url.pathExtension
-        let prefix = "\(base).unreadable-"
-        let stamp = Self.timestamp(now)
-        var destination = directory.appending(path: "\(prefix)\(stamp).\(pathExtension)", directoryHint: .notDirectory)
-        var number = 2
-        while FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
-            destination = directory.appending(path: "\(prefix)\(stamp)-\(number).\(pathExtension)", directoryHint: .notDirectory)
-            number += 1
-        }
-        do {
-            try FileManager.default.moveItem(at: url, to: destination)
-        } catch {
-            Self.logger.error("Could not move aside state file: \(String(describing: error), privacy: .private)")
-            return nil
-        }
-        Self.logger.notice("Moved aside unreadable state file to \(destination.path(percentEncoded: false), privacy: .private)")
-        pruneQuarantined(in: directory, prefix: prefix, pathExtension: pathExtension)
-        return destination
-    }
-
-    /// 退避したファイルのうち、新しい `quarantineLimit` 個を残して消す。名前の日時の順に並べる
-    private func pruneQuarantined(in directory: URL, prefix: String, pathExtension: String) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
-        let quarantined = names
-            .filter { $0.hasPrefix(prefix) && $0.hasSuffix(".\(pathExtension)") }
-            .sorted()
-        for name in quarantined.dropLast(Self.quarantineLimit) {
-            try? FileManager.default.removeItem(at: directory.appending(path: name, directoryHint: .notDirectory))
-        }
+        UnreadableFileQuarantine.moveAside(url, now: now, keeping: Self.quarantineLimit, logger: Self.logger)
     }
 
     /// 異常終了で残った自分の一時ファイル（`.<名前>.<UUID>.tmp`）を消す
@@ -224,6 +194,47 @@ public struct StateFile<Value: PersistedState>: Sendable {
 
     /// `yyyyMMdd'T'HHmmss'Z'`（UTC）
     static func timestamp(_ date: Date) -> String {
+        UnreadableFileQuarantine.timestamp(date)
+    }
+
+    static var logger: Logger { stateLogger }
+}
+
+/// 読めないファイルの退避（設計書 7.2、6.5）。状態のファイルと会話の記録が使う
+enum UnreadableFileQuarantine {
+    /// ファイルを `<名前>.unreadable-<UTC の日時>.<拡張子>` に移し、名前ごとに新しい `limit` 個を残して古い退避を消す。
+    /// 移せなければ nil
+    static func moveAside(_ url: URL, now: Date, keeping limit: Int, logger: Logger) -> URL? {
+        let directory = url.deletingLastPathComponent()
+        let base = url.deletingPathExtension().lastPathComponent
+        let pathExtension = url.pathExtension
+        let prefix = "\(base).unreadable-"
+        let stamp = timestamp(now)
+        var destination = directory.appending(path: "\(prefix)\(stamp).\(pathExtension)", directoryHint: .notDirectory)
+        var number = 2
+        while FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
+            destination = directory.appending(path: "\(prefix)\(stamp)-\(number).\(pathExtension)", directoryHint: .notDirectory)
+            number += 1
+        }
+        do {
+            try FileManager.default.moveItem(at: url, to: destination)
+        } catch {
+            logger.error("Could not move aside unreadable file: \(String(describing: error), privacy: .private)")
+            return nil
+        }
+        logger.notice("Moved aside unreadable file to \(destination.path(percentEncoded: false), privacy: .private)")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        let quarantined = names
+            .filter { $0.hasPrefix(prefix) && $0.hasSuffix(".\(pathExtension)") }
+            .sorted()
+        for name in quarantined.dropLast(limit) {
+            try? FileManager.default.removeItem(at: directory.appending(path: name, directoryHint: .notDirectory))
+        }
+        return destination
+    }
+
+    /// `yyyyMMdd'T'HHmmss'Z'`（UTC）
+    static func timestamp(_ date: Date) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
@@ -232,8 +243,6 @@ public struct StateFile<Value: PersistedState>: Sendable {
             c.year ?? 0, c.month ?? 0, c.day ?? 0, c.hour ?? 0, c.minute ?? 0, c.second ?? 0
         )
     }
-
-    static var logger: Logger { stateLogger }
 }
 
 /// 状態の保存のログ（設計書 9 章）
