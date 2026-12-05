@@ -34,7 +34,8 @@ extension WorkspaceWindowController {
 
     /// 対話パネルのモデルを作る
     static func makeAgentPanelModel(session: WorkspaceSession, area: AgentArea?, hosting: (any AgentHosting)?) -> AgentPanelModel {
-        AgentPanelModel(
+        let documents = session.documents
+        return AgentPanelModel(
             area: area,
             hosting: hosting,
             isTrusted: { session.isTrusted },
@@ -44,6 +45,9 @@ extension WorkspaceWindowController {
                 case .loaded: true
                 case .unchecked, .restricted, .unavailable, .loading: nil
                 }
+            },
+            editProposals: EditProposalSource(resolver: FileLocationResolver(rootURL: session.rootURL)) { proposal in
+                try await documents.editProposalContent(proposal)
             }
         )
     }
@@ -127,6 +131,43 @@ extension WorkspaceWindowController {
     @objc func denyAgentPermission(_ sender: Any?) {
         showAgentPanel()
         agentPanel.respondToPendingPermission(.deny)
+    }
+
+    // MARK: - 編集の提案（AG-07。T68）
+
+    /// 応答を待っている権限要求が片付いたら、その提案のタブを閉じる。購読はウィンドウを閉じるときに止める
+    func observeEditProposals() {
+        guard proposalObservation == nil else { return }
+        let model = agentPanel.model
+        let documents = session.documents
+        proposalObservation = Task {
+            for await pending in Observations({ model.pendingPermissionRequestIDs }) {
+                documents.closeProposals(keeping: pending)
+            }
+        }
+    }
+
+    /// 選択中のタブの編集の提案
+    var selectedEditProposal: EditProposal? {
+        editorTabs.selectedDiffTabViewController?.document.proposal
+    }
+
+    /// 提案のタブの「承認」
+    @objc func approveEditProposal(_ sender: Any?) {
+        guard let proposal = selectedEditProposal else { return }
+        agentPanel.respondToProposal(proposal.requestID, with: .allowOnce)
+    }
+
+    /// 提案のタブの「拒否…」。行と同じく理由を尋ねる
+    @objc func denyEditProposal(_ sender: Any?) {
+        guard let proposal = selectedEditProposal else { return }
+        agentPanel.respondToProposal(proposal.requestID, with: .deny)
+    }
+
+    /// 提案のタブの「編集して承認…」（M10）
+    @objc func reviseEditProposal(_ sender: Any?) {
+        guard let proposal = selectedEditProposal else { return }
+        agentPanel.reviseAndApproveProposal(proposal.requestID)
     }
 
     // MARK: - 参照の添付（AG-05、FT-07、DF-16。T66）

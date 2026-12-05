@@ -18,6 +18,8 @@ struct EditorTabBarItem: Equatable {
     var isDiff = false
     /// ディスクとの比較のタブか（T51。読み上げに「ディスクとの比較」を添え、識別子を分ける）
     var isDiskComparison = false
+    /// 編集の提案のタブか（T68。読み上げに「編集の提案」を添え、識別子を分ける）
+    var isProposal = false
     /// ワークスペースの外の差分のタブか（T55。ツールチップと読み上げに「ワークスペースの外」を添え、識別子を分ける）
     var isOutsideWorkspace = false
 
@@ -44,6 +46,7 @@ final class EditorTabBarView: NSView {
     static let diffTabAccessibilityIdentifierPrefix = "editor-diff-tab:"
     /// ディスクとの比較のタブの識別子の接頭辞（T51）
     static let diskComparisonTabAccessibilityIdentifierPrefix = "editor-disk-comparison-tab:"
+    static let proposalTabAccessibilityIdentifierPrefix = "editor-proposal-tab:"
     /// ワークスペースの外の差分のタブの識別子の接頭辞（T55）。後ろはリポジトリのパス
     static let outsideDiffTabAccessibilityIdentifierPrefix = "editor-outside-diff-tab:"
 
@@ -458,6 +461,9 @@ final class EditorTabItemView: NSView {
         if item.isDiskComparison {
             return DiffTabPresentation.diskComparisonTabAccessibilityLabel(name: item.name)
         }
+        if item.isProposal {
+            return DiffTabPresentation.proposalTabAccessibilityLabel(name: item.name)
+        }
         if item.isOutsideWorkspace {
             return DiffTabPresentation.outsideWorkspaceTabAccessibilityLabel(name: item.name)
         }
@@ -498,6 +504,8 @@ final class EditorTabItemView: NSView {
     override func accessibilityIdentifier() -> String {
         let prefix = if item.isDiskComparison {
             EditorTabBarView.diskComparisonTabAccessibilityIdentifierPrefix
+        } else if item.isProposal {
+            EditorTabBarView.proposalTabAccessibilityIdentifierPrefix
         } else if item.isOutsideWorkspace {
             EditorTabBarView.outsideDiffTabAccessibilityIdentifierPrefix
         } else if item.isDiff {

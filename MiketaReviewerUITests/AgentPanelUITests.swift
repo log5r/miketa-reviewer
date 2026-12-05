@@ -60,8 +60,51 @@ final class AgentPanelUITests: XCTestCase {
     ]
     """
 
+    /// 編集の提案（Edit）の権限要求を出し、許可を受けたらファイルを書き換えて応答を続ける筋書き（T68）。
+    /// `$FILE` は開くフォルダのファイルの絶対パスに置き換える
+    private static let editProposalScenario = """
+    [
+      {"expect": "control_request:initialize"},
+      {"send": {"type": "control_response", "response": {"subtype": "success", "request_id": "$request_id", "response": {}}}},
+      {"send": {"type": "system", "subtype": "init", "session_id": "fake-session", "permissionMode": "default", "slash_commands": []}},
+      {"expect": "user"},
+      {"send": {"type": "control_request", "request_id": "perm-1", "request": {"subtype": "can_use_tool", "tool_name": "Edit", "input": {"file_path": "$FILE", "old_string": "text", "new_string": "edited", "replace_all": false}, "tool_use_id": "toolu_1"}}},
+      {"expect": "control_response"},
+      {"write": {"path": "$FILE", "content": "edited\n"}},
+      {"send": {"type": "stream_event", "api_message_id": "msg_1", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Edited the file."}}}},
+      {"send": {"type": "result", "subtype": "success", "is_error": false, "result": "Edited the file.", "session_id": "fake-session"}}
+    ]
+    """
+
     override func setUpWithError() throws {
         continueAfterFailure = false
+    }
+
+    /// 編集の提案の差分を開いて承認すると、CLI に許可が届き、ファイルが書き換わる。提案のタブは閉じる（T68。AG-07）
+    @MainActor
+    func testApprovingAnEditProposalFromItsDiffTab() throws {
+        let launch = try UITestLaunch(for: self)
+        try launch.createItem("notes.txt")
+        let file = launch.resolvedWorkspacePath + "/notes.txt"
+        launch.agentScenario = Self.editProposalScenario.replacingOccurrences(of: "$FILE", with: file)
+        let (app, window) = try startAndSend("Edit the notes", launch: launch)
+        let showDiff = window.buttons.element(identifiedBy: "agent-permission-show-diff")
+        XCTAssertTrue(showDiff.waitForExistence(timeout: 10))
+        showDiff.click()
+
+        let tab = window.descendants(matching: .any).element(identifiedBy: "editor-proposal-tab:notes.txt")
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        let approve = window.buttons.element(identifiedBy: "diff-proposal-approve")
+        XCTAssertTrue(approve.waitForExistence(timeout: 5))
+        approve.click()
+
+        let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        XCTAssertEqual(reply.value as? String, "Edited the file.")
+        XCTAssertEqual(try permissionAnswer(in: launch)?["behavior"] as? String, "allow")
+        XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "edited\n")
+        XCTAssertFalse(tab.exists)
+        XCTAssertTrue(app.state == .runningForeground)
     }
 
     /// 新しいセッションを始めて本文を送ると、送った本文と応答（Markdown を整形したもの）がパネルに出る

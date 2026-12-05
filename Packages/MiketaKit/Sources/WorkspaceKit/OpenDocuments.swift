@@ -45,7 +45,7 @@ public final class OpenDocuments: FileOpenRequestHandling {
     @ObservationIgnored var diskRecheckRequests: Set<ObjectIdentifier> = []
     /// 自動保存の失敗の番号（T13）。失敗のたびに増える
     @ObservationIgnored var autosaveFailureSerial: UInt64 = 0
-    /// ディスクとの比較の計算の Task（タブごと。T51）
+    /// ディスクとの比較（T51）と編集の提案（T68）の計算の Task（タブごと）
     @ObservationIgnored var diskComparisonTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MiketaReviewer", category: "WorkspaceKit.documents")
@@ -174,6 +174,7 @@ public final class OpenDocuments: FileOpenRequestHandling {
         switch document.kind {
         case .diff: diffLoader?.loadDiff(of: document)
         case .diskComparison: loadDiskComparison(document)
+        case .proposal: loadProposal(document)
         case .file: break
         }
     }
@@ -182,7 +183,7 @@ public final class OpenDocuments: FileOpenRequestHandling {
     private func cancelDiffContent(of document: OpenDocument) {
         switch document.kind {
         case .diff: diffLoader?.cancelDiff(of: document)
-        case .diskComparison: cancelDiskComparison(document)
+        case .diskComparison, .proposal: cancelDiskComparison(document)
         case .file: break
         }
     }
@@ -242,6 +243,9 @@ public final class OpenDocuments: FileOpenRequestHandling {
         }
         if document.kind == .diskComparison {
             loadDiskComparison(document)
+        } else if document.kind == .proposal {
+            // ディスクは、このタブが選ばれていない間にも変わるので、選ぶたびに計算する
+            loadProposal(document)
         } else if let diff = document.diff {
             if diff.isNotLoaded {
                 diffLoader?.loadDiff(of: document)
@@ -370,7 +374,8 @@ public final class OpenDocuments: FileOpenRequestHandling {
     @discardableResult
     public func relocate(for move: PathMove) -> [OpenDocument] {
         // ワークスペースの外の差分のタブ（T55）はワークスペースのパスを持たないので付け替えない
-        let moving = documents.filter { $0.outsideWorkspacePath == nil && move.relocated($0.path) != nil }
+        // 編集の提案のタブ（T68）は付け替えない（CLI が書くのは要求のパスのため）
+        let moving = documents.filter { $0.outsideWorkspacePath == nil && $0.kind != .proposal && move.relocated($0.path) != nil }
         guard !moving.isEmpty else { return [] }
         let destinations = Set(moving.compactMap { document in move.relocated(document.path).map { TabKey(path: $0, kind: document.kind) } })
         let stale = documents.filter { document in
@@ -488,9 +493,13 @@ public final class OpenDocuments: FileOpenRequestHandling {
     /// 保存する状態（タブの並び、選択中のタブ、プレビューか固定か、カーソルとスクロールの位置）。
     /// ディスクとの比較のタブ（T51）は保存せず、それが選択中なら同じパスのエディタのタブを選択中とする
     public var state: OpenDocumentsState {
-        let selection = selected?.kind == .diskComparison ? selected.flatMap { document(at: $0.path) } : selected
+        let selection: OpenDocument? = switch selected?.kind {
+        case .diskComparison: selected.flatMap { document(at: $0.path) }
+        case .proposal: nil
+        default: selected
+        }
         return OpenDocumentsState(
-            tabs: documents.filter { $0.kind != .diskComparison }.map { document in
+            tabs: documents.filter { $0.kind != .diskComparison && $0.kind != .proposal }.map { document in
                 if let repositoryPath = document.outsideWorkspacePath, let comparison = document.diff?.comparison {
                     // ワークスペースの外の差分のタブ（T55）
                     OpenDocumentTabState(repositoryPath: repositoryPath, isPreview: document.isPreview, diff: comparison)
@@ -584,6 +593,8 @@ public final class OpenDocument {
     public let kind: OpenDocumentKind
     /// 差分のタブの状態。`kind` が `.diff` のときだけ（T43）
     public let diff: DiffDocument?
+    /// 編集の提案のタブ（T68）の提案。ほかの文書では nil
+    public let proposal: EditProposal?
     /// ワークスペースの外の差分のタブ（T55）のリポジトリのパス。ほかの文書では nil。
     ///
     /// このタブの `path` は `.root` にする。ルートはどのタブにもならないので、ワークスペースのパスで文書を探す処理
@@ -612,7 +623,18 @@ public final class OpenDocument {
         self.isPreview = isPreview
         self.kind = kind
         self.outsideWorkspacePath = outsideWorkspacePath
+        proposal = nil
         diff = kind.showsDiff ? DiffDocument(comparison: comparison) : nil
+    }
+
+    /// 編集の提案のタブ（T68）。固定で開く
+    init(proposal: EditProposal) {
+        path = proposal.path
+        isPreview = false
+        kind = .proposal
+        outsideWorkspacePath = nil
+        self.proposal = proposal
+        diff = DiffDocument(comparison: nil)
     }
 
     /// ファイルの名前（パスの最後の要素）

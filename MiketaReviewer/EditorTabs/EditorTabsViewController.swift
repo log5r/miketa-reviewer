@@ -186,6 +186,7 @@ final class EditorTabsViewController: NSViewController {
                     isMissingOnDisk: document.diskStatus == .missing,
                     isDiff: document.kind.showsDiff,
                     isDiskComparison: document.kind == .diskComparison,
+                    isProposal: document.kind == .proposal,
                     isOutsideWorkspace: document.outsideWorkspacePath != nil
                 )
             },
@@ -204,7 +205,7 @@ final class EditorTabsViewController: NSViewController {
 
     private func makeTabContent(for document: OpenDocument) -> any EditorTabContent {
         if document.kind.showsDiff {
-            // ディスクとの比較のタブ（T51）は読み取り専用で、選んだ変更の操作を出さない
+            // ディスクとの比較のタブ（T51）と編集の提案のタブ（T68）は読み取り専用で、選んだ変更の操作を出さない
             return DiffTabViewController(
                 document: document, documents: documents, settings: settings,
                 lineOperator: document.kind == .diff ? diffLineOperator : nil, prompter: diffPrompter

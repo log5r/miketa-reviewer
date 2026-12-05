@@ -28,7 +28,11 @@ enum DiffTabPresentation {
         case .notLoaded, .loading:
             return .loading
         case .failed(let error):
-            let message = kind == .diskComparison ? diskComparisonFailureMessage : failureMessage(error)
+            let message = switch kind {
+            case .diskComparison: diskComparisonFailureMessage
+            case .proposal: proposalFailureMessage
+            case .file, .diff: failureMessage(error)
+            }
             return .notice(Notice(title: cannotShowTitle, message: message, actionTitle: nil))
         case .loaded(let content):
             switch content.body {
@@ -67,7 +71,7 @@ enum DiffTabPresentation {
     }
 
     static var showDiffTitle: String {
-        String(localized: "Show Diff", comment: "Button in a diff tab that computes the diff of a large file")
+        String(localized: "Show Diff", comment: "Button that shows a diff: computes a large file's diff in a diff tab, or opens the agent's proposed file edit in a diff tab")
     }
 
     static var cannotShowTitle: String {
@@ -89,6 +93,14 @@ enum DiffTabPresentation {
         String(
             localized: "The file on disk or the editor’s contents couldn’t be read.",
             comment: "Message shown in a tab comparing the editor's unsaved contents with the file on disk, when either side can't be read"
+        )
+    }
+
+    /// 編集の提案のタブで、ディスク上のファイルを読めなかった（T68）
+    static var proposalFailureMessage: String {
+        String(
+            localized: "The file on disk couldn’t be read.",
+            comment: "Message shown in a tab showing the agent's proposed file edit, when the file on disk can't be read"
         )
     }
 
@@ -162,6 +174,11 @@ enum DiffTabPresentation {
                 localized: "This diff is approximate because computing it took too long.",
                 comment: "Note in a diff tab when the diff computation was cut short"
             )
+        case .proposalFragment:
+            String(
+                localized: "The text to replace isn’t in the file exactly once, so only the replaced text is compared.",
+                comment: "Note in a diff tab showing the agent's proposed edit, when the edit can't be applied to the file on disk"
+            )
         }
     }
 
@@ -192,6 +209,11 @@ enum DiffTabPresentation {
             localized: "Editor vs. Disk",
             comment: "Heading in a diff tab that compares the editor's unsaved contents with the file on disk"
         )
+    }
+
+    /// 編集の提案のタブの見出し（T68）
+    static var proposalTitle: String {
+        String(localized: "Proposed Edit", comment: "Heading in a diff tab that shows a file edit proposed by the agent")
     }
 
     /// バナーの「比較する」（T51。外部変更の衝突のバナーと、差分のタブの未保存の変更のバナー）
@@ -239,6 +261,14 @@ enum DiffTabPresentation {
         String(
             localized: "\(path) — Outside Workspace",
             comment: "Tooltip of a diff tab for a file outside the opened folder (in the same Git repository). The argument is the path from the repository root"
+        )
+    }
+
+    /// 編集の提案のタブの読み上げのラベル（「a.txt、編集の提案」。T68）
+    static func proposalTabAccessibilityLabel(name: String) -> String {
+        String(
+            localized: "\(name), Proposed Edit",
+            comment: "Accessibility label of a tab showing a file edit proposed by the agent. The argument is the file name"
         )
     }
 

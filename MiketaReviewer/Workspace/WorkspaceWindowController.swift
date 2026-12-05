@@ -59,6 +59,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     var agentStateObservation: Task<Void, Never>?
     /// エージェントのメニューのコマンドの処理（テストで終わりを待つ）
     var agentCommandTask: Task<Void, Never>?
+    /// 応答を待っている権限要求の購読（T68。片付いた提案のタブを閉じる）
+    var proposalObservation: Task<Void, Never>?
 
     /// 新しいウィンドウの中身の大きさ
     static let defaultContentSize = NSSize(width: 1100, height: 720)
@@ -113,6 +115,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                 path: location.path, presentation: .preview, movesFocusToEditor: true,
                 line: location.line, column: location.column
             ))
+        }
+        // 権限要求の行の「差分を表示」は、提案のタブを固定で開く（T68）
+        agentPanel.onShowProposal = { [weak session] proposal in
+            session?.documents.openProposal(proposal)
         }
         self.agentPanel = agentPanel
         splitViewController = WorkspaceSplitViewController(
@@ -179,6 +185,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         sourceControlTask?.cancel()
         agentStateObservation?.cancel()
         agentCommandTask?.cancel()
+        proposalObservation?.cancel()
     }
 
     /// タイトルにフォルダの表示名を、`representedURL` にフォルダを設定する。
@@ -660,6 +667,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         observeBranchForSubtitle()
         observeSourceControl()
         observeSelectedDiffTab()
+        observeEditProposals()
     }
 
     /// `session.trust` の変化を受けて、制限モードの表示を切り替える（設計書 2.4）。購読はウィンドウを閉じるときに止める
@@ -792,6 +800,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         sourceControlObservation = nil
         quickOpenController?.dismiss(restoringFocus: false)
         agentCommandTask?.cancel()
+        proposalObservation?.cancel()
+        proposalObservation = nil
         closeAgentArea()
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
         stateKeeper.saveNow()

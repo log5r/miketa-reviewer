@@ -35,6 +35,13 @@ struct ChatRowContent {
     var disclosure: Disclosure?
     /// 本文の下に出すボタン（応答を待っている権限要求。T67）
     var permissionChoices: [PermissionChoice] = []
+    /// 選択肢の前に「差分を表示」を出すか（応答を待っている編集の提案。T68）
+    var showsProposalDiff = false
+
+    /// 本文の下にボタンの列があるか
+    var hasButtons: Bool {
+        !permissionChoices.isEmpty || showsProposalDiff
+    }
 }
 
 enum ChatRowPresentation {
@@ -49,7 +56,15 @@ enum ChatRowPresentation {
     /// - Parameters:
     ///   - isExpanded: 折りたためる行（思考、ツール呼び出し）を開いているか
     ///   - links: ファイルの参照をリンクにする（T65）。nil ならリンクにしない
-    static func content(for content: ConversationItem.Content, isExpanded: Bool = false, links: ChatFileLinks? = nil) -> ChatRowContent {
+    /// 権限要求の編集の提案の要約（T68）。ファイル名と、計算していれば追加・削除の行数
+    struct ProposalInfo: Equatable {
+        var name: String
+        var summary: EditProposalSummary?
+    }
+
+    static func content(
+        for content: ConversationItem.Content, isExpanded: Bool = false, links: ChatFileLinks? = nil, proposal: ProposalInfo? = nil
+    ) -> ChatRowContent {
         switch content {
         case .userMessage(_, let prompt):
             return ChatRowContent(style: .user, text: plain(userText(prompt), font: ChatMarkdown.bodyFont, color: .textColor))
@@ -63,7 +78,7 @@ enum ChatRowPresentation {
         case .plan(let plan):
             return ChatRowContent(style: .secondary, text: planText(plan))
         case .permissionRequest(let request, let state):
-            return permission(request, state: state, isExpanded: isExpanded, links: links)
+            return permission(request, state: state, isExpanded: isExpanded, links: links, proposal: proposal)
         case .turnSummary(let summary):
             return secondary(turnSummaryText(summary))
         case .notice(let notice):
@@ -178,12 +193,18 @@ enum ChatRowPresentation {
 
     /// 権限要求の行（T67。AG-06）。題（ツール呼び出しの要約）と、応答を待つ間は詳細（コマンド、編集）とボタンを出す。
     /// 応えた後は状態を添え、詳細は折りたためる行にする
-    static func permission(_ request: PermissionRequest, state: PermissionRequestState, isExpanded: Bool, links: ChatFileLinks?) -> ChatRowContent {
+    static func permission(
+        _ request: PermissionRequest, state: PermissionRequestState, isExpanded: Bool, links: ChatFileLinks?, proposal: ProposalInfo? = nil
+    ) -> ChatRowContent {
         let call = request.toolCall
         let summary = AgentStrings.toolSummary(call.kind, name: call.name, subject: toolSubject(call, links: links))
         let title = AgentStrings.permissionRequested(title: summary)
         let output = NSMutableAttributedString(attributedString: plain(title, font: .boldSystemFont(ofSize: NSFont.systemFontSize), color: .labelColor))
         let isPending = state == .pending
+        if let proposal {
+            output.append(plain("\n", font: secondaryFont, color: .secondaryLabelColor))
+            output.append(proposalSummary(proposal))
+        }
         if let status = permissionStatus(state) {
             output.append(plain("\n" + status, font: secondaryFont, color: .secondaryLabelColor))
         }
@@ -201,8 +222,21 @@ enum ChatRowPresentation {
         let disclosure: ChatRowContent.Disclosure? = isPending || details.length == 0 ? nil : (isExpanded ? .expanded : .collapsed)
         return ChatRowContent(
             style: .permission, text: output, disclosure: disclosure,
-            permissionChoices: isPending ? PermissionChoice.choices(for: request) : []
+            permissionChoices: isPending ? PermissionChoice.choices(for: request) : [],
+            showsProposalDiff: isPending && proposal != nil
         )
+    }
+
+    /// 編集の提案の要約の行（「a.swift  +3 −1」。行数は緑と赤）。行数を計算するまでは名前だけ
+    static func proposalSummary(_ proposal: ProposalInfo) -> NSAttributedString {
+        let output = NSMutableAttributedString(attributedString: plain(proposal.name, font: secondaryFont, color: .secondaryLabelColor))
+        if let summary = proposal.summary {
+            output.append(plain("  ", font: secondaryFont, color: .secondaryLabelColor))
+            output.append(plain("+\(summary.addedLines)", font: secondaryFont, color: .systemGreen))
+            output.append(plain(" ", font: secondaryFont, color: .secondaryLabelColor))
+            output.append(plain("−\(summary.removedLines)", font: secondaryFont, color: .systemRed))
+        }
+        return output
     }
 
     /// 応えた後の状態の文。待っている間は nil

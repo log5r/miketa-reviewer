@@ -273,4 +273,26 @@ enum AgentStrings {
         localized: "Default", comment: "Item of the agent's permission mode, model, or reasoning effort pop-up button when the current value is the CLI's default and unknown"
     )
     static let skipModeConfirm = String(localized: "Switch", comment: "Button of the warning that switches to an agent permission mode that skips permission prompts")
+
+    // MARK: - 編集の提案（T68。AG-07）
+
+    static let showDiff = String(localized: "Show Diff", comment: "Button that shows a diff: computes a large file's diff in a diff tab, or opens the agent's proposed file edit in a diff tab")
+    static let approve = String(localized: "Approve", comment: "Button that approves the agent's proposed file edit")
+    static let editAndApprove = String(
+        localized: "Edit and Approve…", comment: "Button that opens an editor to change the agent's proposed file edit before approving it"
+    )
+    static let reviseTitle = String(localized: "Edit the proposed change", comment: "Title of the sheet that edits the agent's proposed file edit before approving it")
+
+    /// 「編集して承認…」のシートの説明。Write は全文、Edit は置換の後の文字列を直す
+    static func reviseMessage(name: String, isWholeFile: Bool) -> String {
+        isWholeFile
+            ? String(
+                localized: "Edit the contents the agent writes to “\(name)”, then approve.",
+                comment: "Message of the sheet that edits the agent's proposed file contents. The argument is a file name"
+            )
+            : String(
+                localized: "Edit the text that replaces the original in “\(name)”, then approve.",
+                comment: "Message of the sheet that edits the replacement text of the agent's proposed edit. The argument is a file name"
+            )
+    }
 }

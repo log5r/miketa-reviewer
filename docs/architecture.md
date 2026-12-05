@@ -270,6 +270,7 @@ AppDelegate
   - ワークスペースの外（絶対パス、`~/`、`..` で出るもの）と、ないファイルはリンクにしない（計画 3 の M15）。
   - リンクの値はファイルの URL（行と桁は断片の `L12`、`L12C3`）。押されたら（`textView(_:clickedOnLink:at:)`）参照に戻し、`FileOpenRequest(path:presentation: .preview, movesFocusToEditor: true, line:column:)` で開く。ツリーのクリックと同じプレビュータブで、エディタにフォーカスを移してその行へ移る。
 - 権限要求（T67。AG-06、M9）: 行の題は「許可を求めています: 」とツール呼び出しの要約（`swift test を実行` など）で、応答を待つ間は詳細（コマンド、編集の − と +）を開いたまま出し、本文の下に標準のプッシュボタン（小）を「今回だけ許可」「常に許可」「拒否…」の順に並べる。「常に許可」は CLI が選択肢に含めたとき（Claude Code では `permission_suggestions` があるとき）だけ出し、範囲はセッションの間（CLI の設定ファイルには書かない）。「拒否…」はウィンドウのシートの警告で理由（省略可。欄にフォーカス）を尋ね、「拒否」で `reject(always: false, reason:)` を送る。取りやめたら送らない。応えた後はボタンを消し、状態（「今回だけ許可しました」「このセッションの間は許可しました」「拒否しました: 理由」、CLI が取り下げたら「取り下げられました」）を添え、詳細は折りたためる行にする。キーボードでは「エージェント」のメニューの項目で、応答を待っている最初の要求に応える。応答に失敗したら、知らせに「エージェントに応答を送れませんでした。」を出す。
+- 編集の提案（T68。AG-07、M10）: 権限要求に編集の提案（ワークスペースの中のファイル）があれば、題の下にファイル名と追加・削除の行数（`+3 −1`。計算するまでは名前だけ）を出し、応答を待つ間はボタンの先頭に「差分を表示」を置く。押すと提案のタブ（2.5 の「編集の提案のタブ」）を開く。タブの「承認」「拒否…」「編集して承認…」も同じ要求に応え、要求が片付いたらタブを閉じる。
 - 権限モード、モデル、推論の強さ（T67。AG-08、AG-09、AG-28、NFR-11）: 送るボタンの左に、小さい標準のポップアップボタンを 3 つ並べる（狭ければ名前を切る）。候補は動いているセッションの能力（`AgentArea.capabilities`）から作り（`AgentControlsState`。純粋な値）、候補がない選択とセッションがないときは出さない。今の値が候補にない（CLI が解決したモデルの ID など）ときは先頭に足して選ぶ。今の値が分からない（CLI が報告していない）ときは、候補の先頭を選んだように見せず、先頭に「既定」を足して選ぶ（「既定」を選んでも送らない。モデルを変えるときは推論の強さを渡さない）。ターン（送信の最中を含む）の間、能力が切り替えを許さないとき、候補が 1 つのときは無効にし、モードと推論の強さはツールチップで理由を出す。推論の強さの候補は今のモデルのもので、モデルを変えるときは、新しいモデルにある今の強さだけを渡す。モードの名前は、知っている Claude Code のモードは訳し（`default`「権限を確認」、`acceptEdits`「編集を自動で許可」、`plan`「計画モード」、`auto`「自動」、`dontAsk`「確認しない」、`bypassPermissions`「権限の確認を省略」）、知らないものは CLI の名前か ID にする。権限確認を省略するモード（`AgentMode.skipsPermissionPrompts`。Claude Code の `auto` と `bypassPermissions`。M9）は、項目に警告の記号を付け、選ぶとシートの警告（既定のボタンは「キャンセル」、「切り替える」は破壊的な操作の体裁）で確かめてから切り替える。取りやめたら選択を戻す。切り替えに失敗したら知らせに出す。既定の権限モードは CLI の既定（`default`。設定は T75）。
 - コードブロックの塗り分け（`ChatCodeHighlighter`）: 作り直した行に言語の分かるコードブロックがあれば、150 ms 待ってから（ストリーミング中に塗り直しを重ねない）メインアクターの外でパースとハイライトのクエリを行い、色（エディタと同じ `SyntaxTheme`）を当てる。待つ間に行が作り直されたら、前の塗りはやめる。
 - 入力欄（T64、T66。AG-04）: `ChatInputTextView`（NSTextView のサブクラス）。送るキーは設定（`AppSettings.agentSendKey`。7.1。設定画面の項目は T75）の 2 つから選ぶ。`return`（既定）は Return と ⌘Return で送り、⇧Return と ⌥Return で改行する。`commandReturn` は ⌘Return で送り、Return と ⇧Return で改行する（計画 3 の 8.5 の Q3）。変換中（`hasMarkedText()`）の Return は、どちらの設定でも送らない（確定に使う）。⌘Return はキーの割り当てがなく `insertNewline(_:)` に届かないので、`performKeyEquivalent(with:)` で、入力欄が最初の応答者のときだけ受ける。セッションがなければ、送るときに新しいセッションを始める。送れなければ本文を戻す（送っている間に書いた下書きは消さず、戻した本文の後に空行を挟んで続ける）。ターン中も入力欄には書けるが送れない（AG-04）。
@@ -282,7 +283,7 @@ AppDelegate
   - メニューの「選択範囲をエージェントに追加」（DF-16）: 選択中のタブがエディタなら選択した行（選択の終わりが行の先頭なら、その行は含めない。選択がなければファイル全体）、差分なら選択した行（行の選択がなければ文字の選択にかかる行。終わりが行の先頭なら、その行は含めない）の新しい側の行番号（新しい側の行がなければファイル全体）の参照を入れる。ワークスペースの外の差分のタブでは無効。
   - どれも、信頼済みで、エージェントがあるときだけ有効。
 - 「エージェント」のメニュー（N7）: 「表示」の後の「ソース管理」と「ウインドウ」の間。項目は「新しいセッション」（⌃⌘N。⌘N は新規ファイル。受け手はワークスペースのウィンドウの `startNewAgentSession(_:)`）。インスペクタを開き、検出を待ってから始め、入力欄にフォーカスを移す。今のセッションは閉じる（記録は残る）。有効なのは、信頼済みで、エージェントがあり、開始・再開の最中でないとき。ほかの項目は「停止」（⌘.。進行中の操作を止める標準のキー。`stopAgentTurn(_:)`。有効なのは止められるとき）、区切り、「今回だけ許可」（⌃⌘Y。`allowAgentPermissionOnce(_:)`）、「常に許可」（⌃⌥⌘Y。`allowAgentPermissionAlways(_:)`）、「拒否…」（⌃⌘⌫。`denyAgentPermission(_:)`）（T67。応答を待っている要求があるときだけ有効。「常に許可」は選択肢にあるときだけ）、区切り、「選択範囲をエージェントに追加」（⌃⌘A。`addSelectionToAgent(_:)`）（T66）。エージェントのコマンドを足すタスク（T68 以降）は、このメニューに項目を足す。
-- 識別子（NFR-09）: パネル `agent-panel`、会話 `agent-conversation`、入力欄 `agent-message-field`、送信 `agent-send-button`、停止 `agent-stop-button`、権限モード `agent-mode-popup`、モデル `agent-model-popup`、推論の強さ `agent-effort-popup`、権限要求のボタン `agent-permission-allow-once` / `agent-permission-allow-always` / `agent-permission-deny`、拒否の理由の欄 `agent-deny-reason-field`、新しいセッション `agent-new-session-button`、知らせ `agent-banner`、行の本文 `agent-row-user` / `agent-row-agent` / `agent-row-secondary` / `agent-row-notice` / `agent-row-permission`。
+- 識別子（NFR-09）: パネル `agent-panel`、会話 `agent-conversation`、入力欄 `agent-message-field`、送信 `agent-send-button`、停止 `agent-stop-button`、権限モード `agent-mode-popup`、モデル `agent-model-popup`、推論の強さ `agent-effort-popup`、権限要求のボタン `agent-permission-allow-once` / `agent-permission-allow-always` / `agent-permission-deny`、差分を表示 `agent-permission-show-diff`、拒否の理由の欄 `agent-deny-reason-field`、新しいセッション `agent-new-session-button`、知らせ `agent-banner`、行の本文 `agent-row-user` / `agent-row-agent` / `agent-row-secondary` / `agent-row-notice` / `agent-row-permission`。
 
 ファイル内の検索と行へ移動（T19。仕様 ED-03）:
 
@@ -1080,6 +1081,7 @@ public enum OpenDocumentKind: Sendable, Hashable {
     case file                                  // エディタのタブ
     case diff                                  // 差分のタブ。比較対象は OpenDocument.diff が持つ
     case diskComparison                        // ディスクとの比較のタブ（T51。下の「ディスクとの比較のタブ」）
+    case proposal                              // 編集の提案のタブ（T68。下の「編集の提案のタブ」）
 }
 public enum DiffTabLocation: Sendable, Hashable {   // 差分のタブが指すファイル（T55）
     case workspace(WorkspacePath)              // ワークスペースの中
@@ -1151,6 +1153,7 @@ public enum DiffNote: Sendable, Hashable {
     case lineEndingDiffers(old: LineEnding, new: LineEnding)
     case lfsPointer                     // 両側か片側が LFS のポインタ（実体は比べない）
     case approximate                    // 時間切れか計算量の上限で打ち切った（DF-17、仕様 4.4）
+    case proposalFragment               // 編集の提案（T68）を当てられず、置換の前後だけを比べた
 }
 ```
 
@@ -1204,6 +1207,45 @@ public enum DiskComparisonError: Error, Sendable, Hashable {
 - 衝突が解けたとき: タブは閉じない（利用者が開いたタブを勝手に閉じない）。「自分の変更を保持」では本文もディスクも変わらないので、内容はそのまま。「ディスクの内容を読み込む」では、読み直しの契機で計算し直して「変更なし」になる。
 - 保存（WS-05。計画 2 の 8.4 の H8）: 保存しない。エディタの未保存の変更は復元しない（ED-16 は P1）ので、復元しても比べる意味がないためである。選択中のタブがこれなら、同じパスのエディタのタブを選択中として保存する。
 - 画面: 差分のタブの画面（`DiffTabViewController`。8.2）を使う。比較対象のポップアップの代わりに「エディタ対ディスク」の見出しを出し、未保存の変更のバナー、選んだ変更の操作、次・前のファイルへの移動（「変更」ナビゲータの並びにないため）は出さない。読めなかったときの案内は「ディスク上のファイルかエディタの内容を読めませんでした。」にする。タブのアイコンは差分のタブと同じで、読み上げは「名前、ディスクとの比較」、UI テストの識別子の接頭辞は `editor-disk-comparison-tab:`。
+
+編集の提案のタブ（T68。仕様 AG-07。計画 3 の 8.1 の M10、8.3 の N8）:
+
+```swift
+public struct EditProposal: Sendable, Hashable {                              // 権限要求の編集の提案
+    public var requestID: PermissionRequestID
+    public var path: WorkspacePath                                            // CLI が書くファイル
+    public var edit: FileEdit
+    public init?(_ request: PermissionRequest, resolver: FileLocationResolver)   // 提案がない、ワークスペースの外なら nil
+}
+public enum EditProposalComputer {                                            // 旧 = ディスク、新 = 提案を当てた内容
+    public struct Texts: Sendable, Hashable { public var old: String; public var new: String; public var isFragment: Bool }
+    public static func texts(of edit: FileEdit, disk: String?) -> Texts      // disk はディスクの本文。ないなら nil
+    public struct Input: Sendable { public var disk: Data?; public var edit: FileEdit; public var allowsLargeFile: Bool }
+    @concurrent public static func compute(_ input: Input, options: LineDiffOptions = .init()) async throws -> DiffTabContent
+}
+public struct EditProposalSummary: Sendable, Hashable {                       // 行の要約（追加と削除の行数）
+    public var addedLines: Int, removedLines: Int
+    public init?(_ content: DiffTabContent)                                   // テキストの差分でなければ nil
+}
+extension OpenDocument {
+    public let proposal: EditProposal?                                        // kind が .proposal のときだけ
+}
+extension OpenDocuments {
+    @discardableResult
+    public func openProposal(_ proposal: EditProposal) -> OpenDocument      // 要求ごとに 1 つ。固定で開いて選ぶ
+    public func proposalDocument(for request: PermissionRequestID) -> OpenDocument?
+    public func closeProposals(keeping pending: Set<PermissionRequestID>)    // 片付いた要求のタブを閉じる
+    public func editProposalContent(_ proposal: EditProposal) async throws -> DiffTabContent   // 行の要約のため（タブを開かずに計算する）
+}
+```
+
+- 提案の新しい内容: Write は全文。Edit は、ディスクの本文に置換を当てる。全置換でなければ、置換の前の文字列がちょうど 1 か所にあるときだけ当てる（Claude Code の Edit と同じ前提）。全置換なら 1 か所以上で、すべてを置き換える。置換の前の文字列が見つからないか、一意でない（全置換でなく 2 か所以上）か、ファイルがないときは、ファイル全体の差分を作れないので、置換の前後の文字列同士を比べ、注記（`.proposalFragment`）を出す。置換の前の文字列が空で、ファイルがないか空なら、置換の後の文字列を全文とする（ファイルを作る Edit）。
+- 計算: ディスクとの比較のタブ（T51）と同じく Git を使わずに `OpenDocuments` が行う（`diffLoader` を通さない）。ディスクの内容をホストの `readFile` で読み、`TextFileDecoder` で復号してから提案を当てる。ディスク側がバイナリか復号できなければ `.binary`、閾値を超えたら `.tooLarge`、同じなら `.identical`。新しい側の形式は、ディスクの形式（ないなら UTF-8）とし、エンコーディングの注記は出さない。改行コードの違いは注記に出す。選んだ変更の操作の前提（T46）は作らない。選ばれるたびに計算し、選択中なら同じパスの作業ツリーの変化でも計算し直す（提案を承認する前にディスクが変わりうるため）。計算の Task はディスクとの比較のタブと同じ表に持つ（テストは `waitForPendingDiskComparisons()` で待つ）。
+- 一覧と識別: `OpenDocuments.documents` に入れ、中身は `OpenDocument.diff`（`comparison` は nil）に持つ。権限要求ごとに 1 つで、エディタのタブ、Git の差分のタブ、ディスクとの比較のタブとは別。開いていればそのタブを選ぶ。行の「差分を表示」は明示の操作なので固定で開き、選択中のタブの右に入れる。
+- 片付いたとき: 権限要求が応えられた、取り下げられた、セッションが終わったら、そのタブを閉じる。ウィンドウのコントローラが会話の応答を待っている権限要求を購読し、`closeProposals(keeping:)` を呼ぶ。
+- 名前変更・移動: 付け替えない（CLI が書くのは要求のパスのため）。保存（WS-05）: 保存しない（権限要求は復元しない）。選択中のタブがこれなら、選択中のタブを保存しない。
+- 権限要求の行（2.3）: 提案があれば、ファイル名と追加・削除の行数（`EditProposalSummary`。`OpenDocuments.editProposalContent(_:)` で計算し、計算するまでは名前だけ）と、「差分を表示」を出す。
+- 画面: 差分のタブの画面（`DiffTabViewController`。8.2）を使う。比較対象のポップアップの代わりに「編集の提案」の見出しと、「編集して承認…」「拒否…」「承認」のボタンを出す。未保存の変更のバナー、選んだ変更の操作、次・前のファイルへの移動は出さない。ボタンは応答者の連鎖でウィンドウのコントローラに送り、対話パネルが要求の ID で応える（要求がもう待っていなければ何もしない）。「拒否…」は行と同じく理由を尋ねる。「編集して承認…」（M10）はシートのエディタ（等幅の `NSTextView`）に、Write は全文、Edit は置換の後の文字列を入れて直させ、「承認」（⌘Return。Return は改行）で `PermissionDecision.allow(always: false, revisedEdit:)` を返す（直していなければ `revisedEdit` は nil）。取りやめ（⎋）とウィンドウを閉じたときは応えない。シートを出している間に要求が片付いたら、承認しても送らない。読めなかったときの案内は「ディスク上のファイルを読めませんでした。」にする。タブの読み上げは「名前、編集の提案」、UI テストの識別子の接頭辞は `editor-proposal-tab:`、見出しとボタンは `diff-proposal-title`、`diff-proposal-edit-approve`、`diff-proposal-deny`、`diff-proposal-approve`、シートのエディタは `agent-revise-edit-text`。
 
 ファイル名の索引とクイックオープン（T20。仕様 NAV-01、NFR-01）:
 
@@ -3309,6 +3351,7 @@ public enum DiffRowBuilder {   // DiffLayout は .sideBySide / .inline。API の
 - 差分の後処理（ハンクの境界をずらす処理など）は、git のソースを読まずに書く。参考にするのは論文と、MIT・BSD 系のライセンスの実装（VS Code、JGit）とその説明だけにし、参考にしたものを変更の説明に残す。git（LGPL の部分を含む）の書き写しにならないようにするためである（2026-12-03 に決定）。
 - 並列表示の長い行は折り返さず、左右の列の横スクロールを同期する（2026-12-03 に決定）。実現の方法は T42 で決めた（下の「差分ビュー」の横スクロール）。
 - DF-10（差分内での編集）の方式は未定（11 章）。
+- 差分のタブの比較対象は、Git の比較対象（3 つ）、ディスクとの比較（T51）、編集の提案（T68。2.5 の「編集の提案のタブ」）である。提案を直す操作は差分の中での編集（DF-10）でなく、シートのエディタで行う（計画 3 の M10）。
 
 差分ビュー（T42。仕様 DF-01、DF-04、DF-05、DF-07、NFR-02、NFR-09。中央のタブに載せるのは T43）:
 
