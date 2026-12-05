@@ -14,7 +14,7 @@ let package = Package(
         // 全 OS。iOS でのビルド検査はこのプロダクトだけを対象にする（設計書 1.3）
         .library(name: "MiketaCore", targets: ["DiffCore", "GitKit", "WorkspaceKit", "SyntaxKit", "AgentKit"]),
         // macOS 専用
-        .library(name: "MiketaMac", targets: ["ProcessKit", "LocalHost", "GitCLI"]),
+        .library(name: "MiketaMac", targets: ["ProcessKit", "LocalHost", "GitCLI", "AgentClaudeCode"]),
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.2"),
@@ -53,6 +53,11 @@ let package = Package(
             swiftSettings: commonSwiftSettings
         ),
         .target(
+            name: "AgentClaudeCode",
+            dependencies: ["AgentKit", "ProcessKit"],
+            swiftSettings: commonSwiftSettings
+        ),
+        .target(
             name: "LocalHost",
             dependencies: ["WorkspaceKit", "ProcessKit", "GitCLI"],
             swiftSettings: commonSwiftSettings
@@ -85,6 +90,12 @@ let package = Package(
         .testTarget(
             name: "AgentKitTests",
             dependencies: ["AgentKit"],
+            swiftSettings: commonSwiftSettings
+        ),
+        .testTarget(
+            name: "AgentClaudeCodeTests",
+            dependencies: ["AgentClaudeCode", "AgentKit", "ProcessKit"],
+            resources: [.copy("Fixtures")],
             swiftSettings: commonSwiftSettings
         ),
         .testTarget(
