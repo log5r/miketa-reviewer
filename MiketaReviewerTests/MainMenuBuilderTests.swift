@@ -76,6 +76,25 @@ struct MainMenuBuilderTests {
         #expect(groups[1] == expected.map(\.0))
     }
 
+    /// 「エージェント」のメニュー（T77。NFR-08）は、エージェントのコマンドをこの並びですべて持ち、どの項目にもキーがある。
+    /// 編集の提案への応答（承認、拒否、編集して承認）は提案のタブのボタンと権限要求の項目（⌃⌘Y、⌃⌘⌫）で行うので、項目を足さない
+    @Test func agentMenuCoversEveryAgentCommand() throws {
+        let menu = try submenu(at: 5)
+        #expect(menu.items.compactMap(\.action) == [
+            #selector(WorkspaceWindowController.startNewAgentSession(_:)),
+            #selector(WorkspaceWindowController.resumeAgentSession(_:)),
+            #selector(WorkspaceWindowController.stopAgentTurn(_:)),
+            #selector(WorkspaceWindowController.allowAgentPermissionOnce(_:)),
+            #selector(WorkspaceWindowController.allowAgentPermissionAlways(_:)),
+            #selector(WorkspaceWindowController.denyAgentPermission(_:)),
+            #selector(WorkspaceWindowController.addSelectionToAgent(_:)),
+            #selector(WorkspaceWindowController.addReviewComment(_:)),
+        ])
+        let commands = menu.items.filter { !$0.isSeparatorItem }
+        #expect(commands.allSatisfy { !$0.keyEquivalent.isEmpty && !$0.title.isEmpty })
+        #expect(Set(commands.map(\.title)).count == commands.count)
+    }
+
     /// ソース管理 > コミット…（T47。計画 2 の G21）。入力欄へ移るだけなので、キー等価を付けない（コミットは入力欄の ⌘↩）
     @Test func sourceControlMenuStartsWithCommit() throws {
         let menu = try submenu(at: 4)

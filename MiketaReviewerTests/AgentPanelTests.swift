@@ -262,6 +262,20 @@ final class AgentPanelTests {
         #expect(withoutAgent.agentPanel.model.state.banner == .unavailable)
     }
 
+    /// 「エージェント」のメニューの項目は、どれもウィンドウが有効・無効を決める（T77）。エージェントのないウィンドウでは、
+    /// どの項目も無効になる（既定の「有効」に落ちない）
+    @Test func everyAgentMenuItemIsValidatedByTheWindow() async throws {
+        defer { closeAll() }
+        let agentMenu = try #require(MainMenuBuilder(appName: "MiketaReviewer").build().menu.items[5].submenu)
+        let items = agentMenu.items.filter { !$0.isSeparatorItem }
+        #expect(items.count == 8)
+        let withoutAgent = try makeWindowController(provider: nil)
+        await withoutAgent.prepare()
+        for item in items {
+            #expect(!withoutAgent.validateMenuItem(item), "\(item.title)")
+        }
+    }
+
     /// 開いたら CLI を探し、新しいセッションを始めて送ると、応答がパネルに出る。セッションの ID をウィンドウの状態に写す
     @Test func startingASessionAndSendingShowsTheReply() async throws {
         defer { closeAll() }
