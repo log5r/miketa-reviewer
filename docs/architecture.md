@@ -286,7 +286,7 @@ AppDelegate
 - 一覧は `NSOutlineView`（サイドバーの見た目。グループの行は `isGroupItem`）。ファイルの行は、アイコン、ファイル名、親のフォルダ（副の文字）、状態の文字（M、A、D、R、C、T、U、?）を出す。状態は文字と形でも示し、色に頼らない（NFR-09）。行のアクセシビリティのラベルは「ファイル名、状態、グループ」にする（例:「main.swift、変更、未ステージ」）。名前変更とコピーは、元のパスも読み上げとヘルプタグに入れる。
 - 状態ごとの表示（`RepositoryModel.state`）: 未確認と読み込み中は進捗の表示、制限モードは説明と「フォルダを信頼…」（ウィンドウの `trustWorkspace(_:)` へ送る）、リポジトリでないときは `git init` の提案と「Git リポジトリを作成」（`RepositoryModel.initializeRepository()`。WS-06、GIT-10）、git が見つからないときと古いときは理由と導入の案内（`GitError.gitNotFound`、`gitNotRunnable`、`gitUnsupported`）、そのほかの使えない状態は理由を出す。読み込み済みで変更がなければ「変更はありません」を出す。読み直しの失敗（`lastRefreshError`）は、一覧を残したまま下部に 1 行で知らせる。
 - 操作はファイル単位の「ステージ」「アンステージ」「変更を破棄…」で、対象は `ChangeAction.targets(in:)` が選んだ行から決める。複数を選んだときは、操作できる行だけに行う（1 つもなければ項目は無効）。ステージは未ステージ、未追跡、競合（解決の印）、アンステージはステージ済み、破棄は未ステージと未追跡だけである（ステージ済みの変更は戻さない。仕様 GIT-03）。ステージとアンステージには名前変更の元のパスも渡す（元の削除だけがステージに残らないようにする）。コピーの元は渡さない（元は変わっておらず、渡すと元にある別の変更までステージ・アンステージする）。
-- 破棄の確認（NFR-06。計画 2 の K7、K8）: ウィンドウのシートの `NSAlert` で、「キャンセル」を既定（Return）、「変更を破棄」を破壊的な操作のボタン（既定にしない）にする。説明には、未ステージの変更をステージした内容（なければ最後のコミット）に戻すこと、未追跡のファイルはゴミ箱に移すこと、破棄の前の状態をスナップショットとして記録することを書く。対象に未保存の変更がある開いている文書があれば、その名前を説明に足す。確認を切る設定（SET-05）は T52 で足し、それまでは常に確認する。
+- 破棄の確認（NFR-06。計画 2 の K7、K8）: ウィンドウのシートの `NSAlert` で、「キャンセル」を既定（Return）、「変更を破棄」を破壊的な操作のボタン（既定にしない）にする。説明には、未ステージの変更をステージした内容（なければ最後のコミット）に戻すこと、未追跡のファイルはゴミ箱に移すこと、破棄の前の状態をスナップショットとして記録することを書く。対象に未保存の変更がある開いている文書があれば、その名前を説明に足す。設定の「変更を破棄する前に確認」（`AppSettings.confirmsDiscardingChanges`。SET-05、K7。T52）が切ってあれば、確認を出さずに破棄する。ナビゲータは設定を `NavigatorDescriptor.available(for:fileCommands:settings:)` から受け、破棄を始めるときに読む。
 - 操作の失敗は、ウィンドウのシートで知らせる（`ErrorPresenter`）。スナップショットで除外したファイル（大きすぎる、ネストしたリポジトリ）があれば、破棄の後にその旨を知らせる。
 - コンテキストメニューは「ステージ」「アンステージ」「変更を破棄…」、区切り、「Finder に表示」。「Finder に表示」はファイルのナビゲータと同じセレクタ（`showInFinder(_:)`）なので、ファイルメニューの項目（⌥⌘R）も一覧で働く。削除したファイルとワークスペースの外のファイルは対象にしない。
 - 「ソース管理」のメニュー（L6。Xcode の「Integrate」に当たる）は「表示」と「ウインドウ」の間に置く。項目は「ステージ」「アンステージ」「変更を破棄…」、区切り、「Git リポジトリを作成」（T47 で先頭に「コミット…」と区切りを足した。下の「コミットの入力欄」）。受け手は、ステージなどが「変更」ナビゲータ（一覧にフォーカスがあるとき）か差分のタブ（差分の表にフォーカスがあるとき。選んだ行に対して働く。T46）、リポジトリの作成がワークスペースのウィンドウである。ステージなどにキー等価は付けない（Xcode にも既定のキーがなく、⌘⌫ などはテキスト編集の標準のキーと重なるため）。後続のタスク（T47〜T49）は、コミット、ブランチ、リモート、進行中の操作の項目をこのメニューに足す。
@@ -428,20 +428,32 @@ extension RemoteOperations {
 }
 ```
 
-設定ウィンドウの組み立て（T21。仕様 SET-01〜SET-03、ED-08、NFR-08。アプリターゲットの `MiketaReviewer/Settings/`）:
+設定ウィンドウの組み立て（T21、T52。仕様 SET-01〜SET-05、ED-08、NFR-08。アプリターゲットの `MiketaReviewer/Settings/`）:
 
 ```swift
 enum SettingsPane: String, CaseIterable {               // 並びがツールバーの並び。rawValue は識別子
-    case general, editor
-    var title: String { get }                            // 「一般」「エディタ」。ツールバーの項目名とウィンドウのタイトル
+    case general, editor, diff, git
+    var title: String { get }                            // 「一般」「エディタ」「差分」「Git」。ツールバーの項目名とウィンドウのタイトル
     var symbolName: String { get }                       // SF Symbols
 }
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    init(settings: AppSettings, userDefaults: UserDefaults, animatesResize: Bool = true)
+    init(settings: AppSettings, userDefaults: UserDefaults, gitStatus: GitExecutableStatus, animatesResize: Bool = true)
     var selectedPane: SettingsPane { get set }
     func present()                                       // 前面に出す（なければ作らない。作るのは AppDelegate）
 }
 final class SettingsTabViewController: NSTabViewController   // tabStyle = .toolbar
+
+@MainActor @Observable final class GitExecutableStatus {   // 「Git」のペインに出す、解決した git（T52。SET-05）
+    enum State: Equatable {
+        case locating                                    // 探している
+        case found(path: String, version: String)        // 見つけたパスと `--version` の行
+        case failed(String)                              // 使えない理由の文（GitError から作る）
+    }
+    typealias Locate = @Sendable (_ override: URL?) async throws -> LocatedExecutable
+    init(settings: AppSettings, locate: @escaping Locate)
+    private(set) var state: State
+    func refresh()                                       // 探し直す。探している途中なら止めて始め直す
+}
 ```
 
 - 開き方: `AppDelegate.showSettingsWindow(_:)`（アプリケーションメニューの「設定…」、⌘,。2.1）。初めて開くときに `SettingsWindowController` を作って持ち、以後は同じウィンドウを前面に出す（ウィンドウは 1 つだけ）。閉じても破棄しない（謝辞のウィンドウと同じ）。
@@ -451,9 +463,16 @@ final class SettingsTabViewController: NSTabViewController   // tabStyle = .tool
 - 最後に選んだペインと、ウィンドウの位置（`NSWindow.frameDescriptor`）は `AppServices.userDefaults` に保存し（キー `SettingsSelectedPane`、`SettingsWindowFrame`）、次に開くときに戻す（Safari、Mail、Xcode と同じく最後のペインで開く）。`setFrameAutosaveName` は `UserDefaults.standard` に書くので使わない（UI テストが利用者の設定に書かないため。10.2）。保存したペインの識別子が読めなければ「一般」で開く。
 - フォント（SET-03）: 「エディタ」のペインに今のフォントの名前と大きさを出し、「変更…」で標準のフォントパネル（`NSFontPanel`）を出す（テキストエディット、ターミナル、Xcode と同じ）。押すと `NSFontManager.shared` の `target` を設定ウィンドウのコントローラにし、今のフォントを選択として渡してパネルを出す。パネルの `changeFont(_:)` は `convert(_:)` で得たフォントを `AppSettings.editorFont` に入れる。システムの等幅フォント（名前が `.` で始まる。`.AppleSystemUIFontMonospaced-…`）を選んだときは名前を nil（システムの等幅フォント）にし、大きさだけを入れる（`.` で始まる名前は保存しない）。パネルの項目は書体、大きさ、コレクションに限る（`validModesForFontPanel(_:)`）。設定ウィンドウを閉じたら、`target` が自分なら外してパネルを閉じる。エディタの `CodeTextView` は `usesFontPanel = false` なので、パネルの変更を受けない。
 - 「一般」のペイン: 外観（ポップアップ。システム、ライト、ダーク）、自動保存（チェックボックス「ウインドウが非アクティブになったとき」と説明。計画 8.3 の G42 の暫定で 1 項目だけ）。「エディタ」のペイン: フォント、タブ幅（数の欄とステッパー。範囲外の入力は欄の書式で受け付けない）、行の折り返し（チェックボックスと、表示メニューの「行を折り返す」はそのエディタだけを切り替えることの説明）。
-- 項目のないペインは出さない。後のフェーズでは、`SettingsPane` に場合を足し（並びがツールバーの並びになる）、SwiftUI のビューを作って `SettingsPane.makeContentView` に足し、項目を `AppSettings`（7.1）に足す。差分（SET-04）と Git（SET-05）はフェーズ 2、エージェント（SET-06）はフェーズ 3、不可視文字（SET-03）はフェーズ 4 で、「エディタ」のペインに足す。
+- 「差分」のペイン（T52。SET-04、計画 2 の K10）: 既定のレイアウト（ポップアップ。「並べて表示」「インライン」と、表示メニューで開いている差分ごとに切り替えられることの説明）、文脈行数（数の欄とステッパー。0〜20 行。範囲外の入力は欄の書式で受け付けない）、行内差分の粒度（ポップアップ。「単語」「文字」）。空白の扱い（DF-08）は P1 なので置かない。
+- 「Git」のペイン（T52。SET-05、SET-07、計画 2 の K7）: git の実行ファイル、変更の破棄の確認、末尾の「上級者向け」の区画の 3 つにする。git の挙動の設定（pull の方式など）は置かない（SET-07）。自動 fetch の間隔（GIT-23）は P1 なので置かない。
+  - git の実行ファイル: 解決した git のパスと `--version` の行（`GitExecutableStatus.state`）を選択できる文字で出し、使えなければ理由（見つからない、実行できない、版が古い。古いときは見つけた版と最低版）を出す。「選択…」で `NSOpenPanel`（ファイルだけ、隠しファイルを出す、最初のディレクトリは今の手動指定か解決したパスのディレクトリ）を出し、選んだパスを `AppSettings.gitExecutablePath` に入れる。「自動で探す」は手動指定を消す（手動指定がないときは無効）。説明に、指定しないときの探し方（ログインシェルの PATH、`/usr/bin/git`。4.3）と最低版を書く。
+  - `GitExecutableStatus` は `AppDelegate` が作り、`Locate` に、解決済みのシェル環境を待ってから `GitRepositoryExecutor.locateGit(override:environment:)` を呼ぶ関数を渡す（4.3）。`AppSettings.gitExecutablePath` を `Observations` で購読し、変わるたびに探し直す。ペインが出るとき（SwiftUI の `onAppear`）にも探し直す（PATH の変化や git の導入を拾う）。結果は表示だけに使い、ワークスペースの git の実行には渡さない（ホストは開くたびに探す。3.5）。探している途中で探し直すときは、前の Task をキャンセルし、結果は最後に始めたものだけを当てる。
+  - git の実行ファイルを変えたら、開いているワークスペースのリポジトリを開き直す（`WorkspaceWindowManager` が `AppSettings.gitExecutablePath` を購読し、各ウィンドウの `RepositoryModel.reopen()` を呼ぶ。2.5）。ホストは `LocalGitConfiguration.gitOverride` で開くたびに設定の値を読むので、開き直すと新しいパスで探す（3.5）。
+  - 変更の破棄: チェックボックス「変更を破棄する前に確認」と、強制プッシュと進行中の操作の中止は常に確認することの説明（K7）。切ると、「変更」ナビゲータ（上の「変更」ナビゲータ）と差分のタブ（8.2）の破棄で確認を出さない。
+  - 「上級者向け」の区画: 見出し「上級者向け」（`Section` の見出し）の下に、行単位のステージの並びのポップアップ（「行ごとに入れ替える」が既定、「git gui に合わせる」）と、違いの説明（前者は並べた表示で選んだ行の左右がそのまま入れ替わる、後者は残す行をすべて先に置く）を置く（SET-05、DF-15、8.2 の `IndexEdit.LineOrder`）。値は差分のタブの選んだ変更の操作が、操作を始めるときに読む（8.2）。
+- 項目のないペインは出さない。後のフェーズでは、`SettingsPane` に場合を足し（並びがツールバーの並びになる）、SwiftUI のビューを作って `SettingsPane.makeContentView` に足し、項目を `AppSettings`（7.1）に足す。エージェント（SET-06）はフェーズ 3、不可視文字（SET-03）はフェーズ 4 で、「エディタ」のペインに足す。
 - ほかの流れとの関係: ⌘W は `CloseCommandTarget` で設定ウィンドウが対象（`.window`）になり、項目名は「ウインドウを閉じる」、⇧⌘W の項目は隠れる（2.3）。設定ウィンドウはワークスペースのウィンドウではないので、`WorkspaceWindowManager.windowControllers`、未保存の確認と状態の保存（終了の流れ）、ウェルカムウィンドウの判定の「ワークスペースのウィンドウがある」に入らない。ウェルカムウィンドウの判定（`WelcomeWindowPolicy`）は変えない。設定ウィンドウだけが見えているときに Dock のアイコンを押すと、AppKit が渡す `hasVisibleWindows` が真なので AppKit に任せる（何も起きない。見えているウィンドウがあるときの標準の振る舞い）。起動時の判定の時点では設定ウィンドウは開いていない（復元しないため）。
-- アクセシビリティ（NFR-09）: 各コントロールのラベルはフォームのラベルの文字（SwiftUI が付ける）。ラベルの文字の外にある欄（タブ幅の数の欄とステッパー）には `accessibilityLabel` を付ける。識別子は `settings-appearance`、`settings-autosave-when-inactive`、`settings-font`、`settings-change-font`、`settings-tab-width`、`settings-wrap-lines`。キーボードだけで操作できる（フルキーボードアクセスでツールバーの項目とコントロールに移れる。フォントパネルも標準の部品）。
+- アクセシビリティ（NFR-09）: 各コントロールのラベルはフォームのラベルの文字（SwiftUI が付ける）。ラベルの文字の外にある欄（タブ幅と文脈行数の数の欄とステッパー）には `accessibilityLabel` を付ける。識別子は `settings-appearance`、`settings-autosave-when-inactive`、`settings-font`、`settings-change-font`、`settings-tab-width`、`settings-wrap-lines`、`settings-diff-layout`、`settings-diff-context`、`settings-diff-inline-granularity`、`settings-git-status`、`settings-git-choose`、`settings-git-use-default`、`settings-git-confirm-discard`、`settings-git-line-staging-order`。キーボードだけで操作できる（フルキーボードアクセスでツールバーの項目とコントロールに移れる。フォントパネルも標準の部品）。
 
 会話の表示に SwiftUI や WKWebView を使わない理由は次のとおり。長い会話でも行の仮想化が効くこと、テキストの選択と VoiceOver を標準の挙動で得られること、ハイライタを差分ビューアと共有できることである。
 
@@ -750,6 +769,7 @@ public func requestOpen(_ request: FileOpenRequest)              // 受け手に
     public private(set) var isRefreshing: Bool         // 読み込み済みの後の読み直しの最中
     public private(set) var lastRefreshError: (any Error)?   // 最後の読み直しの失敗。状態は前の読み込み済みのまま
     public func refresh()                              // 読み直しを頼む（読み込み済みと、使えない・リポジトリでないときのやり直し）
+    public func reopen()                               // 開き直す（git の実行ファイルの設定が変わった。T52）
 }
 public enum RepositoryState: Sendable {
     case unchecked                     // 未確認。始める前と、信頼が未確認（.undetermined）の間
@@ -771,10 +791,11 @@ public struct RepositorySnapshot: Sendable {
 - 変化の受け方: セッションは、ファイルツリーと受け手（`addChangeReceiver`）の後、索引の前に、`.workTree` と `.repository` の両方を渡す。変化は `FileChangeFeed` が既にまとめている（NFR-03）ので、モデルでは時間でまとめない。ただし、1 回のまとめで `.repository` と `.workTree` の 2 つが続けて届くので、読み直しの Task を作ってから git を呼ぶまでの間に来た要求は、その Task にまとめる（これから最新の状態を読むため）。2 つが別のメインアクターの処理で届き、間に読み取りが始まったときは、次の段落のとおりキャンセルして読み直す。読み込み済みと読み込み中なら読み直す。読み直しの途中で次の変化が来たら、実行中の読み直しをキャンセルし（古い結果は捨てる）、新しく読み直す。結果は、最後に始めた読み直しのものだけを当てる。リポジトリでないときは `.repository` の変化（`.git` ができた）でだけ開き直す。使えないときは自動ではやり直さない（`refresh()` で頼む）。
 - 変化が状態の読み取りより短い間隔で続くと、読み直しがキャンセルされ続けて状態が古いままになる。まとめの上限（`maximumDelay` 0.5 秒）より読み取りが長いリポジトリで、作業ツリーの変化が続くとき（ビルドの出力など）に起きうる。既知の限界とする（11 章）。
 - 読み直しの失敗は、読み込み済みの状態を残して `lastRefreshError` に置く。最初の読み込みの失敗は `.unavailable` にする。
+- 開き直し（T52。SET-05）: `reopen()` は、信頼済みで、`.unchecked` と `.restricted` でなければ（読み込み済み、読み込み中、リポジトリでない、使えない）、実行中の処理をキャンセルし、`GitClient` を手放して開き直す（`.loading` から）。git の実行ファイルの設定が変わったときに `WorkspaceWindowManager` が呼ぶ（2.3 の「Git」のペイン）。書き込みの最中でも呼べる（書き込みは手放す前の `GitClient` で終わり、その後の読み直しは新しく開いたものに替わる）。
 - エラー: ホストの Git の口は `GitCLI` の `GitError` をそのまま投げる（`WorkspaceKit` は型を知らない。文言にするのはアプリの `ErrorPresenter`。9 章）。`RepositoryPathMapping` を作れない（作業ツリーの根がワークスペースのルートを含まない）ときは `RepositoryError.workspaceOutsideWorkTree` にする。
 - 書き込みの入口（T35）: `stage(_:)`、`unstage(_:)`、`writeIndexEntry(_:path:expected:)`、`lineEditingSupport(for:)`、`checkIndexEntry(_:expected:)`（照合だけ。T46）。信頼済みで開けているときだけ `GitClient` に渡し、そうでなければ `RepositoryError.notAvailable` を投げる。終わったら（失敗しても）状態を読み直す。書き込みは実行中の読み直しと違って、信頼の取り消しや次の変化でキャンセルしない（2.2）。
 - 破棄の入口（T36）: `discard(_ items: [DiscardItem]) async throws -> Snapshot`。項目は、追跡中のファイル（`.trackedFile`）、未追跡のファイル（`.untrackedFile(_:expected:)`。`expected` は差分のタブが表示した内容で、nil でなければ消す前に照合する。T46）、選択した行（`.lines(path:diff:selection:order:)`。差分は作業ツリー対インデックスで、新側はディスクのバイト列）の 3 種類である。手順は、(1) 未追跡と選択した行のパスをワークスペースのパスに変え、変えられなければ何もせずに `RepositoryError.outsideWorkspace` を投げる、(2) `pre-discard` のスナップショットを記録し、失敗したら何も破棄せずに投げる、(3) 追跡中のファイルをまとめて `GitClient.discard(_:)` で戻す、(4) 未追跡のファイルをホストの `trashItem` でゴミ箱へ移す。`expected` があれば、移す直前にホストでファイルを読み、同じバイト列でなければ `RepositoryError.workingTreeChanged` を投げる、(5) 選択した行は、ホストでファイルを読み、差分の新側と同じバイト列のときだけ `IndexEdit.discard` の結果を `.unchanged(スタンプ)` の前提で書く。違えば `RepositoryError.workingTreeChanged` を投げる。途中で失敗したら、そこで止めて投げる（記録したスナップショットから戻せる）。終わったら（失敗しても）状態を読み直す。記録したスナップショットを返す（除外したファイルを UI に出すため）。破棄は作業ツリーとインデックスの差だけを対象にし、ステージ済みの変更は戻さない（仕様 GIT-03。計画 2 の 8.4 の H1 で 2026-12-04 に決定）。
-- 選択単位の入口（T46）: `apply(_ operation: DiffLineOperation, to diff: FileDiff, basis: DiffEditBasis, selection: IndexEdit.Selection, order: IndexEdit.LineOrder = .paired) async throws -> Snapshot?`。差分のタブで選んだ変更（ハンクか行）を、`basis`（差分を計算したときの前提。下の「差分のタブ」）に沿って git に渡す。手順は次のとおり。(1) 操作が比較対象で使えなければ（`DiffLineOperation.available(in:)`）`RepositoryError.notAvailable` を投げる。選択から変更でない行を除き、空なら何もせずに nil を返す。破棄は、ここで `checkIndexEntry(_:expected:)` に `basis.indexID` を渡し、インデックスの項目が計算したときのままかを確かめる（食い違えば `GitIndexError.indexChanged`）。破棄は差分の旧側（計算したときのインデックスの内容）へ戻すので、確認を出している間にほかでステージされると、ステージした変更まで作業ツリーから消してしまうためである。(2) 選択が変更のすべてで、片側の内容がない（ファイルの追加か削除）ときは、ファイル単位の操作にする。ステージで新側がない（作業ツリーで削除）なら `stage(_:)`、アンステージで旧側か新側がない（ステージ済みの追加か削除）なら `unstage(_:)`、破棄で未追跡なら `.untrackedFile(path, expected: 差分の新側)` の破棄（ゴミ箱。表示した後にファイルが変わっていれば `workingTreeChanged`）である。blob 方式で書くと、削除の代わりに空のファイルが残るためである。(3) それ以外は、両側の改行の単位（`DiffText.LineBreakUnit`）が違えば（UTF-8 などと UTF-16 の間でエンコーディングが変わった）、`GitIndexError.lineEditingUnsupported(path, .encodingChanged)` を投げる（`IndexEdit` は両側の単位が同じことを前提とする。2026-12-04 に開発者が決定）。次に `lineEditingSupport(for:)` で確かめ、許さないものは `GitIndexError.lineEditingUnsupported` を投げる。(4) ステージは `IndexEdit.stage`、アンステージは `IndexEdit.unstage` の結果を `writeIndexEntry(_:path:expected:)` で書き、`expected` に `basis.indexID` を渡す（照合で食い違えば `GitIndexError.indexChanged`）。破棄は `.lines` の項目で `discard(_:)` を呼ぶ（記録の後に書く。上の破棄の入口）。並び（`order`）は引数で受け、設定（SET-05）は T52 で足すので、それまでは呼び出し側が既定の `.paired` を渡す。返すのは破棄で記録したスナップショット（ステージとアンステージは nil）。
+- 選択単位の入口（T46）: `apply(_ operation: DiffLineOperation, to diff: FileDiff, basis: DiffEditBasis, selection: IndexEdit.Selection, order: IndexEdit.LineOrder = .paired) async throws -> Snapshot?`。差分のタブで選んだ変更（ハンクか行）を、`basis`（差分を計算したときの前提。下の「差分のタブ」）に沿って git に渡す。手順は次のとおり。(1) 操作が比較対象で使えなければ（`DiffLineOperation.available(in:)`）`RepositoryError.notAvailable` を投げる。選択から変更でない行を除き、空なら何もせずに nil を返す。破棄は、ここで `checkIndexEntry(_:expected:)` に `basis.indexID` を渡し、インデックスの項目が計算したときのままかを確かめる（食い違えば `GitIndexError.indexChanged`）。破棄は差分の旧側（計算したときのインデックスの内容）へ戻すので、確認を出している間にほかでステージされると、ステージした変更まで作業ツリーから消してしまうためである。(2) 選択が変更のすべてで、片側の内容がない（ファイルの追加か削除）ときは、ファイル単位の操作にする。ステージで新側がない（作業ツリーで削除）なら `stage(_:)`、アンステージで旧側か新側がない（ステージ済みの追加か削除）なら `unstage(_:)`、破棄で未追跡なら `.untrackedFile(path, expected: 差分の新側)` の破棄（ゴミ箱。表示した後にファイルが変わっていれば `workingTreeChanged`）である。blob 方式で書くと、削除の代わりに空のファイルが残るためである。(3) それ以外は、両側の改行の単位（`DiffText.LineBreakUnit`）が違えば（UTF-8 などと UTF-16 の間でエンコーディングが変わった）、`GitIndexError.lineEditingUnsupported(path, .encodingChanged)` を投げる（`IndexEdit` は両側の単位が同じことを前提とする。2026-12-04 に開発者が決定）。次に `lineEditingSupport(for:)` で確かめ、許さないものは `GitIndexError.lineEditingUnsupported` を投げる。(4) ステージは `IndexEdit.stage`、アンステージは `IndexEdit.unstage` の結果を `writeIndexEntry(_:path:expected:)` で書き、`expected` に `basis.indexID` を渡す（照合で食い違えば `GitIndexError.indexChanged`）。破棄は `.lines` の項目で `discard(_:)` を呼ぶ（記録の後に書く。上の破棄の入口）。並び（`order`）は引数で受け、差分のタブが操作を始めるときに設定（`AppSettings.lineStagingOrder`。SET-05。T52）を読んで渡す。返すのは破棄で記録したスナップショット（ステージとアンステージは nil）。
 - コミットと進行中の操作の入口（T37）: `commit(_:)`、`control(_:_:)` は書き込みと同じく、終わったら読み直す。`control(_:_:)` は読み直しを終えてから返す（T49。続行やスキップが次のコミットで止まったとき、呼び出し側が古い競合の数で次の指示を許さないように）。`headCommitMessage()`、`mergeMessage()` は読むだけ。`initializeRepository()` は `.notRepository` のときだけホストの `initializeGitRepository` を呼び、開き直す（それ以外は `RepositoryError.notAvailable`）。
 - テストは、偽のホストと偽の `GitClient`（呼ばれた回数を数える）で行う（`WorkspaceKitTests`）。
 
@@ -1401,7 +1422,7 @@ public struct RepositoryPathMapping: Sendable, Hashable {
 ```
 
 - `TrustedGitAccess` は、`.trusted` 以外では `GitClient` を得られないことを型で保つためのものである（5.1）。初期化子が `WorkspaceKit` の internal なので、`LocalHost` もアプリも作れない。作るのは `RepositoryModel` だけで、`session.trust` が `.trusted` のときに限る。偽のホストを使うテストは `@testable import` で作る。
-- `LocalWorkspaceHost` は `init(folder:trashDirectory:git:)` で `LocalGitConfiguration`（解決済みのシェル環境の `ShellEnvironment`、設定の git のパス（SET-05）、`GitRepositoryExecutor.Configuration`）を受け取る。省くと（テストのホストなど）`openGitRepository` は `GitError.gitNotFound(nil)` を投げる。開くたびに、シェル環境を await し、`GitRepositoryExecutor.locateGit` で探して版を確かめ、`GitRepository.open(folder: rootURL, …)` で検出する。結果はキャッシュしない（`RepositoryModel` が持つ）。
+- `LocalWorkspaceHost` は `init(folder:trashDirectory:git:)` で `LocalGitConfiguration`（解決済みのシェル環境の `ShellEnvironment`、設定の git のパスを読む関数 `gitOverride: @Sendable () async -> URL?`（SET-05。T52）、`GitRepositoryExecutor.Configuration`）を受け取る。git のパスは開くたびに（`openGitRepository` と `initializeGitRepository` の始めに）`gitOverride()` で読む。アプリは `AppSettings.gitExecutablePath` をメインアクターで読む関数を渡す（設定を変えた後に開くと、新しいパスで探す。2.3）。省くと（テストのホストなど）`openGitRepository` は `GitError.gitNotFound(nil)` を投げる。開くたびに、シェル環境を await し、`GitRepositoryExecutor.locateGit` で探して版を確かめ、`GitRepository.open(folder: rootURL, …)` で検出する。結果はキャッシュしない（`RepositoryModel` が持つ）。
 - パスの変換: `repoPath(for:)` は `workspacePrefix` とワークスペースのパスの要素を `/` でつなぎ、NFC にしてバイト列にする（macOS の git は `core.precomposeunicode` が既定で真で、パスを NFC で記録するため）。`workspacePath(for:)` は、UTF-8 として解釈できて、`workspacePrefix` の配下にあるものだけを返す。末尾の `/`（無視したディレクトリ。5.2）は除く。サブフォルダを開いたとき（K6）、ワークスペースの外の変更は `RepoPath` のまま一覧に出し、差分だけを開ける（計画の T55。T43 ではまだ開けない。2.5 の「差分のタブ」の識別）。
 - 比べるのは `realpath` の形どうしである（`rootURL` は呼び出し側が正規化する。`rev-parse --show-toplevel` も実体のパスを返す）。大文字小文字を区別しないボリュームで、両者の大文字小文字が食い違うことは考えない。
 - 手元の URL との変換は、`LocalWorkspaceHost` の具体型だけが持つ（`rootURL`、`fileURL(for:)`、`workspacePath(for:)`）。アプリはこれを Quick Look、Finder に表示、NSWorkspace、ペーストボード、パスのコピーに使う。プロトコルには入れない。絶対パスの文字列を作るときは、`URL.path` でなく、ルートのパスと相対パスの文字列をつなぐ（URL を通すと NFD になるため）。
@@ -2307,6 +2328,12 @@ public actor JSONLineChannel {
 | `editorFont`（`EditorFont`: 名前と大きさ） | `EditorFontName`（文字列。nil ならキーを消す）、`EditorFontSize`（数） | 名前 nil（システムの等幅フォント）、大きさ `NSFont.systemFontSize` | 大きさは 6〜72 に収める（数でなければ既定）。空の名前、`.` で始まる名前、この Mac にないフォントの名前は nil にする（読み込みでは保存した名前を消さない。フォントが戻れば次の起動で使う） | `CodeTextView` が `editorSnapshot` を購読する（8.1） | T10、T21 |
 | `tabWidth` | `EditorTabWidth` | 4 | 1〜16 に収める | 同上 | T10 |
 | `wrapsLines` | `EditorWrapsLines` | 真 | 真偽値でなければ既定 | 同上。表示メニューで切り替えたエディタは除く（8.1） | T10 |
+| `diffLayout`（`DiffLayout`: `sideBySide`、`inline`） | `DiffDefaultLayout`（文字列。`sideBySide`、`inline`） | `sideBySide`（K10） | 知らない文字列は既定 | 差分のタブが差分ビューを作るときに読む。開いている差分ビューは変えない（8.2） | T52 |
+| `diffContextLines` | `DiffContextLines` | 3（K10） | 0〜20 に収める（数でなければ既定） | 差分のタブが購読し、開いている差分ビューに当てる（8.2） | T52 |
+| `inlineDiffGranularity`（`InlineGranularity`: `word`、`character`） | `DiffInlineGranularity`（文字列。`word`、`character`） | `word`（K10） | 知らない文字列は既定 | 同上 | T52 |
+| `gitExecutablePath`（`URL?`。nil なら探す） | `GitExecutablePath`（文字列。nil ならキーを消す） | nil | 絶対パスでない、存在しないパスは nil にする（読み込みでは保存した値を消さない。git が戻れば次の起動で使う） | ホストが開くたびに読む（3.5）。変えると、開いているワークスペースのリポジトリを開き直し（2.5 の `reopen()`）、「Git」のペインの表示を探し直す（2.3） | T52 |
+| `confirmsDiscardingChanges` | `GitConfirmsDiscard` | 真（K7） | 真偽値でなければ既定 | 「変更」ナビゲータと差分のタブが、破棄を始めるときに読む（2.3、8.2） | T52 |
+| `lineStagingOrder`（`IndexEdit.LineOrder`: `paired`、`keptLinesFirst`） | `GitLineStagingOrder`（文字列。`paired`、`keptLinesFirst`） | `paired` | 知らない文字列は既定 | 差分のタブが、選んだ変更の操作を始めるときに読む（8.2） | T52 |
 
 - 設定ウィンドウの最後に選んだペインと位置も `AppServices.userDefaults` に置く（キー `SettingsSelectedPane`、`SettingsWindowFrame`。2.3）。設定の項目ではないので `AppSettings` には入れない。
 - 自動保存の設定（T13。仕様 SET-02、7.11）は、パッケージには `AppSettings.autosavePolicy`（`AutosavePolicy`。2.5）として渡す。エージェント送信前の保存の設定（フェーズ 3）を別の項目にするかは未決（計画 8.3 の G42）。
@@ -2803,6 +2830,7 @@ struct DiffViewContent {                 // アプリ。比べる内容と表示
 final class DiffViewController: NSViewController {
     init(content: DiffViewContent, layout: DiffLayout = .sideBySide, context: Int = 3, style: EditorTextStyle)
     var layout: DiffLayout                // 変えると組み立て直し、見ていた行の近くを見せたままにする
+    var contextLineCount: Int             // 文脈行数（T52）。変えると展開を捨てて組み立て直し、見ていた行の近くを見せたままにする
     private(set) var rows: DiffRows
     func expand(_ gap: DiffGap, _ direction: DiffExpansionDirection)   // 行を挿入する。表を作り直さない
     @objc func toggleDiffLayout(_ sender: Any?)   // 表示 > 差分をインラインで表示／並べて表示。ツールバーの「差分のレイアウト」
@@ -2816,7 +2844,8 @@ enum DiffPresentation { … }               // 行の読み上げのラベル、
 - 色（DF-07）: 追加は `systemGreen`、削除は `systemRed` を背景に薄く敷く（不透明度 0.12。「コントラストを上げる」では 0.24）。詰め行は `separatorColor` の斜線、見出しと折りたたみの行は `quaternaryLabelColor` の背景。どれもセマンティックカラーなので、ライト／ダークに追従する。不透明度を変えた色は `NSColor(name:dynamicProvider:)` で外観ごとに作り直す（`DiffPresentation.translucent`。`withAlphaComponent(_:)` は呼んだときの外観で色を固定するため）。追加・削除は常に記号（`+`、`−`）でも示し、「カラーで区別しない」が入っているときは記号を太字にする。表示の設定は `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` で受け、見えている行を描き直す。
 - 読み上げ（NFR-09）: 行を 1 つの要素にし、ラベルを次のようにする。文脈は「変更なし、行 4: 本文」（旧と新で番号が違えば「変更なし、旧 4、新 5: 本文」）、追加は「追加、行 7: 本文」、削除は「削除、行 5: 本文」。並列の変更の行は、両側を「削除、行 5: …。追加、行 5: …」とつなぐ（詰め行の側は読まない）。折りたたみの行は「変更のない 12 行を折りたたみ」で、子に展開のボタン（「上へ展開」「下へ展開」「すべて展開」）を持つ。ハンク見出しは「ハンク、@@ -1,7 +1,8 @@」、ファイル見出しは見出しの文字。末尾の改行がない行は「改行なし」を足す。
 - 展開（DF-04）: 折りたたみの行のボタンで `DiffExpansions` を変えて組み立て直し、行の識別子（`DiffRow.ID`）の差から、消えた行の削除と増えた行の挿入を `beginUpdates`/`endUpdates` で当てる。識別子が同じで内容が変わった行（折りたたみの行の隠れた行数、ハンク見出しの範囲）は、その行だけを読み直す。表を作り直さないので、ほかの行のセルとスクロールの位置はそのまま残る。
-- レイアウトの切り替え（DF-01）: 見えている先頭の行の行番号（新側、なければ旧側）と、見える範囲の上端からのずれを覚え、組み立て直して表を読み直した後、同じ行番号を含む行を同じずれの位置に戻す。行は新側の行番号で表全体から先に探し、見つからなければ旧側の行番号で探す（インラインでは置き換えの削除の行が追加の行より前にまとめて並ぶので、行ごとに両側を見ると、置き換えの途中では旧側の削除の行に当たって大きくずれる）。既定のレイアウトと文脈行数の設定は T52（SET-04）で足す。ここではビューごとに持ち、既定は並列、文脈は 3 行にする。
+- レイアウトの切り替え（DF-01）: 見えている先頭の行の行番号（新側、なければ旧側）と、見える範囲の上端からのずれを覚え、組み立て直して表を読み直した後、同じ行番号を含む行を同じずれの位置に戻す。行は新側の行番号で表全体から先に探し、見つからなければ旧側の行番号で探す（インラインでは置き換えの削除の行が追加の行より前にまとめて並ぶので、行ごとに両側を見ると、置き換えの途中では旧側の削除の行に当たって大きくずれる）。レイアウトはビューごとに持つ。差分のタブは、差分ビューを作るときに設定の既定のレイアウト（`AppSettings.diffLayout`。SET-04。T52）を渡す。設定を変えても、開いている差分ビューのレイアウトは変えない（既定値なので、次に作る差分ビューから当たる）。
+- 設定の反映（T52。SET-04）: 文脈行数（`AppSettings.diffContextLines`）と行内差分の粒度（`AppSettings.inlineDiffGranularity`）は、差分のタブが差分ビューを作るときに渡し、`Observations` で購読して開いている差分ビューにも当てる（`contextLineCount`、`inlineGranularity` の設定）。文脈行数を変えると、レイアウトの切り替えと同じく見ていた行の近くを見せたまま組み立て直す。展開の状態は折りたたみの区間に結び付くので捨てる。ガターの変更マーカーのポップオーバー（8.1。T50）は 1 つの変更を見せる部品なので、文脈は 3 行、インラインのままにする。
 - コマンド: 受け手は `DiffViewController`（応答チェーンに差分ビューがあるときだけ有効）。「表示」メニューの「差分をインラインで表示」（並列のとき）と「差分を並べて表示」（インラインのとき。題名を状態で変える）、ショートカットなし。ツールバーの項目「差分のレイアウト」（SF Symbols の `rectangle.split.2x1`、ヘルプタグは次に切り替える先）も同じセレクタで、ツールバーの既定の並びの、可変スペースの直後（状態の表示の前）に置く。ツールバーはカスタマイズを許していないので、項目は隠しておき、中央に差分ビューを見せている間だけ出す（`WorkspaceToolbar.setDiffLayoutItemVisible(_:)`。呼ぶのは T43）。
 
 行の飾り（T44。仕様 DF-02、DF-03、10.4、10.6、NFR-04、NFR-09）:
@@ -2926,7 +2955,7 @@ enum DiffLineOperationPresentation { … }          // アプリ。ボタンと�
 - ハンク見出しのボタン: 見出しの行の右端に、操作ごとの小さなボタン（「ハンクをステージ」「ハンクをアンステージ」「ハンクを破棄…」。識別子は `diff-hunk-stage` など）を置く。出すのは `lineOperations` のものだけで、作業ツリー対インデックスではステージと破棄、インデックス対 HEAD ではアンステージ、作業ツリー対 HEAD と、前提（`editBasis`）がないときは出さない。ボタンは見出しの行の読み上げの子にし、VoiceOver で押せる（NFR-09）。選択は `IndexEdit.Selection(changes:)` にハンクの変更を渡す。
 - 選んだ行: 表の行の選択（T45 の `selectedDiffRows`）を `IndexEdit.Selection(rows:in:)` にする。並列でもインラインでも、同じ行を選べば同じ選択になり、追加と削除をまたいでよい。文脈の行は無視し、変更の行が 1 つもなければ操作は無効にする。受け手は差分のタブ（`DiffTabViewController`）で、「ソース管理」のメニューの「ステージ」「アンステージ」「変更内容を破棄…」と同じセレクタ（`stageSelectedChanges(_:)` など）を受ける。差分の表にフォーカスがあれば、応答チェーンで「変更」ナビゲータより先に届く。表のコンテキストメニューは使える操作の項目だけで（題は「ソース管理」のメニューと同じ。操作がなければメニューを出さない）、右クリックした行が選択の中ならその選択、外ならその行（ハンク見出しならそのハンク）に働く。キーボードだけでは、次・前の変更（T45）で変更の行を選び、「ソース管理」のメニューから操作する。
 - 実行: 差分のタブは、操作を `RepositoryModel.apply(_:to:basis:selection:order:)`（2.5）に渡す。受け手（`DiffLineOperating`）はウィンドウのコントローラが中央のタブに渡し、差分のタブを作るときに受ける（受け手がなければ操作を出さない）。前提（`editBasis`）は、差分ビューに渡した差分と同じ計算の結果のものを使う。比較対象を切り替えると、新しい差分が届くまで（読み込み中の表示の間）操作は無効になる。同時に 1 つだけにする（実行中は操作を無効にする）。破棄は確認（下）を経る。`GitIndexError.indexChanged` と `RepositoryError.workingTreeChanged`（計算した後にインデックスか作業ツリーが変わった）は、差分を計算し直し、「差分が変わったので、もう一度選んでください」をシートで知らせる。選択単位を許さないファイル（`GitIndexError.lineEditingUnsupported`）は、理由（フィルタ、サブモジュール、シンボリックリンク、競合、UTF-8 でないパス）と、ファイル単位で操作できることを知らせる。ほかの失敗は `ErrorPresenter` のシートで知らせる。成功したら、状態の読み直し（`RepositoryModel` が行う）から `invalidateDiffs()` で差分が計算し直される。
-- 破棄の確認（K7、K8）: 「変更」ナビゲータと同じ `ChangesPrompting` のシートで、「キャンセル」を既定にする。題は「“名前”の選んだ変更を破棄しますか？」、説明は、選んだ変更をステージした内容（なければ最後のコミット）に戻すことと、破棄の前の状態をスナップショットとして記録すること。同じファイルのエディタのタブに未保存の変更があれば、そのことを足す（破棄した後は外部変更として文書に届く）。確認を切る設定（SET-05）は T52 で足す。スナップショットで除外したファイルがあれば、破棄の後に知らせる（ナビゲータと同じ）。
+- 破棄の確認（K7、K8）: 「変更」ナビゲータと同じ `ChangesPrompting` のシートで、「キャンセル」を既定にする。題は「“名前”の選んだ変更を破棄しますか？」、説明は、選んだ変更をステージした内容（なければ最後のコミット）に戻すことと、破棄の前の状態をスナップショットとして記録すること。同じファイルのエディタのタブに未保存の変更があれば、そのことを足す（破棄した後は外部変更として文書に届く）。設定の「変更を破棄する前に確認」（`AppSettings.confirmsDiscardingChanges`。SET-05、K7。T52）が切ってあれば、確認を出さずに破棄する。スナップショットで除外したファイルがあれば、破棄の後に知らせる（ナビゲータと同じ）。
 - 採否の意味づけ（RV-03）はフェーズ 3。空白を無視した表示での範囲（設計 5.3 の手順 5）は DF-08（P1）とともに足す。
 
 行差分のエンジン（T26。仕様 4.4、10.4、DF-17、NFR-04）:
