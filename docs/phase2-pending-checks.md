@@ -21,12 +21,11 @@
 
 実行は開発者の了承を得てから、まとめて行う（画面上でアプリが操作される）。
 
-実行していない UI テスト（`build-for-testing` は通る）:
-
-- T49: `OperationBannerUITests.testAbortingConflictingMergeRemovesBannerAndRestoresFile`（テストのプロセスで競合するマージを起こすとバナーが出て、「中止…」で確かめてから中止すると、バナーが消えてファイルが戻る）。
+いま、実行していない UI テストはない。
 
 実行済み:
 
+- T49 の UI テスト（2026-12-05、macOS 27.0.1）: `MiketaReviewerUITests` の 63 本（T40〜T48 とフェーズ 1 のものを含む）を実行し、すべて通った。T49 で足したのは `OperationBannerUITests.testAbortingConflictingMergeRemovesBannerAndRestoresFile`（テストのプロセスで競合するマージを起こすとバナーが出て、「中止…」で確かめてから中止すると、バナーが消えてファイルが戻る）。初回はテストのランナーがオートメーションモードを有効にできず（この機械では有効にするのに利用者の認証が要る）、1 本も実行されずに時間切れになった。認証して実行し直した。
 - T40〜T48 の UI テスト（2026-12-05、macOS 27.0.1）: `MiketaReviewerUITests` の 62 本（フェーズ 1 のものを含む）を実行し、すべて通った。初回に失敗したものは、次のように直した。
   - テストのプロセスの git（T40、T41 ほか）: UI テストのランナーはサンドボックスの中で動くので、`/usr/bin/git`（xcrun の中継）の実行を断られた。`UITestGit` が開発者ディレクトリの git を直接実行するように直した（テストの誤り）。
   - `ChangesNavigatorUITests`（T47）: コミットの欄の区切り線が高さの制約を持たず、余った高さを取って縦の線になり、変更の一覧の高さが 0 になっていた（アプリの不具合。GIT-04）。区切り線の高さを 1 に固定し、`CommitViewTests` に確かめるテストを足した。
