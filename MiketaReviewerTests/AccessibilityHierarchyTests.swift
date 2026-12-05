@@ -1,3 +1,4 @@
+import AgentKit
 import AppKit
 import DiffCore
 import Foundation
@@ -272,6 +273,79 @@ final class AccessibilityHierarchyTests {
         let tabName = try #require(tabBar.children.first?.label)
         #expect(tabName.hasPrefix("a.txt"))
         #expect(tabName != "a.txt")
+    }
+
+    // MARK: - フェーズ 3 の画面の名前（T77）
+
+    /// 対話パネル（T64〜T70）: 会話の一覧は「会話」、パネルは名前のある group。発言、応答、ツール、権限要求、ターンの要約の
+    /// 行を並べても、操作できる要素（開閉、権限への応答、差分を表示、入力欄、送る）に名前がある。自分の発言は「あなた」と読む
+    @Test func agentPanelControlsHaveNames() throws {
+        let model = AgentPanelModel(area: nil, hosting: nil, isTrusted: { true }, isRepository: { true })
+        let panel = AgentPanelViewController(model: model)
+        let request = PermissionRequest(
+            id: PermissionRequestID("request-1"),
+            toolCall: ToolCall(id: ToolCallID("tool-2"), name: "Bash", kind: .execute, title: "swift test", status: .pending, rawInput: nil),
+            options: [.allowOnce, .allowAlways, .rejectOnce]
+        )
+        let summary = TurnSummaryRecord(
+            turn: "turn-1", stopReason: .endTurn,
+            start: TurnSummaryRecord.SnapshotReference(refName: "refs/miketa/wt/s1/000001-turn-start", commit: String(repeating: "a", count: 40)),
+            end: TurnSummaryRecord.SnapshotReference(refName: "refs/miketa/wt/s1/000002-turn-end", commit: String(repeating: "b", count: 40)),
+            comparison: .compared([TurnSummaryRecord.ChangedFile(kind: .modified, path: "Sources/a.swift")]),
+            headChanged: false, excluded: []
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: true
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentViewController = panel
+        window.setContentSize(NSSize(width: 360, height: 900))
+        window.layoutIfNeeded()
+        panel.update([
+            ConversationItem(id: 0, content: .userMessage("turn-1", [.text("Fix the tests")])),
+            ConversationItem(id: 1, content: .thought(text: "Looking at the failures", messageID: "t1")),
+            ConversationItem(id: 2, content: .toolCall(ToolCall(id: ToolCallID("tool-1"), name: "Read", kind: .read, title: "a.swift"))),
+            ConversationItem(id: 3, content: .permissionRequest(request, .pending)),
+            ConversationItem(id: 4, content: .agentMessage(text: "Fixed **two** tests.", messageID: "m1")),
+            ConversationItem(id: 5, content: .turnSummary(summary)),
+        ])
+
+        window.layoutIfNeeded()
+        panel.tableView.layoutSubtreeIfNeeded()
+
+        let elements = Self.children(of: window).flatMap(\.flattened)
+        #expect(Self.unnamedControls(in: elements).isEmpty, "\(Self.unnamedControls(in: elements))")
+        let group = try #require(elements.first { $0.object === panel.view })
+        #expect(group.role == .group)
+        #expect(group.label == AgentStrings.panelTitle)
+        let conversation = try #require(elements.first { $0.object === panel.tableView })
+        #expect(conversation.label == AgentStrings.conversation)
+        #expect(elements.contains { $0.identifier == ChatInputTextView.accessibilityIdentifierValue && $0.name == AgentStrings.messageField })
+        // 行は AppKit の行の要素（NSAccessibilityProtocol ではない）なので、行のセルのビューの中をたどる
+        let tableView = panel.tableView
+        #expect(tableView.accessibilityRows()?.count == 6)
+        let rows = try (0..<tableView.numberOfRows).map { row in
+            let cell = try #require(tableView.view(atColumn: 0, row: row, makeIfNecessary: true))
+            return Self.children(of: cell).flatMap(\.flattened)
+        }
+        // 行の本文（読み取り専用のテキストビュー）は、ラベルの代わりに本文（値）で読む。自分の発言だけ「あなた」と添える
+        let bodies = rows.flatMap { $0.filter { $0.identifier?.hasPrefix("agent-row-") == true && $0.role == .textArea } }
+        #expect(bodies.count == 6)
+        #expect(bodies.allSatisfy { (($0.object as? NSAccessibilityProtocol)?.accessibilityValue() as? String)?.isEmpty == false })
+        let unnamedInRows = rows.flatMap { Self.unnamedControls(in: $0) }.filter { element in !bodies.contains { $0.object === element.object } }
+        #expect(unnamedInRows.isEmpty, "\(unnamedInRows)")
+        #expect(rows[0].contains { $0.label == AgentStrings.you })
+        #expect(!rows[4].contains { $0.label == AgentStrings.you })
+        // 思考とツールの行は開閉の三角を持ち、「詳細を表示」と読む
+        #expect(rows[1].contains { $0.role == .disclosureTriangle && $0.name == AgentStrings.showDetails })
+        // 権限要求への応答のボタンは、題で読む
+        let permissionButtons = rows[3].filter { $0.role == .button }.compactMap(\.name)
+        #expect(Set(permissionButtons).isSuperset(of: [AgentStrings.allowOnce, AgentStrings.allowAlways]))
+        // ターンの要約のファイルは、パスで読むリンク
+        #expect(rows[5].contains { $0.role == .link && $0.name == "Sources/a.swift" })
+        // ターンの要約は「このセッション全体の変更を表示」を持つ
+        #expect(rows[5].contains { $0.role == .button && $0.name == AgentStrings.showSessionChanges })
     }
 
     // MARK: - 独自のビュー
