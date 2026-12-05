@@ -17,9 +17,22 @@
 // - `{"ignoreTerm": true}`: SIGTERM を無視する
 // - `{"exit": 終了コード}`
 // 手順を終えたら、標準入力が閉じるまで読んで、終了コード 0 で終わる。
+//
+// 検出（設計書 6.8）のために、`--version` には `FAKE_AGENT_VERSION`（既定 `2.1.337`）を、`auth status` には
+// ログイン済みの JSON を返して終わる（筋書きは読まない）。アプリの UI テスト（設計書 10.2）が `claude` の代わりに使う。
 import Foundation
 
 let environment = ProcessInfo.processInfo.environment
+
+let commandLine = Array(CommandLine.arguments.dropFirst())
+if commandLine == ["--version"] {
+    print("\(environment["FAKE_AGENT_VERSION"] ?? "2.1.337") (Claude Code)")
+    exit(0)
+}
+if commandLine == ["auth", "status"] {
+    print(#"{"loggedIn":true,"authMethod":"fake"}"#)
+    exit(0)
+}
 let logHandle: FileHandle? = environment["FAKE_AGENT_LOG"].flatMap { path in
     FileManager.default.createFile(atPath: path, contents: nil)
     return FileHandle(forWritingAtPath: path)

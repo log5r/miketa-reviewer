@@ -1,0 +1,138 @@
+import AgentKit
+import Foundation
+
+/// エージェントの対話パネルとメニューの文字列（NFR-10）
+enum AgentStrings {
+    static let menuTitle = String(localized: "Agent", comment: "Menu title for the agent commands")
+    static let newSession = String(localized: "New Session", comment: "Agent menu item and button that start a new agent session")
+    static let showInspector = String(
+        localized: "Show Inspector",
+        comment: "View menu item. AppKit changes it to Hide Inspector while the inspector is shown"
+    )
+    static let panelTitle = String(localized: "Agent", comment: "Accessibility label of the agent chat panel in the inspector")
+    static let conversation = String(localized: "Conversation", comment: "Accessibility label of the agent conversation list")
+    static let send = String(localized: "Send", comment: "Button that sends the message to the agent")
+    static let messageField = String(localized: "Message", comment: "Accessibility label of the field for writing a message to the agent")
+    static let messagePlaceholder = String(
+        localized: "Ask Claude Code",
+        comment: "Placeholder of the field for writing a message to the agent"
+    )
+    static let emptyConversation = String(
+        localized: "Start a new session to work with Claude Code in this folder.",
+        comment: "Shown in the agent panel when there is no conversation"
+    )
+    static let you = String(localized: "You", comment: "Accessibility label of a message the user sent to the agent")
+
+    // MARK: - 状態
+
+    static let restrictedTitle = String(localized: "Restricted Mode", comment: "Title of the agent panel notice in Restricted Mode")
+    static let restrictedMessage = String(
+        localized: "Agent sessions aren't available in Restricted Mode. Trust this folder to use the agent.",
+        comment: "Message of the agent panel notice in Restricted Mode"
+    )
+    static let trustFolder = String(localized: "Trust Folder…", comment: "File menu item that switches the folder from Restricted Mode to trusted")
+    static let checkAgain = String(localized: "Check Again", comment: "Button that looks for the agent command line tool again")
+    static let detecting = String(localized: "Looking for Claude Code…", comment: "Shown in the agent panel while it looks for the claude command")
+    static let unavailableTitle = String(localized: "The Agent Isn't Available", comment: "Title of the agent panel notice when no agent can be used")
+    static let unavailableMessage = String(
+        localized: "This window can't start agent sessions.",
+        comment: "Message of the agent panel notice when no agent can be used"
+    )
+    static let notFoundTitle = String(localized: "Claude Code Isn't Installed", comment: "Title of the agent panel notice when the claude command is not found")
+    static let notFoundMessage = String(
+        localized: "Install Claude Code and make sure the claude command is in the PATH of your login shell, then check again.",
+        comment: "Message of the agent panel notice when the claude command is not found"
+    )
+    static let invalidOverrideTitle = String(localized: "The Claude Code Path Isn't Valid", comment: "Title of the agent panel notice when the path set in Settings is wrong")
+
+    static func invalidOverrideMessage(path: String) -> String {
+        String(
+            localized: "The claude command set in Settings doesn't exist or can't be run: \(path)",
+            comment: "Message of the agent panel notice when the path set in Settings is wrong. The argument is the path"
+        )
+    }
+
+    static let versionUnknownTitle = String(localized: "Can't Check the Claude Code Version", comment: "Title of the agent panel notice when claude --version fails")
+    static let versionUnknownMessage = String(
+        localized: "Running “claude --version” failed or didn't finish in time.",
+        comment: "Message of the agent panel notice when claude --version fails"
+    )
+    static let tooOldTitle = String(localized: "Claude Code Is Out of Date", comment: "Title of the agent panel notice when the claude command is too old")
+
+    static func tooOldMessage(installed: String, minimum: String) -> String {
+        String(
+            localized: "Version \(installed) is installed. Update Claude Code to version \(minimum) or later, then check again.",
+            comment: "Message of the agent panel notice when the claude command is too old. The arguments are versions"
+        )
+    }
+
+    static let notLoggedInTitle = String(localized: "You're Not Logged In to Claude Code", comment: "Title of the agent panel notice when the user is not logged in")
+    static let notLoggedInMessage = String(
+        localized: "Run “claude” in Terminal and log in, then check again.",
+        comment: "Message of the agent panel notice when the user is not logged in"
+    )
+
+    static func newerThanVerified(installed: String, verified: String) -> String {
+        String(
+            localized: "Claude Code \(installed) is newer than the versions this app was tested with (up to \(verified)). Some features may not work.",
+            comment: "Warning in the agent panel when the claude command is newer than the tested versions. The arguments are versions"
+        )
+    }
+
+    static let notRepository = String(
+        localized: "This folder isn't a Git repository, so the changes the agent makes in each turn can't be recorded.",
+        comment: "Notice in the agent panel when the workspace folder is not a Git repository"
+    )
+    static let startFailed = String(localized: "Couldn't start the agent session.", comment: "Shown in the agent panel when a session fails to start")
+    static let sendFailed = String(localized: "Couldn't send the message.", comment: "Shown in the agent panel when a message fails to send")
+    static let saveFailed = String(
+        localized: "Some files couldn't be saved, so the message wasn't sent.",
+        comment: "Shown in the agent panel when unsaved files could not be saved before sending"
+    )
+    static let resuming = String(localized: "Resuming the session…", comment: "Shown in the agent panel while it resumes the saved session")
+    static let starting = String(localized: "Starting a new session…", comment: "Shown in the agent panel while it starts a new session")
+
+    // MARK: - 会話の行
+
+    static func toolCall(name: String, title: String) -> String {
+        String(localized: "\(name): \(title)", comment: "A tool call in the agent conversation. The arguments are the tool name and a short description")
+    }
+
+    static func permissionRequested(title: String) -> String {
+        String(
+            localized: "Permission requested: \(title)",
+            comment: "A permission request in the agent conversation. The argument is a short description of the tool call"
+        )
+    }
+
+    static func turnChangedFiles(_ count: Int) -> String {
+        String(localized: "Files changed in this turn: \(count)", comment: "Summary at the end of an agent turn. The argument is a number of files")
+    }
+
+    static let turnNotRecorded = String(
+        localized: "The changes in this turn weren't recorded.",
+        comment: "Summary at the end of an agent turn when the changes could not be recorded"
+    )
+    static let turnComparisonFailed = String(
+        localized: "The changes in this turn couldn't be compared.",
+        comment: "Summary at the end of an agent turn when the comparison failed"
+    )
+
+    static func turnFailed(message: String?) -> String {
+        if let message, !message.isEmpty {
+            return String(localized: "The turn ended with an error: \(message)", comment: "Notice in the agent conversation. The argument is the error message")
+        }
+        return String(localized: "The turn ended with an error.", comment: "Notice in the agent conversation when a turn failed without a message")
+    }
+
+    static func sessionTerminated(_ termination: AgentTermination) -> String {
+        switch termination.reason {
+        case .exited(let code):
+            String(localized: "Claude Code quit unexpectedly (exit code \(code)).", comment: "Notice in the agent conversation. The argument is an exit code")
+        case .signaled(let signal):
+            String(localized: "Claude Code quit unexpectedly (signal \(signal)).", comment: "Notice in the agent conversation. The argument is a signal number")
+        case .connectionFailed, .closed:
+            String(localized: "The connection to Claude Code was lost.", comment: "Notice in the agent conversation when the connection to the agent was lost")
+        }
+    }
+}

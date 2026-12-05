@@ -51,6 +51,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     let settings: AppSettings
     /// ブランチとリモート操作のシート（T48。テストで差し替える）
     let sourceControlPrompter: any SourceControlPrompting
+    /// ウィンドウのエージェントのセッションと会話（T63、T64）。ホストがエージェントを持たなければ nil
+    let agentArea: AgentArea?
+    /// インスペクタの対話パネル（T64）
+    let agentPanel: AgentPanelViewController
+    /// エージェントの領域の状態の保存の購読（T64。`+Agent`）
+    var agentStateObservation: Task<Void, Never>?
+    /// エージェントのメニューのコマンドの処理（テストで終わりを待つ）
+    var agentCommandTask: Task<Void, Never>?
 
     /// 新しいウィンドウの中身の大きさ
     static let defaultContentSize = NSSize(width: 1100, height: 720)
@@ -58,6 +66,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     /// - Parameters:
     ///   - settings: エディタが使う設定
     ///   - fileCommands: ファイルのコマンドが使うペーストボード、Finder に表示、デフォルトのアプリで開く（テストで差し替える）
+    ///   - agentHosting: エージェントのプロバイダを得る口。省くとセッションのホストを使う（テストで差し替える）
     init(
         session: WorkspaceSession,
         folderIdentity: WorkspaceFolder.Identity,
@@ -66,7 +75,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         settings: AppSettings,
         fileCommands: FileCommandEnvironment = .live(),
         unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
-        sourceControlPrompter: any SourceControlPrompting = SourceControlAlert()
+        sourceControlPrompter: any SourceControlPrompting = SourceControlAlert(),
+        agentHosting: (any AgentHosting)? = nil
     ) {
         self.session = session
         self.folderIdentity = folderIdentity
@@ -88,13 +98,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             editorArea?.contentViewController = hasTabs ? editorTabs : nil
         }
         self.editorTabs = editorTabs
+        let hosting = agentHosting ?? (session.host as? any AgentHosting)
+        let agentArea = Self.makeAgentArea(session: session, hosting: hosting, stateDirectory: stateKeeper.directoryURL)
+        self.agentArea = agentArea
+        let agentPanel = AgentPanelViewController(model: Self.makeAgentPanelModel(session: session, area: agentArea, hosting: hosting))
+        self.agentPanel = agentPanel
         splitViewController = WorkspaceSplitViewController(
             navigator: NavigatorViewController(
                 navigators: NavigatorDescriptor.available(for: session, fileCommands: fileCommands, settings: settings)
             ),
             editorArea: editorArea,
-            // インスペクタ（エージェントの対話パネル）の中身はフェーズ 3 で作る。中身のない領域と切り替えは出さない
-            inspector: nil
+            inspector: agentPanel
         )
         toolbar = WorkspaceToolbar(hasInspector: splitViewController.inspectorItem != nil)
 
@@ -151,6 +165,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         diffTabObservation?.cancel()
         sourceControlObservation?.cancel()
         sourceControlTask?.cancel()
+        agentStateObservation?.cancel()
+        agentCommandTask?.cancel()
     }
 
     /// タイトルにフォルダの表示名を、`representedURL` にフォルダを設定する。
@@ -182,6 +198,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                 self?.restoreFileTree()
                 await self?.restoreOpenDocuments()
                 await self?.prepareTrust()
+                await self?.restoreAgentArea()
             }
         }
         await preparation?.value
@@ -193,6 +210,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         stateKeeper.update { state in
             splitViewController.captureLayout(into: &state.layout)
         }
+        updateAgentDetection()
     }
 
     /// ツリーの展開状態を復元し、以後の変化を保存する（WS-05、設計書 7.2）。
@@ -649,6 +667,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         if trust != .undetermined {
             needsTrustDecision = false
         }
+        updateAgentDetection()
     }
 
     /// 未確認なら、確認をシートで出す。ウィンドウが画面に出ていなければ保留し、出たときに出す。
@@ -760,6 +779,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         sourceControlObservation?.cancel()
         sourceControlObservation = nil
         quickOpenController?.dismiss(restoringFocus: false)
+        agentCommandTask?.cancel()
+        closeAgentArea()
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
         stateKeeper.saveNow()
         onClose?(self)
@@ -835,6 +856,8 @@ extension WorkspaceWindowController: NSMenuItemValidation {
             canMoveToChangedFile(.next)
         case #selector(showPreviousChangedFile(_:)):
             canMoveToChangedFile(.previous)
+        case #selector(startNewAgentSession(_:)):
+            canStartNewAgentSession
         default:
             true
         }

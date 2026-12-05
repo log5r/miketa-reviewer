@@ -12,6 +12,8 @@ import XCTest
 /// ログインシェルは `-MiketaResolveShellEnvironment NO` で実行しない。
 /// パスのコピーなどは `-MiketaPasteboardName` でテストごとのペーストボードに書かせ、ユーザーのクリップボードに触れない。
 /// 信頼確認（WS-07）で止まらないよう、既定で `-MiketaTrustWorkspaces YES` を付ける。信頼確認を確かめるテストだけが外す。
+/// エージェントの CLI には、ユーザーの `claude` の代わりに偽の CLI（`FakeAgentCLI` ターゲット。UI テストのターゲットが依存する）を
+/// `-MiketaClaudeExecutable` で渡す。筋書きは `agentScenario` を設定したテストだけが環境変数で渡す（設計書 10.2）。
 /// テストの終わりに、アプリを終了して一時ディレクトリを消す。
 ///
 /// 一時ディレクトリは UI テストのランナーの一時ディレクトリに作る。ランナーはサンドボックスの中で動くので、
@@ -32,6 +34,19 @@ final class UITestLaunch {
     let pasteboardName: String
     /// `makeApplication` で作ったアプリ。テストの終わりに終了する
     private var application: XCUIApplication?
+    /// 偽の CLI に再生させる筋書き（JSON の手順の配列。`FakeAgentCLI` の main.swift）。nil なら渡さない
+    var agentScenario: String?
+
+    /// 偽の CLI（`FakeAgentCLI`）の実行ファイル。UI テストのバンドルと同じビルドの生成物のディレクトリにある
+    /// （バンドルは `<生成物>/MiketaReviewerUITests-Runner.app/Contents/PlugIns/MiketaReviewerUITests.xctest`）
+    static var fakeAgentExecutable: URL {
+        Bundle(for: UITestLaunch.self).bundleURL
+            .deletingLastPathComponent()  // PlugIns
+            .deletingLastPathComponent()  // Contents
+            .deletingLastPathComponent()  // Runner.app
+            .deletingLastPathComponent()  // 生成物のディレクトリ
+            .appending(path: "FakeAgentCLI", directoryHint: .notDirectory)
+    }
 
     /// ワークスペースのウィンドウの識別子（アプリの `WorkspaceWindowController.windowAccessibilityIdentifier`）
     static let workspaceWindowIdentifier = "workspace-window"
@@ -77,6 +92,8 @@ final class UITestLaunch {
             // ユーザーの最近使った項目に記録しない（設計書 10.2）
             "-MiketaRecentFoldersFile", recentFoldersFile.path(percentEncoded: false),
             "-MiketaPasteboardName", pasteboardName,
+            // ユーザーの claude を起動しない（設計書 10.2）
+            "-MiketaClaudeExecutable", Self.fakeAgentExecutable.path(percentEncoded: false),
         ]
         if trustingWorkspaces {
             arguments += ["-MiketaTrustWorkspaces", "YES"]
@@ -85,6 +102,11 @@ final class UITestLaunch {
             arguments += ["-MiketaOpenFolder", folder]
         }
         app.launchArguments = arguments
+        if let agentScenario {
+            let file = rootDirectory.appending(path: "agent-scenario.json", directoryHint: .notDirectory)
+            try? Data(agentScenario.utf8).write(to: file)
+            app.launchEnvironment["FAKE_AGENT_SCENARIO"] = file.path(percentEncoded: false)
+        }
         application = app
         return app
     }

@@ -102,7 +102,7 @@ final class WorkspaceWindowLayoutTests {
         let split = controller.splitViewController
 
         #expect(window.contentViewController === split)
-        #expect(split.splitViewItems == [split.navigatorItem, split.editorAreaItem])
+        #expect(split.splitViewItems == [split.navigatorItem, split.editorAreaItem, try #require(split.inspectorItem)])
         #expect(split.navigatorItem.behavior == .sidebar)
         #expect(split.navigatorItem.viewController === split.navigatorViewController)
         #expect(split.editorAreaItem.viewController === split.editorAreaViewController)
@@ -112,16 +112,36 @@ final class WorkspaceWindowLayoutTests {
         #expect(window.contentRect(forFrameRect: window.frame).size == WorkspaceWindowController.defaultContentSize)
     }
 
-    /// インスペクタの中身はフェーズ 3。中身のない領域とその切り替えは出さない。
-    @Test func phase1WindowHasNoInspector() throws {
+    /// インスペクタはエージェントの対話パネル（T64）。標準のインスペクタの分割項目で、ツールバーに切り替えを置く
+    @Test func windowHasAgentInspector() throws {
         defer { closeAll() }
         let controller = try makeWindowController()
         let split = controller.splitViewController
+        let inspector = try #require(split.inspectorItem)
 
-        #expect(split.inspectorItem == nil)
-        #expect(split.inspectorViewController == nil)
-        #expect(!split.splitViewItems.contains { $0.behavior == .inspector })
-        #expect(controller.window?.toolbar?.items.contains { $0.itemIdentifier == .toggleInspector } == false)
+        #expect(inspector.behavior == .inspector)
+        #expect(inspector.viewController === controller.agentPanel)
+        #expect(split.inspectorViewController === controller.agentPanel)
+        #expect(controller.window?.toolbar?.items.contains { $0.itemIdentifier == .toggleInspector } == true)
+        #expect(controller.window?.toolbar?.items.contains { $0.itemIdentifier == .inspectorTrackingSeparator } == true)
+    }
+
+    /// 表示 > インスペクタを表示（⌥⌘I。T64）は、ウィンドウの分割が受けて開閉する
+    @Test func viewMenuTogglesInspector() throws {
+        defer { closeAll() }
+        let controller = try makeWindowController()
+        let window = try #require(controller.window)
+        let item = try viewMenuItem(action: #selector(NSSplitViewController.toggleInspector(_:)))
+        let inspector = try #require(controller.splitViewController.inspectorItem)
+
+        #expect(item.keyEquivalent == "i")
+        #expect(item.keyEquivalentModifierMask == [.command, .option])
+        #expect(try validate(item, in: window))
+        #expect(!inspector.isCollapsed)
+        #expect(try perform(item, in: window))
+        #expect(inspector.isCollapsed)
+        #expect(try validate(item, in: window))
+        #expect(item.title == Self.appKitMenuTitle("Show Inspector"))
     }
 
     /// ウィンドウを狭めると、中央の領域の最小の幅を保つためにサイドバーが自動で折りたたまれる。
@@ -254,8 +274,13 @@ final class WorkspaceWindowLayoutTests {
 
     /// インスペクタのない構成では、インスペクタの切り替えは無効になる。
     @Test func inspectorCommandIsDisabledWithoutInspector() throws {
-        defer { closeAll() }
-        let window = try #require(try makeWindowController().window)
+        let split = WorkspaceSplitViewController(
+            navigator: NavigatorViewController(navigators: [TestNavigators.files]),
+            editorArea: EditorAreaViewController()
+        )
+        let window = NSWindow(contentViewController: split)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
         let item = NSMenuItem(title: "", action: #selector(NSSplitViewController.toggleInspector(_:)), keyEquivalent: "")
 
         #expect(try validate(item, in: window) == false)

@@ -95,7 +95,28 @@ final class WorkspaceStatePersistenceTests {
         #expect(captured.selectedNavigator == NavigatorID.files.rawValue)
         #expect(captured.sidebar?.isCollapsed == false)
         #expect(abs((captured.sidebar?.width ?? 0) - 300) < 1)
-        #expect(captured.inspector == nil)
+        // インスペクタ（エージェントの対話パネル。T64）は既定で開いている
+        #expect(captured.inspector?.isCollapsed == false)
+    }
+
+    /// ウィンドウのインスペクタ（T64）の幅と開閉を写して当てる（WS-05）
+    @Test func agentInspectorLayoutRoundTrips() throws {
+        let controller = try makeWindowController()
+        let window = try #require(controller.window)
+        window.setContentSize(NSSize(width: 1200, height: 700))
+        let split = controller.splitViewController
+        let inspector = try #require(split.inspectorItem)
+
+        split.apply(WindowLayout(inspector: PaneLayout(isCollapsed: false, width: 340)))
+        var captured = WindowLayout()
+        split.captureLayout(into: &captured)
+        #expect(captured.inspector?.isCollapsed == false)
+        #expect(abs((captured.inspector?.width ?? 0) - 340) < 1)
+
+        split.apply(WindowLayout(inspector: PaneLayout(isCollapsed: true, width: 340)))
+        split.captureLayout(into: &captured)
+        #expect(inspector.isCollapsed)
+        #expect(captured.inspector == PaneLayout(isCollapsed: true, width: 340))
     }
 
     /// 畳んだサイドバーは畳む前の幅を保ち、開くとその幅に戻る。
@@ -147,9 +168,17 @@ final class WorkspaceStatePersistenceTests {
         #expect(split.navigatorViewController.selectedNavigatorID == .files)
     }
 
-    /// インスペクタのない構成（フェーズ 1）では、保存されたインスペクタの値を読み書きしない。
+    /// インスペクタのない構成では、保存されたインスペクタの値を読み書きしない。
     @Test func layoutWithoutInspectorLeavesInspectorValueUntouched() throws {
-        let split = try makeWindowController().splitViewController
+        let split = WorkspaceSplitViewController(
+            navigator: NavigatorViewController(navigators: [
+                .files(
+                    session: WorkspaceSession(rootURL: temporaryDirectory, host: try LocalWorkspaceHost(folder: temporaryDirectory)),
+                    commands: FileCommandEnvironment(pasteboard: .withUniqueName()) { _ in }
+                ),
+            ]),
+            editorArea: EditorAreaViewController()
+        )
         let inspector = PaneLayout(isCollapsed: true, width: 270)
 
         split.apply(WindowLayout(inspector: inspector))
