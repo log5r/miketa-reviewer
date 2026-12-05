@@ -35,7 +35,7 @@ xcodebuild build -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -desti
 xcodebuild test -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS' -only-testing:MiketaReviewerTests
 xcodebuild build-for-testing -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS'
 xcodebuild test -project MiketaReviewer.xcodeproj -scheme MiketaReviewer -destination 'platform=macOS' -only-testing:MiketaReviewerUITests
-MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter PerformanceTests
+MIKETA_PERF=1 swift test -c release --package-path Packages/MiketaKit --filter PerformanceTests --no-parallel
 ```
 
 - ビルドの生成物をリポジトリに入れない。
