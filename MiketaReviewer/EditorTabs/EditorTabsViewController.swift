@@ -210,10 +210,12 @@ final class EditorTabsViewController: NSViewController {
 
     private func makeTabContent(for document: OpenDocument) -> any EditorTabContent {
         if document.kind.showsDiff {
-            // ディスクとの比較のタブ（T51）と編集の提案のタブ（T68）は読み取り専用で、選んだ変更の操作を出さない
+            // ディスクとの比較のタブ（T51）と編集の提案のタブ（T68）は読み取り専用で、選んだ変更の操作を出さない。
+            // ターンの差分のタブ（T70）は採否（T73）を出す
+            let operates = document.kind == .diff || document.kind == .turnChange
             return DiffTabViewController(
                 document: document, documents: documents, settings: settings,
-                lineOperator: document.kind == .diff ? diffLineOperator : nil, prompter: diffPrompter,
+                lineOperator: operates ? diffLineOperator : nil, prompter: diffPrompter,
                 reviewComments: reviewComments, commentPrompter: reviewCommentPrompter
             )
         }

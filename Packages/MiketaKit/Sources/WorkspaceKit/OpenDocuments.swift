@@ -197,14 +197,15 @@ public final class OpenDocuments: FileOpenRequestHandling {
 
     /// 作業ツリーかインデックスが変わった（リポジトリの状態を読み直した）。選択中の差分のタブはすぐに計算し直し、
     /// ほかの差分のタブは選ばれたときに計算する。計算し直す間は前の内容を見せたままにする。
-    /// ディスクとの比較のタブ（T51）は Git に依存しないので対象にしない
+    /// ディスクとの比較のタブ（T51）は Git に依存しないので対象にしない。ターンの差分のタブ（T70）は、内容は変わらないが
+    /// 採否の前提（T73）が作業ツリーとインデックスで変わるので対象にする
     public func invalidateDiffs() {
-        for document in documents where document.kind == .diff {
+        for document in documents where document.kind == .diff || document.kind == .turnChange {
             guard let diff = document.diff else { continue }
             if selected === document {
-                diffLoader?.loadDiff(of: document)
+                loadDiffContent(of: document)
             } else if !diff.isNotLoaded {
-                diffLoader?.cancelDiff(of: document)
+                cancelDiffContent(of: document)
                 diff.content = .notLoaded
             }
         }

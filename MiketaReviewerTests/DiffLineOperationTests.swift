@@ -383,7 +383,7 @@ final class DiffLineOperationTests {
     }
 
     @Test func hunkButtonTitlesAreDistinct() {
-        let titles = DiffLineOperation.allCases.map(DiffLineOperationPresentation.hunkButtonTitle)
+        let titles = DiffLineOperation.allCases.map { DiffLineOperationPresentation.hunkButtonTitle($0) }
         #expect(Set(titles).count == titles.count)
     }
 }

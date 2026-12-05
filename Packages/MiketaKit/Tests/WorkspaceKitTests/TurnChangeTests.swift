@@ -146,6 +146,15 @@ final class TurnChangeTabTests {
         func turnChangeLocation(for target: TurnChangeTarget) -> DiffTabLocation? {
             knowsLocations ? WorkspacePath(target.file.path).map(DiffTabLocation.workspace) : nil
         }
+
+        /// 採否の前提（T73）。返すものと尋ねられた回数
+        var basis: DiffEditBasis?
+        var basisReads = 0
+
+        func reviewBasis(for target: TurnChangeTarget, turn: TurnChangeComputer.Input) async throws -> DiffEditBasis? {
+            basisReads += 1
+            return basis
+        }
     }
 
     let contents = FakeFileContents()
@@ -187,6 +196,56 @@ final class TurnChangeTabTests {
         #expect(session !== tab)
         // ファイルのパスで探す処理（エディタのタブ）とは結び付かない
         #expect(documents.document(at: path("a.txt")) == nil)
+    }
+
+    /// 採否の前提（T73）を中身に付ける。読み替えられず、テキストの変更があれば注記を足す
+    @Test func reviewBasisIsAttachedOrNoted() async {
+        reader.contents["a.txt"] = (Data("one\n".utf8), Data("two\n".utf8))
+        reader.contents["b.txt"] = (Data("same\n".utf8), Data("same\n".utf8))
+        let basis = DiffEditBasis(
+            path: RepoPath("a.txt"), comparison: .workingTreeToIndex, indexID: nil, oldExists: true, newExists: true, isUntracked: false
+        )
+        reader.basis = basis
+        let documents = makeDocuments()
+        let tab = documents.openTurnChange(target(0), location: .workspace(path("a.txt")), presentation: .preview)
+        await waitForLoad(tab)
+        #expect(tab.diff?.loadedContent?.editBasis == basis)
+        #expect(tab.diff?.loadedContent?.notes == [])
+
+        reader.basis = nil
+        let other = documents.openTurnChange(target(0, scope: .session), location: .workspace(path("a.txt")), presentation: .preview)
+        await waitForLoad(other)
+        #expect(other.diff?.loadedContent?.editBasis == nil)
+        #expect(other.diff?.loadedContent?.notes == [.reviewUnavailable])
+
+        // 変更がなければ案内しない
+        let same = documents.openTurnChange(target(1), location: .workspace(path("b.txt")), presentation: .preview)
+        await waitForLoad(same)
+        #expect(same.diff?.loadedContent?.notes == [])
+    }
+
+    /// リポジトリの状態を読み直したら、選択中のターンの差分は計算し直し、ほかは選ばれたときに計算する（T73）
+    @Test func invalidatingRecomputesTurnTabs() async {
+        reader.contents["a.txt"] = (Data("one\n".utf8), Data("two\n".utf8))
+        reader.contents["b.txt"] = (nil, Data("new\n".utf8))
+        let documents = makeDocuments()
+        let first = documents.openTurnChange(target(0), location: .workspace(path("a.txt")), presentation: .pinned)
+        await waitForLoad(first)
+        let second = documents.openTurnChange(target(1), location: .workspace(path("b.txt")), presentation: .pinned)
+        await waitForLoad(second)
+        #expect(reader.basisReads == 2)
+
+        documents.invalidateDiffs()
+        #expect(first.diff?.isNotLoaded == true)
+        for _ in 0..<1_000 where reader.basisReads < 3 {
+            await Task.yield()
+        }
+        #expect(reader.basisReads == 3)
+        #expect(second.diff?.loadedContent != nil)
+
+        documents.select(first)
+        await waitForLoad(first)
+        #expect(reader.basisReads == 4)
     }
 
     /// 指す先は読み取り口に尋ねる。分からなければ開かない

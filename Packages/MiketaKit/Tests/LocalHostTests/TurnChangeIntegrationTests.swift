@@ -1,4 +1,5 @@
 import AgentKit
+import DiffCore
 import Foundation
 import GitCLI
 import GitKit
@@ -234,6 +235,79 @@ struct TurnChangeIntegrationTests {
         #expect(old.hex == nestedBefore)
         #expect(new.hex == nestedAfter)
         await close(session)
+    }
+
+    /// ターンの差分の採否（T73。RV-03、DF-15、NFR-06、NFR-07）。採用したハンクだけがステージされ、差し戻したハンクだけが
+    /// 作業ツリーから消え、その前に `pre-discard` が記録される。ターンの後にインデックスが変わると読み替えない
+    @Test(.timeLimit(.minutes(1)))
+    func acceptingAndRevertingHunksInTheTurnDiff() async throws {
+        let repository = try makeRepository("repo")
+        dir.write("repo/a.txt", Self.longText)
+        try git(["add", "a.txt"], in: repository)
+        try git(["commit", "-q", "-m", "a"], in: repository)
+        let session = makeSession(try makeHost(repository))
+        session.start()
+        try await session.decideTrust(.trusted)
+        #expect(try await eventually { Self.snapshot(session) != nil })
+        let store = try #require(session.repository.snapshotStore)
+
+        let start = try await store.record(.turnStart, scope: .session("s1"))
+        var lines = (1...30).map { "line \($0)" }
+        lines[2] = "LINE 3"
+        lines[24] = "LINE 25"
+        dir.write("repo/a.txt", lines.joined(separator: "\n") + "\n")
+        let end = try await store.record(.turnEnd, scope: .session("s1"))
+        session.repository.refresh()
+        #expect(try await eventually { Self.snapshot(session)?.status.entries.contains { $0.path == RepoPath("a.txt") } == true })
+
+        let startRef = TurnSummaryRecord.SnapshotReference(refName: start.refName, commit: start.commit.hex)
+        let endRef = TurnSummaryRecord.SnapshotReference(refName: end.refName, commit: end.commit.hex)
+        let file = TurnSummaryRecord.ChangedFile(kind: .modified, path: "a.txt")
+        let target = TurnChangeTarget(scope: .turn("turn-1"), start: startRef, end: endRef, files: [file], file: file)
+        let tab = session.documents.openTurnChange(target, location: .workspace(WorkspacePath("a.txt")!), presentation: .pinned)
+
+        /// 読み替えた前提がそろうまで待つ
+        func loaded() async throws -> (FileDiff, DiffEditBasis) {
+            #expect(try await eventually { tab.diff?.loadedContent?.editBasis != nil })
+            let content = try #require(tab.diff?.loadedContent)
+            guard case .text(let text) = content.body, let basis = content.editBasis else {
+                throw IntegrationError.unexpected("\(content.body)")
+            }
+            return (text.diff, basis)
+        }
+
+        // 採用: 最初のハンクだけをステージする
+        let (diff, basis) = try await loaded()
+        #expect(basis.comparison == .workingTreeToIndex)
+        let changes = diff.lines.changes
+        #expect(changes.count == 2)
+        try await session.repository.apply(.stage, to: diff, basis: basis, selection: IndexEdit.Selection(changes: [changes[0]]))
+        let staged = try git(["diff", "--cached"], in: repository)
+        #expect(staged.contains("+LINE 3"))
+        #expect(!staged.contains("LINE 25"))
+        // インデックスが開始時と変わったので、計算し直したタブでは読み替えない
+        #expect(try await eventually { tab.diff?.loadedContent?.notes.contains(.reviewUnavailable) == true })
+        #expect(tab.diff?.loadedContent?.editBasis == nil)
+
+        // ステージを戻すと、また読み替える。差し戻し: 2 つ目のハンクだけを作業ツリーから消す
+        try git(["reset", "-q"], in: repository)
+        session.repository.refresh()
+        let (again, againBasis) = try await loaded()
+        let second = again.lines.changes[1]
+        let snapshot = try #require(
+            try await session.repository.apply(.discard, to: again, basis: againBasis, selection: IndexEdit.Selection(changes: [second]))
+        )
+        #expect(snapshot.kind == .preDiscard)
+        var expected = lines
+        expected[24] = "line 25"
+        let disk = try String(contentsOfFile: repository + "/a.txt", encoding: .utf8)
+        #expect(disk == expected.joined(separator: "\n") + "\n")
+        #expect(try git(["diff", "--cached"], in: repository).isEmpty)
+        await close(session)
+    }
+
+    private enum IntegrationError: Error {
+        case unexpected(String)
     }
 
     /// リポジトリを開けていなければ、参照を確かめられない（nil）

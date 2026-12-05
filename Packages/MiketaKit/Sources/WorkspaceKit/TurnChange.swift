@@ -103,6 +103,26 @@ public protocol TurnChangeReading: AnyObject {
     func existingSnapshots(_ refNames: Set<String>) async -> Set<String>?
     /// タブの指す先。ワークスペースの中ならワークスペースのパス、外ならリポジトリのパス。リポジトリを読んでいなければ nil
     func turnChangeLocation(for target: TurnChangeTarget) -> DiffTabLocation?
+    /// 採否（T73）の前提。今の作業ツリー対インデックスの両側を読み、`TurnChangeReview.basis` で確かめる。
+    /// 読み替えられない（リポジトリを読んでいない、条件を満たさない）なら nil
+    func reviewBasis(for target: TurnChangeTarget, turn: TurnChangeComputer.Input) async throws -> DiffEditBasis?
+}
+
+/// ターンの差分での採否の読み替え（T73。設計 2.5 の「ターンの差分のタブ」の「採否」。仕様 RV-03。計画 3 の M4）
+public enum TurnChangeReview {
+    /// ターンの差分の両側が、今の作業ツリー対インデックスの両側とバイト列で同じ（作業ツリーがターンの終了時と、インデックスが
+    /// 開始時と同じ）なら、作業ツリー対インデックスの前提を返す。両側が同じなので、行の番号とハンクはそのまま使える。
+    /// 名前変更とコピー、サブモジュール、状態の項目が競合か無視なら nil
+    public static func basis(turn: TurnChangeComputer.Input, workingTree: DiffTabComputer.Input) -> DiffEditBasis? {
+        guard workingTree.comparison == .workingTreeToIndex, turn.renamedFrom == nil,
+              turn.oldMode != .submodule, turn.newMode != .submodule,
+              turn.old == workingTree.old, turn.new == workingTree.new
+        else { return nil }
+        return DiffEditBasis.make(
+            entry: workingTree.entry, comparison: .workingTreeToIndex,
+            oldExists: workingTree.old != nil, newExists: workingTree.new != nil
+        )
+    }
 }
 
 /// 2 つのスナップショットのファイルの内容を比べる。git は使わない
@@ -229,7 +249,13 @@ extension OpenDocuments {
             do {
                 var input = try await reader.readTurnChange(target)
                 input.allowsLargeFile = allowsLargeFile
-                result = .success(try await TurnChangeComputer.compute(input))
+                var content = try await TurnChangeComputer.compute(input)
+                // 採否（T73）の前提。読み替えられず、テキストの変更があれば注記で未ステージの差分へ案内する
+                content.editBasis = try await reader.reviewBasis(for: target, turn: input)
+                if content.editBasis == nil, case .text(let text) = content.body, !text.diff.lines.changes.isEmpty {
+                    content.notes.append(.reviewUnavailable)
+                }
+                result = .success(content)
             } catch is CancellationError {
                 return
             } catch {

@@ -174,6 +174,11 @@ enum DiffTabPresentation {
                 localized: "This diff is approximate because computing it took too long.",
                 comment: "Note in a diff tab when the diff computation was cut short"
             )
+        case .reviewUnavailable:
+            String(
+                localized: "This file or its staged content changed after the turn, so you can’t accept or revert its changes here. Use the diff of the unstaged changes.",
+                comment: "Note in the diff of an agent turn when its hunks can't be accepted or reverted because the file or the index changed after the turn"
+            )
         case .proposalFragment:
             String(
                 localized: "The text to replace isn’t in the file exactly once, so only the replaced text is compared.",
@@ -204,6 +209,14 @@ enum DiffTabPresentation {
     }
 
     /// ディスクとの比較のタブの見出し（T51）。旧側がディスク、新側がエディタ（Git の比較対象と同じく「新 対 旧」）
+    /// ターンの差分で採否を読み替えられないときのボタン（T73）
+    static var openUnstagedDiffTitle: String {
+        String(
+            localized: "Open Unstaged Diff",
+            comment: "Button in the diff of an agent turn that opens the diff of the file's unstaged changes, where its hunks can be staged or discarded"
+        )
+    }
+
     static var diskComparisonTitle: String {
         String(
             localized: "Editor vs. Disk",
