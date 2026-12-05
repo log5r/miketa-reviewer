@@ -46,6 +46,14 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     let reviewDraftsButton = NSButton(title: "", target: nil, action: nil)
     /// 下書きの一覧のポップオーバー（開いている間だけ）
     var reviewDraftsPopover: NSPopover?
+    /// 開いている一覧（T72。送れる送信先を直す）
+    var reviewDraftsList: ReviewDraftsViewController?
+    /// 動いているコメントの送信（テストで終わりを待つ。T72）
+    var reviewSendTask: Task<Void, Never>?
+    /// 下書きから送信のプロンプトを作る（T72）。ウィンドウがワークスペースの位置を渡して差し替える
+    var reviewPromptBuilder: @MainActor ([ReviewComment]) -> String = {
+        ReviewPrompt.text(for: $0, workspacePrefix: [], labels: ReviewDraftsPresentation.promptLabels)
+    }
     var reviewDraftsObservation: Task<Void, Never>?
     /// 下書きのボタンがあるときの入力欄の上端と、ないときの上端
     var inputTopWithDrafts: NSLayoutConstraint?
@@ -433,6 +441,7 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
         resumeSessionButton.isEnabled = state.canStartSession
         inputView.isEditable = state.banner != .restricted && state.banner != .unavailable
         sendButton.isEnabled = state.canSend
+        updateReviewSending()
         // ターンの最中は、送信のボタンの場所に停止のボタンを出す（入力欄には書ける。AG-04）
         sendButton.isHidden = state.canStop
         stopButton.isHidden = !state.canStop

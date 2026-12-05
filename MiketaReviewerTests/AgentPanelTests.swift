@@ -1,5 +1,6 @@
 import AgentKit
 import AppKit
+import DiffCore
 import Foundation
 import LocalHost
 @testable import MiketaReviewer
@@ -382,6 +383,150 @@ final class AgentPanelTests {
         #expect(controller.validateMenuItem(addItem))
         controller.addSelectionToAgent(nil)
         #expect(controller.agentPanel.inputView.string == "@a.swift#L2-3 ")
+    }
+
+    // MARK: - レビューコメント（T72。RV-02、M13、M14）
+
+    /// エディタを開き、選択を置いた画面を返す
+    private func openEditor(
+        _ controller: WorkspaceWindowController, path: String, selection: NSRange
+    ) async throws -> DocumentViewController {
+        _ = controller.window?.contentView
+        let document = controller.session.documents.open(WorkspacePath(path)!, presentation: .pinned)
+        await controller.session.documents.waitForPendingLoads()
+        controller.editorTabs.applyModelChanges()
+        let documentController = try #require(controller.editorTabs.documentViewController(for: document))
+        documentController.view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        documentController.applyModelChanges()
+        documentController.view.layoutSubtreeIfNeeded()
+        try #require(controller.selectedEditorTextView).setSelectedRange(selection)
+        return documentController
+    }
+
+    /// エディタの選択の行にコメントを付けると、ガターに印が出て、下書きに入る（抜粋はバッファの行）
+    @Test func editorCommentsAreAddedFromTheMenu() async throws {
+        defer { closeAll() }
+        try Data("one\ntwo\nthree\n".utf8).write(to: temporaryDirectory.appending(path: "a.swift"))
+        let controller = try makeWindowController(provider: FakeProvider())
+        await controller.prepare()
+        let addItem = NSMenuItem(title: "", action: #selector(WorkspaceWindowController.addReviewComment(_:)), keyEquivalent: "")
+        #expect(!controller.validateMenuItem(addItem))  // タブがない
+
+        let editor = try await openEditor(controller, path: "a.swift", selection: NSRange(location: 4, length: 9))
+        #expect(controller.validateMenuItem(addItem))
+        controller.addReviewComment(nil)
+        let popover = try #require(editor.commentPopoverController)
+        #expect(editor.commentPopoverLine == 2)
+        let cell = try #require(popover.cells[DiffCommentItem.composerID])
+        #expect(cell.isEditing)
+        cell.textView.string = "Merge these lines."
+        cell.textDidChange(Notification(name: NSText.didChangeNotification, object: cell.textView))
+        popover.save(DiffCommentItem.composerID)
+
+        let draft = try #require(controller.session.reviewComments.drafts.first)
+        #expect(draft.source == .editor(WorkspacePath("a.swift")!))
+        #expect(draft.side == .new)
+        #expect(draft.lines == 1...2)
+        #expect(draft.excerpt == ["two", "three"])
+        #expect(draft.body == "Merge these lines.")
+        #expect(editor.commentPopoverController == nil)
+        #expect(editor.editor?.gutter.commentLines == [2])
+        let gutter = try #require(editor.editor?.gutter)
+        let mark = try #require(gutter.commentRect(forLine: 2))
+        #expect(mark.maxX <= LineNumberGutter.commentColumnWidth)
+        #expect(gutter.commentLine(at: NSPoint(x: mark.midX, y: mark.midY))?.line == 2)
+        #expect(gutter.commentLine(at: NSPoint(x: gutter.bounds.width - 2, y: mark.midY)) == nil)
+
+        // 下書きの一覧の「開く」は、その行のポップオーバーを出す（出せるようになるまで待つ）
+        controller.openReviewComment(draft.id)
+        #expect(editor.commentPopoverLine == 2 || editor.pendingCommentReveal == draft.id)
+        editor.closeCommentPopover()
+        editor.pendingCommentReveal = nil
+
+        // 印のポップオーバーで直す
+        editor.showCommentPopover(forLine: 2)
+        let shown = try #require(editor.commentPopoverController)
+        #expect(shown.items.map(\.id) == [draft.id.rawValue])
+        shown.edit(draft.id.rawValue)
+        let editing = try #require(shown.cells[draft.id.rawValue])
+        editing.textView.string = "Merge them."
+        editing.textDidChange(Notification(name: NSText.didChangeNotification, object: editing.textView))
+        shown.save(draft.id.rawValue)
+        #expect(controller.session.reviewComments.comment(draft.id)?.body == "Merge them.")
+        #expect(shown.cells[draft.id.rawValue]?.isEditing == false)
+
+        // 下書きの一覧から消すと、印も消える
+        controller.session.reviewComments.remove(draft.id)
+        editor.updateReviewComments()
+        #expect(editor.editor?.gutter.commentLines.isEmpty == true)
+        #expect(editor.commentPopoverController == nil)
+    }
+
+    /// 「すべて送信」はすべての下書きを 1 つの発言にして今のセッションに送り、送った下書きを消す。ターンの間は送れない（AG-04）
+    @Test func sendingReviewCommentsUsesOnePrompt() async throws {
+        defer { closeAll() }
+        try Data("one\ntwo\n".utf8).write(to: temporaryDirectory.appending(path: "a.swift"))
+        let provider = FakeProvider()
+        let controller = try makeWindowController(provider: provider)
+        await controller.prepare()
+        await controller.agentPanel.model.waitForDetection()
+        let panel = controller.agentPanel
+        let comments = controller.session.reviewComments
+        comments.add(source: .editor(WorkspacePath("a.swift")!), side: .new, lines: 0...0, excerpt: ["one"], body: "First")
+        comments.add(source: .editor(WorkspacePath("a.swift")!), side: .new, lines: 1...1, excerpt: ["two"], body: "Second")
+        #expect(panel.sendableReviewTargets == [.currentSession, .newSession])
+        let expected = ReviewPrompt.text(for: comments.drafts, workspacePrefix: [], labels: ReviewDraftsPresentation.promptLabels)
+
+        panel.sendReviewDrafts(to: .currentSession)
+        await panel.reviewSendTask?.value
+        let session = try #require(provider.lastSession)
+        #expect(session.prompts == [[.text(expected)]])
+        #expect(comments.drafts.isEmpty)
+
+        // ターンの間は送れず、下書きは残る
+        comments.add(source: .editor(WorkspacePath("a.swift")!), side: .new, lines: 0...0, excerpt: ["one"], body: "Third")
+        #expect(panel.sendableReviewTargets.isEmpty)
+        panel.sendReviewDrafts(to: .currentSession)
+        #expect(comments.drafts.count == 1)
+
+        // 新しいセッションへ送る
+        session.emit(.turnEnded("turn-1", .endTurn))
+        await AgentTestSupport.settle()
+        #expect(panel.sendableReviewTargets.contains(.newSession))
+        panel.sendReviewDrafts(to: .newSession)
+        await panel.reviewSendTask?.value
+        let second = try #require(provider.lastSession)
+        #expect(second !== session)
+        #expect(second.prompts.count == 1)
+        #expect(comments.drafts.isEmpty)
+        second.emit(.turnEnded("turn-1", .endTurn))
+        await AgentTestSupport.settle()
+        await controller.closeAgentArea()?.value
+    }
+
+    /// 一覧の送信先と「すべて送信」は、送れる送信先に合わせて有効になる
+    @Test func draftsListOffersOnlySendableTargets() throws {
+        let comments = ReviewComments()
+        comments.add(source: .editor(WorkspacePath("a.swift")!), side: .new, lines: 0...0, excerpt: [], body: "x")
+        let list = ReviewDraftsViewController(reviewComments: comments)
+        var sent: [ReviewSendTarget] = []
+        list.onSend = { sent.append($0) }
+        _ = list.view
+        #expect(!list.sendButton.isEnabled)
+        list.sendableTargets = [.currentSession]
+        #expect(list.sendButton.isEnabled)
+        #expect(list.selectedTarget == .currentSession)
+        #expect(list.targetPopUp.item(at: 1)?.isEnabled == false)
+        list.sendAll(nil)
+        #expect(sent == [.currentSession])
+        list.sendableTargets = [.currentSession, .newSession]
+        list.targetPopUp.selectItem(at: 1)
+        list.targetChanged(nil)
+        list.sendAll(nil)
+        #expect(sent == [.currentSession, .newSession])
+        list.sendableTargets = []
+        #expect(!list.sendButton.isEnabled)
+        #expect(list.sendButton.toolTip == ReviewDraftsPresentation.cannotSendToolTip)
     }
 
     /// インスペクタを畳んでいる間は CLI を探さない（ウィンドウを開くたびに CLI を起動しない）。開いたら探す

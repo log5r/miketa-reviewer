@@ -12,6 +12,28 @@ enum ReviewDraftsPresentation {
 
     static let listLabel = String(localized: "Comment Drafts", comment: "Accessibility label of the list of review comment drafts")
     static let openTitle = String(localized: "Open", comment: "Button that opens the diff of the selected review comment draft")
+    static let sendTitle = String(localized: "Send All", comment: "Button that sends all review comment drafts to the agent")
+    static let targetLabel = String(localized: "Send To", comment: "Accessibility label of the pop-up button that chooses the session that receives the review comments")
+    static let currentSessionTitle = String(localized: "Current Session", comment: "Item of the pop-up button that sends review comments to the current agent session")
+    static let newSessionTitle = String(localized: "New Session", comment: "Item of the pop-up button that sends review comments to a new agent session")
+    static let cannotSendToolTip = String(
+        localized: "You can send comments when the agent isn’t working.",
+        comment: "Tooltip of the disabled Send All button for review comments while the agent can't receive a message"
+    )
+
+    /// 送信のプロンプトの文言（アプリの言語）
+    static var promptLabels: ReviewPrompt.Labels {
+        ReviewPrompt.Labels(
+            introduction: String(
+                localized: "Please address the following review comments.",
+                comment: "First sentence of the prompt that sends review comments to the agent"
+            ),
+            oldSide: String(
+                localized: "(old version)",
+                comment: "Added after the file and lines of a review comment on the old side of a diff in the prompt sent to the agent"
+            )
+        )
+    }
 
     /// 一覧の 1 行目（「a.swift — 新しい側 12〜14 行目」）
     static func place(of comment: ReviewComment) -> String {
@@ -28,21 +50,41 @@ enum ReviewDraftsPresentation {
     }
 }
 
-/// 下書きの一覧（ポップオーバーの中身）。行は作った順。「開く」（ダブルクリックも）でそのコメントの差分を開き、「削除…」は確かめてから消す
+/// コメントの送信先（M14）
+enum ReviewSendTarget: CaseIterable {
+    case currentSession
+    case newSession
+}
+
+/// 下書きの一覧（ポップオーバーの中身）。行は作った順。「開く」（ダブルクリックも）でそのコメントの差分を開き、「削除…」は確かめてから消す。
+/// 送信先を選んで「すべて送信」でまとめて送る（T72）
 final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     static let listAccessibilityIdentifier = "agent-review-drafts-list"
     static let openAccessibilityIdentifier = "agent-review-drafts-open"
     static let deleteAccessibilityIdentifier = "agent-review-drafts-delete"
+    static let sendAccessibilityIdentifier = "agent-review-drafts-send"
+    static let targetAccessibilityIdentifier = "agent-review-drafts-target"
 
     let reviewComments: ReviewComments
     /// 「開く」
     var onOpen: (@MainActor (ReviewCommentID) -> Void)?
     /// 「削除…」。確かめてから消す（パネルが確かめる）
     var onDelete: (@MainActor (ReviewCommentID) -> Void)?
+    /// 「すべて送信」
+    var onSend: (@MainActor (ReviewSendTarget) -> Void)?
+    /// 送信先ごとに送れるか（パネルが状態から決める）
+    var sendableTargets: Set<ReviewSendTarget> = [] {
+        didSet {
+            guard sendableTargets != oldValue else { return }
+            updateButtons()
+        }
+    }
 
     let tableView = NSTableView()
     let openButton = NSButton(title: ReviewDraftsPresentation.openTitle, target: nil, action: nil)
     let deleteButton = NSButton(title: DiffCommentPresentation.deleteTitle, target: nil, action: nil)
+    let sendButton = NSButton(title: ReviewDraftsPresentation.sendTitle, target: nil, action: nil)
+    let targetPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private(set) var drafts: [ReviewComment] = []
     private var observation: Task<Void, Never>?
 
@@ -94,12 +136,32 @@ final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource,
             button.setAccessibilityIdentifier(identifier)
         }
         openButton.keyEquivalent = "\r"
+        sendButton.bezelStyle = .push
+        sendButton.controlSize = .small
+        sendButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        sendButton.target = self
+        sendButton.action = #selector(sendAll(_:))
+        sendButton.setAccessibilityIdentifier(Self.sendAccessibilityIdentifier)
+        targetPopUp.addItems(withTitles: [ReviewDraftsPresentation.currentSessionTitle, ReviewDraftsPresentation.newSessionTitle])
+        targetPopUp.autoenablesItems = false
+        targetPopUp.controlSize = .small
+        targetPopUp.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        targetPopUp.target = self
+        targetPopUp.action = #selector(targetChanged(_:))
+        targetPopUp.setAccessibilityLabel(ReviewDraftsPresentation.targetLabel)
+        targetPopUp.setAccessibilityIdentifier(Self.targetAccessibilityIdentifier)
+        targetPopUp.toolTip = ReviewDraftsPresentation.targetLabel
         let buttons = NSStackView(views: [deleteButton, openButton])
         buttons.orientation = .horizontal
         buttons.spacing = 8
+        let sending = NSStackView(views: [targetPopUp, sendButton])
+        sending.orientation = .horizontal
+        sending.spacing = 6
+        let separator = NSBox()
+        separator.boxType = .separator
 
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 240))
-        for subview in [scrollView, buttons] {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 280))
+        for subview in [scrollView, buttons, separator, sending] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -109,9 +171,15 @@ final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource,
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             buttons.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: 8),
             buttons.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            buttons.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
-            view.widthAnchor.constraint(equalToConstant: 360),
-            view.heightAnchor.constraint(equalToConstant: 240),
+            separator.topAnchor.constraint(equalTo: buttons.bottomAnchor, constant: 8),
+            separator.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            separator.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            sending.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 8),
+            sending.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            sending.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 12),
+            sending.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
+            view.widthAnchor.constraint(equalToConstant: 380),
+            view.heightAnchor.constraint(equalToConstant: 280),
         ])
         self.view = view
     }
@@ -147,8 +215,37 @@ final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource,
     }
 
     private func updateButtons() {
+        guard isViewLoaded else { return }
         openButton.isEnabled = selectedComment != nil
         deleteButton.isEnabled = selectedComment != nil
+        for (index, target) in ReviewSendTarget.allCases.enumerated() {
+            targetPopUp.item(at: index)?.isEnabled = sendableTargets.contains(target)
+        }
+        // 選んでいる送信先に送れなければ、送れるほうへ切り替える（新しいセッションを始められないときなど）
+        if !sendableTargets.contains(selectedTarget), let other = ReviewSendTarget.allCases.first(where: sendableTargets.contains) {
+            targetPopUp.selectItem(at: ReviewSendTarget.allCases.firstIndex(of: other) ?? 0)
+        }
+        let canSend = !drafts.isEmpty && sendableTargets.contains(selectedTarget)
+        sendButton.isEnabled = canSend
+        sendButton.toolTip = canSend || drafts.isEmpty ? nil : ReviewDraftsPresentation.cannotSendToolTip
+    }
+
+    /// 選んでいる送信先（既定は今のセッション）
+    var selectedTarget: ReviewSendTarget {
+        let index = targetPopUp.indexOfSelectedItem
+        return ReviewSendTarget.allCases.indices.contains(index) ? ReviewSendTarget.allCases[index] : .currentSession
+    }
+
+    @objc func targetChanged(_ sender: Any?) {
+        updateButtons()
+    }
+
+    @objc func sendAll(_ sender: Any?) {
+        guard !drafts.isEmpty, sendableTargets.contains(selectedTarget) else {
+            NSSound.beep()
+            return
+        }
+        onSend?(selectedTarget)
     }
 
     @objc func openSelected(_ sender: Any?) {

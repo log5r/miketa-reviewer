@@ -53,7 +53,7 @@ final class DocumentViewController: NSViewController {
     private let contentContainer = NSView()
 
     /// エディタに載せている文書
-    private var attachedDocument: TextDocument?
+    private(set) var attachedDocument: TextDocument?
     /// 載せている文書のシンタックスハイライト（T17）。T13 は再読み込みの後に `rehighlightAll()` を呼べる
     private(set) var highlightController: SyntaxHighlightController?
     /// 載せている文書のガターの変更マーカー（T50）
@@ -91,6 +91,22 @@ final class DocumentViewController: NSViewController {
     /// 「自分の変更を保持」「ディスクの内容を読み込む」の Task（テストが待つ）
     private(set) var bannerActionTask: Task<Void, Never>?
 
+    // レビューコメント（T72。`DocumentViewController+ReviewComments`）
+    /// コメントの下書き。nil ならコメントを付けない
+    let reviewComments: ReviewComments?
+    /// コメントを消す確認（テストで差し替える）
+    let reviewCommentPrompter: any ReviewCommentPrompting
+    /// 出しているコメントのポップオーバーと、その中身、その行（0 始まり）
+    var commentPopover: NSPopover?
+    var commentPopoverController: EditorCommentPopoverController?
+    var commentPopoverLine: Int?
+    /// 下書きの購読
+    var commentsObservationTask: Task<Void, Never>?
+    /// エディタを出したら見せるコメント（下書きの一覧の「開く」）
+    var pendingCommentReveal: ReviewCommentID?
+    /// 確かめている削除（テストが待つ）
+    var commentDeletionTask: Task<Void, Never>?
+
     private static let logger = Logger(subsystem: AppLog.subsystem, category: "EditorTabs.document")
 
     init(
@@ -100,8 +116,12 @@ final class DocumentViewController: NSViewController {
         locator: WorkspaceFileLocator,
         commands: FileCommandEnvironment,
         iconProvider: FileTreeIconProvider,
-        changeMarkerBaseProvider: (any ChangeMarkerBaseProviding)? = nil
+        changeMarkerBaseProvider: (any ChangeMarkerBaseProviding)? = nil,
+        reviewComments: ReviewComments? = nil,
+        reviewCommentPrompter: any ReviewCommentPrompting = ReviewCommentAlert()
     ) {
+        self.reviewComments = reviewComments
+        self.reviewCommentPrompter = reviewCommentPrompter
         self.document = document
         self.documents = documents
         self.settings = settings
@@ -122,6 +142,8 @@ final class DocumentViewController: NSViewController {
         diskObservationTask?.cancel()
         highlightController?.stop()
         changeMarkerController?.stop()
+        commentsObservationTask?.cancel()
+        commentDeletionTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -130,6 +152,9 @@ final class DocumentViewController: NSViewController {
         highlightController?.stop()
         changeMarkerController?.stop()
         changeMarkerPopover?.close()
+        commentsObservationTask?.cancel()
+        commentsObservationTask = nil
+        commentPopover?.close()
     }
 
     // MARK: - ビュー
@@ -164,11 +189,13 @@ final class DocumentViewController: NSViewController {
         super.viewDidLoad()
         applyModelChanges()
         observeDocument()
+        observeReviewComments()
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
         restoreViewStateIfNeeded()
+        applyPendingCommentRevealIfPossible()
     }
 
     override func viewDidAppear() {
@@ -313,6 +340,7 @@ final class DocumentViewController: NSViewController {
             language: LanguageRegistry.language(forFileName: document.name)
         )
         startChangeMarkers(for: textDocument, in: editor)
+        startReviewComments(in: editor)
         needsViewStateRestore = true
         lastDiskFingerprint = textDocument.diskFingerprint
         updateLineEndingBanner(for: textDocument)

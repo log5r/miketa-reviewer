@@ -224,7 +224,9 @@ final class EditorTabsViewController: NSViewController {
             locator: locator,
             commands: commands,
             iconProvider: iconProvider,
-            changeMarkerBaseProvider: changeMarkerBaseProvider
+            changeMarkerBaseProvider: changeMarkerBaseProvider,
+            reviewComments: reviewComments,
+            reviewCommentPrompter: reviewCommentPrompter
         )
         // バナーの操作のうち、ウィンドウの流れ（確認、シート）を通すもの（設計書 2.2）
         controller.onCloseRequest = { [weak self] document in self?.onCloseRequest?(document) }
