@@ -559,7 +559,7 @@
       }
     },
     "Agent" : {
-      "comment" : "Menu title for the agent commands",
+      "comment" : "Menu title for the agent commands\nName of the toolbar item that shows the agent's status",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -2076,6 +2076,17 @@
         }
       }
     },
+    "Idle" : {
+      "comment" : "Toolbar item showing that the agent is waiting for a message",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待機中"
+          }
+        }
+      }
+    },
     "If you don’t choose one, MiketaReviewer uses the first Git on your login shell’s PATH, then /usr/bin/git. Git %@ or later is required." : {
       "comment" : "Explanation below the Git executable in Settings. The argument is the minimum Git version",
       "localizations" : {
@@ -2413,6 +2424,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ を移動"
+          }
+        }
+      }
+    },
+    "Needs Permission" : {
+      "comment" : "Toolbar item showing that the agent is waiting for a permission answer",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "権限待ち"
           }
         }
       }
@@ -3611,6 +3633,61 @@
         }
       }
     },
+    "The agent finished its turn." : {
+      "comment" : "Notification shown when an agent turn ends while the app is in the background",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのターンが終わりました。"
+          }
+        }
+      }
+    },
+    "The agent is idle. Click to show the agent panel." : {
+      "comment" : "Tooltip of the agent toolbar item while idle",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントは待機中です。クリックすると対話パネルを表示します。"
+          }
+        }
+      }
+    },
+    "The agent is waiting for permission: %@" : {
+      "comment" : "Notification shown when the agent asks for permission while the app is in the background. The argument is a short description of the tool call",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが許可を待っています: %@"
+          }
+        }
+      }
+    },
+    "The agent is waiting for your permission. Click to show the agent panel." : {
+      "comment" : "Tooltip of the agent toolbar item while a permission request is pending",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが許可を待っています。クリックすると対話パネルを表示します。"
+          }
+        }
+      }
+    },
+    "The agent is working. Click to show the agent panel." : {
+      "comment" : "Tooltip of the agent toolbar item while working",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントは作業中です。クリックすると対話パネルを表示します。"
+          }
+        }
+      }
+    },
     "The Agent Isn't Available" : {
       "comment" : "Title of the agent panel notice when no agent can be used",
       "localizations" : {
@@ -3618,6 +3695,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "エージェントを使えません"
+          }
+        }
+      }
+    },
+    "The agent’s turn ended with an error." : {
+      "comment" : "Notification shown when an agent turn ends with an error while the app is in the background",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのターンがエラーで終わりました。"
+          }
+        }
+      }
+    },
+    "The agent’s turn stopped." : {
+      "comment" : "Notification shown when an agent turn stops early (token limit, refusal) while the app is in the background",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのターンが止まりました。"
           }
         }
       }
@@ -4399,6 +4498,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "単語"
+          }
+        }
+      }
+    },
+    "Working" : {
+      "comment" : "Toolbar item showing that the agent is working on a turn",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作業中"
           }
         }
       }

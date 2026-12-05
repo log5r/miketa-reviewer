@@ -124,7 +124,9 @@ struct SourceControlTests {
     /// 項目は状態の表示の並びに入り、ボタンはメニューと同じセレクタを送る
     @Test func toolbarItems() throws {
         let toolbar = WorkspaceToolbar(hasInspector: false)
-        #expect(toolbar.statusItemIdentifiers == WorkspaceToolbar.sourceControlItemIdentifiers + [WorkspaceToolbar.restrictedModeItemIdentifier])
+        #expect(toolbar.statusItemIdentifiers == WorkspaceToolbar.sourceControlItemIdentifiers + [
+            WorkspaceToolbar.agentStatusItemIdentifier, WorkspaceToolbar.restrictedModeItemIdentifier,
+        ])
 
         let push = try #require(toolbar.makeSourceControlItem(WorkspaceToolbar.pushItemIdentifier))
         let button = try #require(push.view as? NSButton)

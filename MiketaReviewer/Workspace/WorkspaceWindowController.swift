@@ -61,6 +61,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     var agentCommandTask: Task<Void, Never>?
     /// 応答を待っている権限要求の購読（T68。片付いた提案のタブを閉じる）
     var proposalObservation: Task<Void, Never>?
+    /// ツールバーのエージェントの項目の購読（T74。`+Agent`）
+    var agentToolbarObservation: Task<Void, Never>?
     /// 「セッションを再開…」で一覧から選ばせる（T69）。既定はシート。テストは差し替える
     var chooseAgentSession: @MainActor (
         NSWindow?, AgentSessionReference?, @escaping @MainActor () async -> [AgentSessionListItem]
@@ -75,6 +77,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     ///   - settings: エディタが使う設定
     ///   - fileCommands: ファイルのコマンドが使うペーストボード、Finder に表示、デフォルトのアプリで開く（テストで差し替える）
     ///   - agentHosting: エージェントのプロバイダを得る口。省くとセッションのホストを使う（テストで差し替える）
+    ///   - attention: エージェントのターンの終わりと権限要求を知らせる先（T74。アプリ全体で 1 つ）。nil なら知らせない
     init(
         session: WorkspaceSession,
         folderIdentity: WorkspaceFolder.Identity,
@@ -84,7 +87,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         fileCommands: FileCommandEnvironment = .live(),
         unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
         sourceControlPrompter: any SourceControlPrompting = SourceControlAlert(),
-        agentHosting: (any AgentHosting)? = nil
+        agentHosting: (any AgentHosting)? = nil,
+        attention: AgentAttentionCenter? = nil
     ) {
         self.session = session
         self.folderIdentity = folderIdentity
@@ -108,7 +112,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         }
         self.editorTabs = editorTabs
         let hosting = agentHosting ?? (session.host as? any AgentHosting)
-        let agentArea = Self.makeAgentArea(session: session, hosting: hosting, stateDirectory: stateKeeper.directoryURL)
+        let notifier = AgentTurnNotifier(
+            center: attention, workspaceID: stateKeeper.workspaceID.hexDigest, folderName: session.rootURL.lastPathComponent
+        )
+        let agentArea = Self.makeAgentArea(
+            session: session, hosting: hosting, stateDirectory: stateKeeper.directoryURL, notifier: notifier
+        )
         self.agentArea = agentArea
         let agentPanel = AgentPanelViewController(
             model: Self.makeAgentPanelModel(session: session, area: agentArea, hosting: hosting),
@@ -213,6 +222,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         agentStateObservation?.cancel()
         agentCommandTask?.cancel()
         proposalObservation?.cancel()
+        agentToolbarObservation?.cancel()
     }
 
     /// タイトルにフォルダの表示名を、`representedURL` にフォルダを設定する。
@@ -697,6 +707,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         observeSourceControl()
         observeSelectedDiffTab()
         observeEditProposals()
+        observeAgentToolbarStatus()
         restorePendingTurnChanges()
     }
 
@@ -854,6 +865,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         agentCommandTask?.cancel()
         proposalObservation?.cancel()
         proposalObservation = nil
+        agentToolbarObservation?.cancel()
+        agentToolbarObservation = nil
         closeAgentArea()
         // 閉じるときは待たずに保存を始める。終わるまでの保存は WorkspaceWindowManager が持つ
         stateKeeper.saveNow()

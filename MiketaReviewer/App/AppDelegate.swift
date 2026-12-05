@@ -32,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) lazy var terminationFlow = makeTerminationFlow()
     /// 動いている終了の流れ
     private var terminationTask: Task<Void, Never>?
+    /// エージェントのターンの終わりと権限要求の通知（T74。設計書 2.2）
+    let attentionCenter: AgentAttentionCenter
+    private let notificationPoster: any AgentNotificationPosting
 
     init(configuration: AppLaunchConfiguration) {
         self.configuration = configuration
@@ -42,6 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             stateStorage: stateStorage,
             recentFolders: configuration.makeRecentFolderStore()
         )
+        notificationPoster = configuration.makeNotificationPoster()
+        attentionCenter = AgentAttentionCenter(poster: notificationPoster)
         windowManager = WorkspaceWindowManager(
             stateStorage: stateStorage,
             trustPolicy: configuration.trustPolicy(store: services.trustStore),
@@ -49,13 +54,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             fileCommands: configuration.makeFileCommandEnvironment(),
             trashDirectory: configuration.trashDirectory,
             git: configuration.makeGitConfiguration(shellEnvironment: services.shellEnvironment, settings: services.settings),
-            agents: configuration.makeAgentConfiguration(shellEnvironment: services.shellEnvironment)
+            agents: configuration.makeAgentConfiguration(shellEnvironment: services.shellEnvironment),
+            attention: attentionCenter
         )
         recentFoldersMenuController = RecentFoldersMenuController(store: services.recentFolders)
         appearanceController = AppearanceController(settings: services.settings)
         super.init()
         windowManager.onDidOpenWorkspace = { [weak self] controller in
             self?.workspaceDidOpen(controller)
+        }
+        // 通知を押したら、そのワークスペースのウィンドウを前に出す（T74）
+        attentionCenter.onActivateWorkspace = { [weak self] workspaceID in
+            guard let controller = self?.windowManager.windowController(forWorkspaceID: workspaceID) else { return }
+            controller.showWindow(nil)
+            NSApp.activate()
+        }
+        if let poster = notificationPoster as? UserNotificationPoster {
+            poster.onOpen = { [weak self] workspaceID in
+                self?.attentionCenter.didOpenNotification(workspaceID: workspaceID)
+            }
         }
     }
 
@@ -64,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // ログインシェルからの環境の取得を、できるだけ早く始める。バックグラウンドで動き、起動は待たない（設計書 4.2）
         services.shellEnvironment.start()
+        // 起動のきっかけになった通知の応答も受けるため、起動を終える前に通知センターの delegate になる（T74）
+        (notificationPoster as? UserNotificationPoster)?.install()
         // 最初のウィンドウ（復元、ウェルカム）を出す前に外観を当てる
         appearanceController.start()
         let mainMenu = MainMenuBuilder().install(in: NSApplication.shared)
@@ -113,6 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// ウィンドウの復元（NFR-08）の記録は、安全な復号だけで読む（設計書 2.2）。
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
         true
+    }
+
+    /// 前面になった。エージェントの通知のバッジを消す（T74）
+    func applicationDidBecomeActive(_ notification: Notification) {
+        attentionCenter.appDidBecomeActive()
     }
 
     /// 別のアプリへ移った。すべてのワークスペースの未保存の文書を自動保存する（T13、ED-08。設計書 2.2）

@@ -6,7 +6,7 @@ import AppKit
 /// 1. サイドバーの切り替え（標準の項目）と、サイドバーの区切り（`NSTrackingSeparatorToolbarItem`）
 /// 2. 差分のレイアウトの切り替え（T42。差分ビューを見せている間だけ出す）
 /// 3. 状態の表示（`statusItemIdentifiers`）。リモート操作の進捗、ブランチピッカー、フェッチ、プル、プッシュ（T48）、制限モードの表示（T05）。
-///    エージェントの項目（フェーズ 3）もここに足す
+///    エージェントの状態（T74）は Git の項目の後ろ、制限モードの表示の前
 /// 4. インスペクタの区切りと切り替え（標準の項目）。インスペクタがあるときだけ
 ///
 /// 標準の切り替えの項目は、target を nil にして `toggleSidebar(_:)`／`toggleInspector(_:)` を送る。
@@ -30,10 +30,13 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
 
     /// 状態の表示の項目。可変スペースの後ろ（右寄せ）に並ぶ。状態によって出し隠しする項目は、並びから外さずに
     /// `NSToolbarItem.isHidden` で切り替える（設計書 2.3）
-    let statusItemIdentifiers: [NSToolbarItem.Identifier] = WorkspaceToolbar.sourceControlItemIdentifiers + [WorkspaceToolbar.restrictedModeItemIdentifier]
+    let statusItemIdentifiers: [NSToolbarItem.Identifier] = WorkspaceToolbar.sourceControlItemIdentifiers
+        + [WorkspaceToolbar.agentStatusItemIdentifier, WorkspaceToolbar.restrictedModeItemIdentifier]
 
     /// Git の項目に最後に当てた中身（T48。項目を後から作るときに使う）
     var sourceControlState: SourceControlToolbarState?
+    /// エージェントの項目に最後に当てた状態（T74。項目を後から作るときに使う）
+    var agentStatus: AgentToolbarStatus?
     /// ブランチピッカーのメニューの delegate（ウィンドウ。開くたびに中身を作り直す）。ピッカーができる前に設定してもよい
     weak var branchMenuDelegate: (any NSMenuDelegate)? {
         didSet { branchPopUp?.menu?.delegate = branchMenuDelegate }
@@ -84,6 +87,8 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
             Self.makeRestrictedModeItem()
         case Self.diffLayoutItemIdentifier:
             Self.makeDiffLayoutItem()
+        case Self.agentStatusItemIdentifier:
+            Self.makeAgentStatusItem()
         default:
             makeSourceControlItem(itemIdentifier)
         }
@@ -169,6 +174,8 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
             item.view?.setAccessibilityIdentifier(Self.toggleSidebarAccessibilityIdentifier)
         case .toggleInspector:
             item.view?.setAccessibilityIdentifier(Self.toggleInspectorAccessibilityIdentifier)
+        case Self.agentStatusItemIdentifier:
+            Self.apply(agentStatus, to: item)
         default:
             // Git の項目は、ウィンドウが先に当てた中身で始める（T48）
             if let state = sourceControlState, Self.sourceControlItemIdentifiers.contains(item.itemIdentifier) {

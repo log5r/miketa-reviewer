@@ -121,6 +121,14 @@ AppDelegate
 - 同じフォルダかどうか（WS-02）は、実行中のウィンドウ同士では `URLResourceKey.fileResourceIdentifierKey` で比べる。永続化のキーには 7.1 の正規化パスを使う。
 - NSDocument は使わない。ウィンドウはフォルダに対応し、ファイルはウィンドウ内のタブである。そのため、NSDocument の「1 文書 1 ウィンドウ」のモデルと合わない。文書モデルは `WorkspaceKit` の自前の型にし、外部変更の検知（ED-04）はワークスペースのファイル監視から受ける。最近のフォルダは `NSDocumentController.shared.noteNewRecentDocumentURL(_:)` に記録する。ファイルメニューの「最近使った項目を開く」のサブメニューは自前で組み立てる（下の「最近のフォルダ」）。
 - ウィンドウの復元（WS-05、NFR-08）には AppKit の仕組み（`restorationClass`、`encodeRestorableState(with:)`）を使い、記録するのはフォルダのパスだけにする。タブやレイアウトは 7 章の永続化から読む。こうすると、システム設定の「アプリ終了時にウィンドウを閉じる」が尊重される。`applicationSupportsSecureRestorableState` は true を返す。
+- エージェントの通知（T74。仕様 AG-11。計画 3 の 8.3 の N11）: アプリ全体で 1 つの `AgentAttentionCenter`（アプリターゲット）を `AppDelegate` が持ち、`WorkspaceWindowManager` を通して各ウィンドウのターンの通知の受け手（`AgentTurnNotifier`。6.4 の `TurnNotifying`）に渡す。
+  - 出す条件: アプリが前面でない（`NSApp.isActive` が false）ときだけ。前面なら何もしない（パネルとツールバーの項目で分かる）。出来事は、ターンの終わり（利用者が止めた `.cancelled` を除く）と権限要求。
+  - 中身: 題はフォルダの名前、本文はターンの終わり（「エージェントのターンが終わりました。」、エラーは「エージェントのターンがエラーで終わりました。」、トークンの上限・拒否などは「エージェントのターンが止まりました。」）か、権限要求（「エージェントが許可を待っています: 〈ツール呼び出しの題〉」）。`threadIdentifier` と `userInfo` にワークスペースの ID（`WorkspaceID.hexDigest`）を入れる。音は既定。
+  - 許可（N11）: 起動時には求めない。初めて通知を出すときに `UNUserNotificationCenter.requestAuthorization(options: [.alert, .sound, .badge])` を求め、答えを待ってから出す。通知を必要とする場面で初めて尋ねる（HIG）。許可の状態はキャッシュせず、出すたびに `notificationSettings()` で確かめる（まだ尋ねていなければ尋ね、許可されていれば出し、断られていれば出さない）。断った後にシステム設定で許可したときや、尋ねるのに失敗したときも、アプリを再起動せずに出せるようにするためである。
+  - Dock のバッジ: 背面にいる間に出した通知の数（`NSApp.dockTile.badgeLabel`。通知の許可とは別に出す）。アプリが前面になったら（`applicationDidBecomeActive`）消す。
+  - 押したとき: `UNUserNotificationCenterDelegate` の応答で、`userInfo` のワークスペースのウィンドウを前に出す（`showWindow`、`NSApp.activate()`）。ウィンドウを閉じていれば何もしない。delegate は `applicationWillFinishLaunching` で設定する（起動のきっかけになった通知の応答も受けるため）。
+  - テスト: 通知センターへの口（`AgentNotificationPosting`）、前面かどうか、バッジは初期化時に受け取り、偽物で確かめる。ユニットテストのホストと、状態の保存先を差し替えた起動（UI テスト）は、通知センターを使わない口にする（許可のダイアログを出さない）。
+  - 通知を出すかの設定（SET-06）は T75 で足す。
 - ウィンドウタブ（WS-09）は `tabbingMode` と `tabbingIdentifier` で有効にする。
 - 終了時は `applicationShouldTerminate` で `.terminateLater` を返す。未保存の確認（ED-09）、エージェントのプロセスの終了、状態の保存を済ませてから `reply(toApplicationShouldTerminate:)` を呼ぶ。
 
@@ -250,10 +258,11 @@ AppDelegate
 - 「すべてを保存」のセレクタに NSDocumentController の `saveAllDocuments(_:)` を使わない。ワークスペースのウィンドウがないときに、レスポンダチェーンの最後の NSDocumentController が受けて有効になってしまうため。
 - インスペクタの中身はエージェントの対話パネル（T64。下の「エージェントの対話パネル」）。`WorkspaceSplitViewController` に中身を渡すと、分割項目、ツールバーの切り替えと区切りが加わる。標準のインスペクタの分割項目は幅が 270 に固定されるので、最小 240、最大 640 にして幅を変えられるようにする。既定で開いている。表示メニューの「インスペクタを表示」（⌥⌘I。Pages、Keynote と同じキー）は、ナビゲータのサブメニューの後に置き、標準の `toggleInspector(_:)` を送る（名前の表示／非表示と有効・無効は標準の検証）。
 - ツールバーの状態の表示（制限モード（T05）、フェーズ 2・3 の Git とエージェントの項目）は、`WorkspaceToolbar.statusItemIdentifiers` に足す。可変スペースと差分のレイアウトの切り替え（T42。8.2）の後ろ、インスペクタの区切りの前に並ぶ。状態によって出したり隠したりする項目は、並びから外さずに `NSToolbarItem.isHidden` で切り替える（制限モードの表示。2.2）。
+- ツールバーのエージェントの項目（T74。仕様 3.1、NFR-09）: 状態の表示の Git の項目の後ろ、制限モードの表示の前に `agentStatus` を置く。記号と文字のボタン（`toolbar-agent-status`）で、状態は「待機中」（`circle`）、「作業中」（`ellipsis.circle`）、「権限待ち」（`exclamationmark.bubble`。色だけに頼らない）。状態（`AgentToolbarStatus.make`）は、応答を待つ権限要求があれば権限待ち、開始・再開・ターン・送信の最中なら作業中、それ以外は待機中。セッションがない、エージェントを使えない、制限モードのときは隠す。押すとインスペクタを出し、入力欄にフォーカスを移す（`showAgentPanelFromToolbar(_:)`）。読み上げは、AppKit が項目の名前（「エージェント」）でラベルを置き換えるので、状態を値にする（Git の項目と同じ）。ウィンドウが `Observations` で対話パネルのモデルを購読して当てる。
 
 エージェントの対話パネル（T64。仕様 4.6、AG-01、AG-02、WS-05、WS-07、NFR-08、NFR-09。計画 3 の N7）:
 
-- 組み立て: ウィンドウのコントローラが、`AgentArea`（2.5）と `AgentPanelModel` と `AgentPanelViewController` を作り、パネルをインスペクタに渡す。ホスト（`WorkspaceSession.host`）が `AgentHosting` でなければ（テストのホスト）`AgentArea` を作らない。`AgentArea` の記録の場所はワークスペースの状態のディレクトリ（`stateKeeper.directoryURL`。7.1）。ターンの境界（6.4）の環境は、信頼の判定、`repository.snapshotStore`、`session.documents`、送る前の保存（設定は T75。それまでは常に保存）、通知の受け手（T74 まで何もしない）を渡す。
+- 組み立て: ウィンドウのコントローラが、`AgentArea`（2.5）と `AgentPanelModel` と `AgentPanelViewController` を作り、パネルをインスペクタに渡す。ホスト（`WorkspaceSession.host`）が `AgentHosting` でなければ（テストのホスト）`AgentArea` を作らない。`AgentArea` の記録の場所はワークスペースの状態のディレクトリ（`stateKeeper.directoryURL`。7.1）。ターンの境界（6.4）の環境は、信頼の判定、`repository.snapshotStore`、`session.documents`、送る前の保存（設定は T75。それまでは常に保存）、通知の受け手（`AgentTurnNotifier`。T74。2.2 の「エージェントの通知」）を渡す。
 - 復元（WS-05）: `prepare()` の最後（信頼を読んだ後）に `AgentArea.restore(_:)` で保存したセッションの記録を読み、会話を出す。CLI は起動しない（次に送るときに再開する。2.5）。その後 `Observations { agentArea.state }` を購読して `stateKeeper.update { $0.agent = … }` で写す。ウィンドウを閉じるときは `AgentArea.close()` を始める（終了の流れでの待ち方は T76）。
 - CLI の検出（6.8）: 信頼済みで、インスペクタを開いているときに 1 回だけ行う（`AgentPanelModel.detectIfNeeded()`。信頼の変化とレイアウトの変化のたびに確かめる）。ウィンドウを開くたびに、隠れたパネルのために CLI を起動しないため。知らせの「もう一度確認」で探し直す。
 - 状態の表示（`AgentPanelState`。純粋な値）: 上端の知らせは、優先の順に、エージェントを使えない（ホストがプロバイダを返さない）、制限モード（説明と「フォルダを信頼…」。`trustWorkspace(_:)` を送る）、検出中、使えない理由（T60 の `AgentDetection.Problem` ごとの題と対処。対処のボタンは「もう一度確認」）、検証済みより新しい版の警告（使える）、開始中・再開中、直前の開始・送信の失敗。Git リポジトリでないとき（`RepositoryState.notRepository`）は、ターンの変更を記録できないことを小さな文で添える。送れるのは、信頼済み、検出で問題がない、開始・再開・ターン・送信の最中でないとき。

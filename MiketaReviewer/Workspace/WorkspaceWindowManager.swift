@@ -45,6 +45,8 @@ final class WorkspaceWindowManager {
     private var closingSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// git の実行ファイルの設定の購読（T52）
     private var gitPathObservation: Task<Void, Never>?
+    /// エージェントのターンの終わりと権限要求を知らせる先（T74。アプリ全体で 1 つ）
+    let attention: AgentAttentionCenter?
 
     init(
         stateStorage: StateStorage,
@@ -55,8 +57,10 @@ final class WorkspaceWindowManager {
         git: LocalGitConfiguration? = nil,
         agents: LocalAgentConfiguration? = nil,
         unsavedChangesPrompter: any UnsavedChangesPrompting = UnsavedChangesAlert(),
+        attention: AgentAttentionCenter? = nil,
         presentWindow: @escaping @MainActor (WorkspaceWindowController) -> Void = WorkspaceWindowManager.showWindow
     ) {
+        self.attention = attention
         self.stateStorage = stateStorage
         self.trustPolicy = trustPolicy
         self.settings = settings
@@ -155,7 +159,8 @@ final class WorkspaceWindowManager {
             trustPolicy: trustPolicy,
             settings: settings,
             fileCommands: fileCommands,
-            unsavedChangesPrompter: unsavedChangesPrompter
+            unsavedChangesPrompter: unsavedChangesPrompter,
+            attention: attention
         )
         controller.onClose = { [weak self] closed in
             self?.windowDidClose(closed)
@@ -169,6 +174,11 @@ final class WorkspaceWindowManager {
         session.start()
         logger.info("Opened workspace \(folder.url.path(percentEncoded: false), privacy: .private)")
         return controller
+    }
+
+    /// ワークスペースの識別子（`WorkspaceID.hexDigest`。通知の `userInfo`）のウィンドウ（T74）
+    func windowController(forWorkspaceID hexDigest: String) -> WorkspaceWindowController? {
+        windowControllers.first { $0.stateKeeper.workspaceID.hexDigest == hexDigest }
     }
 
     /// 管理から外し、始まった状態の保存を終わるまで持つ
