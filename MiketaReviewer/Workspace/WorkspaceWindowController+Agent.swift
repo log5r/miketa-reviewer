@@ -115,11 +115,15 @@ extension WorkspaceWindowController {
         let model = agentPanel.model
         let current = agentArea.session?.reference
         let chooseSession = chooseAgentSession
+        // 選んでいる間に CLI を探しておく（インスペクタを畳んでいると、まだ探していない）
+        model.detectIfNeeded()
         agentCommandTask = Task { [weak self] in
             guard let item = await chooseSession(self?.window, current, { await model.listSessions() }),
                   !Task.isCancelled, let self else { return }
             self.showAgentPanel()
-            model.detectIfNeeded()
+            // 探し終えるまでは開けない（開始・再開と同じく、検出の後に開く）
+            await model.waitForDetection()
+            guard !Task.isCancelled else { return }
             if await model.openSession(item) {
                 self.agentPanel.focusInput()
             }

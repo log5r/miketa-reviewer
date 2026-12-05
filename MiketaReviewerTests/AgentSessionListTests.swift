@@ -195,6 +195,31 @@ final class AgentSessionListTests {
         await controller.closeAgentArea()?.value
     }
 
+    /// インスペクタを畳んでいて CLI をまだ探していなくても、探し終えてから選んだセッションを開く
+    @Test func resumingWithACollapsedInspectorWaitsForDetection() async throws {
+        defer { closeAll() }
+        let provider = FakeProvider()
+        provider.external.withLock {
+            $0 = [AgentSessionSummary(id: "outside", provider: .claudeCode, title: "外", updatedAt: Date())]
+        }
+        let (released, release) = AsyncStream<Void>.makeStream()
+        provider.beforeDetect.withLock { $0 = { for await _ in released { return } } }
+        let controller = try makeWindowController(provider: provider)
+        try #require(controller.splitViewController.inspectorItem).isCollapsed = true
+        await controller.prepare()
+        #expect(provider.detectCount.withLock { $0 } == 0)
+        controller.chooseAgentSession = { _, _, load in
+            let items = await load()
+            release.finish()
+            return items.first
+        }
+        controller.resumeAgentSession(nil)
+        await controller.agentCommandTask?.value
+        #expect(provider.detectCount.withLock { $0 } == 1)
+        #expect(controller.agentArea?.session?.reference.id == "outside")
+        await controller.closeAgentArea()?.value
+    }
+
     /// 取りやめたら何も変えない
     @Test func cancellingTheListKeepsTheCurrentSession() async throws {
         defer { closeAll() }
