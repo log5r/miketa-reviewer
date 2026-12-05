@@ -273,51 +273,62 @@ public struct GitRepository: GitStatusReading {
     // MARK: - 作業ツリー（T55）
 
     /// 作業ツリーの根からのパスのファイルを読む（設計書 2.5 の「ワークスペースの外の差分のタブ」）。
-    /// パスはバイト列のままつなぐ（UTF-8 でない名前も読める）。`..` の要素と絶対パスは作業ツリーの外を指しうるので読まない（nil）
+    /// パスはバイト列のまま扱う（UTF-8 でない名前も読める）。`..` の要素と絶対パスは作業ツリーの外を指しうるので読まない（nil）。
+    /// 途中の要素がシンボリックリンクなら、git と同じくその下のファイルはないものとする（nil。リンク先を読まない）
     @concurrent
     public func readWorkingTreeFile(_ path: RepoPath, maxSize: Int64) async throws -> Data? {
-        guard let absolute = Self.workingTreePath(of: path, in: location.workTree) else { return nil }
-        return try Self.readFile(atPath: absolute, maxSize: maxSize)
+        guard let components = Self.workingTreeComponents(of: path) else { return nil }
+        let root = Darwin.open(location.workTree.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard root >= 0 else { throw Self.posixError(errno) }
+        defer { close(root) }
+        return try Self.readFile(components, under: root, maxSize: maxSize)
     }
 
-    /// 作業ツリーの根と `path` をつないだ、NUL で終わる絶対パス。作業ツリーの外を指しうるパスは nil
-    static func workingTreePath(of path: RepoPath, in workTree: URL) -> [CChar]? {
+    /// パスの要素（NUL で終わる）。空、NUL を含む、空の要素、`.`、`..` があれば nil
+    static func workingTreeComponents(of path: RepoPath) -> [[CChar]]? {
         let components = path.bytes.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
         guard !path.bytes.isEmpty, !path.bytes.contains(0),
               components.allSatisfy({ !$0.isEmpty && !$0.elementsEqual([0x2E]) && !$0.elementsEqual([0x2E, 0x2E]) })
         else { return nil }
-        var bytes = workTree.withUnsafeFileSystemRepresentation { pointer -> [UInt8] in
-            guard let pointer else { return [] }
-            return Array(UnsafeBufferPointer(start: pointer, count: strlen(pointer))).map { UInt8(bitPattern: $0) }
-        }
-        guard !bytes.isEmpty else { return nil }
-        while bytes.count > 1, bytes.last == UInt8(ascii: "/") {
-            bytes.removeLast()
-        }
-        if bytes.last != UInt8(ascii: "/") {
-            bytes.append(UInt8(ascii: "/"))
-        }
-        return (bytes + path.bytes + [0]).map { CChar(bitPattern: $0) }
+        return components.map { ($0 + [0]).map { CChar(bitPattern: $0) } }
     }
 
-    /// リンクをたどらずに読む。リンクはリンク先のパスの文字列、通常のファイルは内容、ないかほかの種類なら nil
-    static func readFile(atPath path: [CChar], maxSize: Int64) throws -> Data? {
+    /// `directory` から要素をたどって読む。途中の要素はリンクをたどらずにディレクトリとして開く（リンクか
+    /// ディレクトリでなければ、その下はないものとして nil）。最後の要素は、リンクならリンク先のパスの文字列、
+    /// 通常のファイルなら内容、ないかほかの種類なら nil
+    static func readFile(_ components: [[CChar]], under directory: Int32, maxSize: Int64) throws -> Data? {
+        guard let last = components.last else { return nil }
+        var parent = directory
+        var opened: [Int32] = []
+        defer { opened.forEach { close($0) } }
+        for component in components.dropLast() {
+            let fd = openat(parent, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else {
+                let code = errno
+                // ない、ディレクトリでない、シンボリックリンク（O_NOFOLLOW で ELOOP か、O_DIRECTORY で ENOTDIR）
+                if code == ENOENT || code == ENOTDIR || code == ELOOP { return nil }
+                throw posixError(code)
+            }
+            opened.append(fd)
+            parent = fd
+        }
+
         var info = stat()
-        guard lstat(path, &info) == 0 else {
+        guard fstatat(parent, last, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
             let code = errno
             if code == ENOENT || code == ENOTDIR { return nil }
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            throw posixError(code)
         }
         switch info.st_mode & S_IFMT {
         case S_IFLNK:
             var buffer = [UInt8](repeating: 0, count: max(Int(info.st_size), Int(PATH_MAX)) + 1)
-            let count = readlink(path, &buffer, buffer.count)
-            guard count >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            let count = readlinkat(parent, last, &buffer, buffer.count)
+            guard count >= 0 else { throw posixError(errno) }
             return Data(buffer[..<count])
         case S_IFREG:
             guard Int64(info.st_size) <= maxSize else { throw CocoaError(.fileReadTooLarge) }
-            let fd = Darwin.open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-            guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            let fd = openat(parent, last, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+            guard fd >= 0 else { throw posixError(errno) }
             defer { close(fd) }
             var data = Data()
             var chunk = [UInt8](repeating: 0, count: 64 * 1024)
@@ -326,7 +337,7 @@ public struct GitRepository: GitStatusReading {
                 let count = read(fd, &chunk, chunk.count)
                 if count < 0 {
                     if errno == EINTR { continue }
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    throw posixError(errno)
                 }
                 if count == 0 { return data }
                 data.append(contentsOf: chunk[..<count])
@@ -336,6 +347,10 @@ public struct GitRepository: GitStatusReading {
         default:
             return nil
         }
+    }
+
+    private static func posixError(_ code: Int32) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
 
     // MARK: - 内部

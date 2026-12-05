@@ -310,6 +310,16 @@ struct GitRepositoryTests {
             #expect(try await opened.readWorkingTreeFile(RepoPath("../repo/README.md"), maxSize: 1_024) == nil)
             #expect(try await opened.readWorkingTreeFile(RepoPath("/etc/hosts"), maxSize: 1_024) == nil)
             #expect(try await opened.readWorkingTreeFile(RepoPath(""), maxSize: 1_024) == nil)
+            // 途中の要素がシンボリックリンクなら、その下はないものとする（リンク先を読まない）
+            let outside = repository.root.appending(path: "outside", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+            try Data("secret\n".utf8).write(to: outside.appending(path: "a.txt"))
+            try FileManager.default.createSymbolicLink(
+                atPath: repository.url.appending(path: "linked").path(percentEncoded: false),
+                withDestinationPath: outside.path(percentEncoded: false)
+            )
+            #expect(try await opened.readWorkingTreeFile(RepoPath("linked/a.txt"), maxSize: 1_024) == nil)
+            #expect(try await opened.readWorkingTreeFile(RepoPath("linked"), maxSize: 1_024) == Data(outside.path(percentEncoded: false).utf8))
             // 上限を超えたら投げる
             await #expect(throws: CocoaError.self) {
                 try await opened.readWorkingTreeFile(RepoPath("README.md"), maxSize: 3)
