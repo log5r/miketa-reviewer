@@ -86,11 +86,12 @@ extension DiffViewController {
         return tableView.view(atColumn: 0, row: row, makeIfNecessary: true) as? DiffLineCellView
     }
 
-    /// 文字の選択を見える位置へスクロールする（行は縦に、本文の位置は横のずれで）
+    /// 文字の選択を見える位置へスクロールする（行は縦に、本文の位置は横のずれで。折り返している間は縦だけ）
     func scrollTextToVisible(_ selection: DiffTextSelection) {
         guard rows.rows.indices.contains(selection.start.row) else { return }
         tableView.scrollRowToVisible(selection.start.row)
-        guard let reference = rows.rows[selection.start.row].line(in: selection.column, layout: layout) else { return }
+        guard !wrapsLines,
+              let reference = rows.rows[selection.start.row].line(in: selection.column, layout: layout) else { return }
         let text = DiffRowText.text(of: reference, oldLines: content.oldLines, newLines: content.newLines)
         let startX = renderContext.x(ofOffset: selection.start.offset, in: text)
         let endX = selection.end.row == selection.start.row ? renderContext.x(ofOffset: selection.end.offset, in: text) : startX
@@ -157,7 +158,10 @@ extension DiffViewController {
         let text = lineText(row: row, column: column)
         let frame = tableView.frameOfCell(atColumn: 0, row: row)
         let origin = renderContext.textOrigin(column, in: NSRect(origin: .zero, size: frame.size))
-        return DiffTextPosition(row: row, offset: renderContext.offset(atX: point.x - frame.minX - origin, in: text))
+        // 折り返した行は y から決め、その行の中で x を変換する（T79）
+        let lines = renderContext.visualLines(of: text, reference: rows.rows[row].line(in: column, layout: layout))
+        let index = renderContext.lineIndex(atY: point.y - frame.minY, of: text, lineCount: lines.count)
+        return DiffTextPosition(row: row, offset: renderContext.offset(atX: point.x - frame.minX - origin, in: text, line: lines[index]))
     }
 
     /// 行の列の本文。本文のない行は空

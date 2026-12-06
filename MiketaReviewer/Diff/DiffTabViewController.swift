@@ -232,23 +232,25 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         commentsObservationTask = nil
     }
 
-    /// 文脈行数と行内差分の粒度の設定を、開いている差分ビューに当てる（T52。SET-04。設計書 8.2）。
+    /// 文脈行数と行内差分の粒度（T52。SET-04）と折り返し（T79。SET-03、DF-20）の設定を、開いている差分ビューに当てる（設計書 8.2）。
     /// 既定のレイアウトは差分ビューを作るときだけ読む（開いている差分ビューのレイアウトは変えない）
     private func observeSettings() {
         let settings = settings
         settingsObservationTask = Task { [weak self] in
-            for await _ in Observations({ (settings.diffContextLines, settings.inlineDiffGranularity) }) {
+            for await _ in Observations({ (settings.diffContextLines, settings.inlineDiffGranularity, settings.wrapsLines) }) {
                 guard let self else { return }
                 self.applyDiffSettings()
             }
         }
     }
 
-    /// 設定の文脈行数と行内差分の粒度を差分ビューに当てる（購読から。テストからも呼ぶ）
+    /// 設定の文脈行数、行内差分の粒度、折り返しを差分ビューに当てる（購読から。テストからも呼ぶ）。
+    /// 折り返しは、表示メニューで切り替えた差分ビューには当たらない
     func applyDiffSettings() {
         guard let diffViewController else { return }
         diffViewController.contextLineCount = settings.diffContextLines
         diffViewController.inlineGranularity = settings.inlineDiffGranularity
+        diffViewController.settingsWrapsLines = settings.wrapsLines
     }
 
     private func observe() {
@@ -404,6 +406,7 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
                 layout: settings.diffLayout,
                 context: settings.diffContextLines,
                 style: EditorTextStyle(settings: settings.editorSnapshot),
+                wrapsLines: settings.wrapsLines,
                 language: language,
                 inlineOptions: InlineDiffOptions(granularity: settings.inlineDiffGranularity)
             )

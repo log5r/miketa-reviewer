@@ -6,7 +6,8 @@ import WorkspaceKit
 /// 差分ビュー（T42。設計書 8.2。仕様 DF-01、DF-04、DF-05、DF-07、NFR-02、NFR-09）。
 ///
 /// 行モデル（`DiffRowBuilder`）を、1 列の view-based の `NSTableView` で描く。並列表示の左右は行のセルの中で半分ずつに描く。
-/// 本文は折り返さず、表の下の横のスクローラと横向きのスクロールで、左右の本文を同じ量だけずらす（計画 2 の K13）。
+/// 折り返さないときは、表の下の横のスクローラと横向きのスクロールで、左右の本文を同じ量だけずらす（計画 2 の K13）。
+/// 折り返すときは、行の高さを折り返した行の数に合わせる（T79。DF-20）。
 /// 中央のタブに載せるのは T43。シンタックスハイライトと行内差分の強調（T44）は `DiffDecorations` が見えている行の分だけ求める。
 /// 変更の移動、文字の選択とコピー、検索、スクローラの横の変更の印（T45）もここで持つ
 final class DiffViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuItemValidation, NSToolbarItemValidation {
@@ -56,6 +57,8 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
     var lastClickedColumn: DiffColumn?
     /// 配置する前に頼まれた変更の行。最初の配置の後にスクロールする
     var pendingRevealRows: Range<Int>?
+    /// 表の幅が変わったので、次の配置の後に折り返す幅を決め直す（T79）
+    private var wrapWidthNeedsUpdate = false
     /// ハンク見出しのボタンとコンテキストメニューに出す操作（T46）。差分のタブが前提から決める。空なら出さない
     private(set) var lineOperations: [DiffLineOperation] = []
     /// 操作のボタンを押せるか（ほかの操作が動いている間と、前提がないときは押せない）
@@ -116,12 +119,25 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         set { setLayout(newValue) }
     }
 
+    /// 折り返すか（T79。DF-20）。設定の値か、表示メニューで切り替えた値
+    private(set) var wrapsLines: Bool
+    /// 表示メニューの「行を折り返す」で切り替えた値。nil なら設定に従う
+    private(set) var wrapsLinesOverride: Bool?
+    /// 設定の折り返し（SET-03）。表示メニューで切り替えていなければ当てる
+    var settingsWrapsLines: Bool {
+        didSet {
+            guard wrapsLinesOverride == nil else { return }
+            setWrapsLines(settingsWrapsLines)
+        }
+    }
+
     init(
         content: DiffViewContent,
         layout: DiffLayout = .sideBySide,
         context: Int = 3,
         focusedChange: Int? = nil,
         style: EditorTextStyle,
+        wrapsLines: Bool = false,
         language: LanguageID? = nil,
         inlineOptions: InlineDiffOptions = .init(),
         highlighter: any SyntaxHighlighting = SyntaxHighlighter(),
@@ -132,6 +148,8 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         self.content = content
         contextLineCount = context
         self.focusedChange = focusedChange
+        self.wrapsLines = wrapsLines
+        settingsWrapsLines = wrapsLines
         self.language = language
         self.highlighter = highlighter
         self.inlineDiffer = inlineDiffer
@@ -145,7 +163,9 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             displayOptions: .current,
             lineCount: max(content.oldLines.count, content.newLines.count)
         )
-        widestTextWidth = Self.widestTextWidth(of: content, style: style)
+        let widths = Self.lineWidths(of: content, style: style)
+        renderContext.lineWidths = widths
+        widestTextWidth = Self.widest(widths)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -192,6 +212,7 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         }
         tableView.widthChangeHandler = { [weak self] in
             self?.tableWidthDidChange()
+            self?.tableWidthDidChangeForWrapping()
         }
         tableView.firstResponderHandler = { [weak self] isFirstResponder in
             guard let self else { return }
@@ -269,6 +290,10 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        if wrapWidthNeedsUpdate {
+            wrapWidthNeedsUpdate = false
+            wrapWidthMayHaveChanged()
+        }
         updateHorizontalScroller()
         requestVisibleDecorations()
         if let rows = pendingRevealRows, scrollView.contentView.bounds.height > 0 {
@@ -357,25 +382,34 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
 
     // MARK: - 横スクロール（K13）
 
-    /// もっとも長い行の幅（ポイント）。横スクロールの範囲に使う。
-    /// ASCII だけの行は等幅のフォントなので、桁数（タブを展開したもの）と空白の幅で求める。ほかの文字（全角の文字など）を
-    /// 含む行は空白の幅と同じとは限らないので、描くときと同じフォントと段落の属性で測る
+    /// もっとも長い行の幅（ポイント）。横スクロールの範囲に使う
     static func widestTextWidth(of content: DiffViewContent, style: EditorTextStyle) -> CGFloat {
-        let attributes: [NSAttributedString.Key: Any] = [.font: style.font, .paragraphStyle: style.paragraphStyle]
-        var widest: CGFloat = 0
-        for lines in [content.oldLines, content.newLines] {
-            for line in lines {
-                let width = line.utf8.allSatisfy { $0 < 0x80 }
-                    ? CGFloat(DiffViewContent.columnCount(of: line, tabWidth: style.tabWidth)) * style.spaceWidth
-                    : ceil(NSAttributedString(string: line, attributes: attributes).size().width)
-                widest = max(widest, width)
-            }
-        }
-        return widest
+        widest(lineWidths(of: content, style: style))
     }
 
-    /// 本文のずれの上限
+    private static func widest(_ widths: (old: [CGFloat], new: [CGFloat])) -> CGFloat {
+        max(widths.old.max() ?? 0, widths.new.max() ?? 0)
+    }
+
+    /// 行ごとの本文の幅（ポイント）。横スクロールの範囲と、折り返すかの見積もり（T79）に使う。
+    /// ASCII だけの行は等幅のフォントなので、桁数（タブを展開したもの）と空白の幅で求める。ほかの文字（全角の文字など）を
+    /// 含む行は空白の幅と同じとは限らないので、描くときと同じフォントと段落の属性で測る
+    static func lineWidths(of content: DiffViewContent, style: EditorTextStyle) -> (old: [CGFloat], new: [CGFloat]) {
+        let attributes: [NSAttributedString.Key: Any] = [.font: style.font, .paragraphStyle: style.paragraphStyle]
+        let spaceWidth = style.spaceWidth
+        func widths(_ lines: [String]) -> [CGFloat] {
+            lines.map { line in
+                line.utf8.allSatisfy { $0 < 0x80 }
+                    ? CGFloat(DiffViewContent.columnCount(of: line, tabWidth: style.tabWidth)) * spaceWidth
+                    : ceil(NSAttributedString(string: line, attributes: attributes).size().width)
+            }
+        }
+        return (widths(content.oldLines), widths(content.newLines))
+    }
+
+    /// 本文のずれの上限。折り返している間は 0（T79）
     var maximumHorizontalOffset: CGFloat {
+        guard !wrapsLines else { return 0 }
         let contentWidth = widestTextWidth + 8
         return max(contentWidth - renderContext.textWidth(inRowWidth: tableView.bounds.width), 0)
     }
@@ -486,11 +520,15 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         content = newContent
         expansions = DiffExpansions()
         replaceDecorations()
-        widestTextWidth = Self.widestTextWidth(of: newContent, style: renderContext.style)
+        let widths = Self.lineWidths(of: newContent, style: renderContext.style)
+        widestTextWidth = Self.widest(widths)
         renderContext.update(lineCount: max(newContent.oldLines.count, newContent.newLines.count))
+        renderContext.lineWidths = widths
         rows = makeRows(for: newContent.diff, layout: layout)
         rowsDidChange()
         guard isViewLoaded else { return }
+        // 行番号の欄の幅が変わると本文の欄の幅も変わる
+        updateWrapWidth()
         tableView.reloadData()
         updateHorizontalScroller()
         if let anchor {
@@ -509,6 +547,8 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         rows = makeRows(for: content.diff, layout: newLayout)
         rowsDidChange()
         guard isViewLoaded else { return }
+        // 並列とインラインでは本文の欄の幅が違う（T79）
+        updateWrapWidth()
         tableView.reloadData()
         updateHorizontalScroller()
         if let anchor {
@@ -585,6 +625,72 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         }
     }
 
+    // MARK: - 折り返し（T79。DF-20）
+
+    /// 表示 > 行を折り返す（エディタと同じ項目とセレクタ）。このビューだけを切り替え、設定の値は変えない
+    @objc func toggleLineWrapping(_ sender: Any?) {
+        wrapsLinesOverride = !wrapsLines
+        setWrapsLines(!wrapsLines)
+    }
+
+    /// 折り返しを切り替える。行の高さを測り直し、見ていた行の近くを見せたままにする
+    private func setWrapsLines(_ wraps: Bool) {
+        guard wraps != wrapsLines else { return }
+        let anchor = isViewLoaded ? visibleAnchor() : nil
+        wrapsLines = wraps
+        guard isViewLoaded else { return }
+        updateWrapWidth()
+        noteHeightOfAllRows()
+        updateHorizontalScroller()
+        redrawVisibleRows()
+        if let anchor {
+            restore(anchor)
+        }
+        requestVisibleDecorations()
+        textFinder.findIndicatorNeedsUpdate = true
+    }
+
+    /// 折り返す幅を、今の状態と表の幅から決め直す。変わったら true
+    @discardableResult
+    func updateWrapWidth() -> Bool {
+        renderContext.setWrapWidth(wrapsLines ? renderContext.wrapWidth(inRowWidth: tableView.bounds.width) : nil)
+    }
+
+    /// 表の幅が変わった（表が自分の大きさを決めている途中）。その場で行の高さを知らせ直すと表の処理に割り込むので、
+    /// 配置をやり直させ、`viewDidLayout` で測り直す
+    private func tableWidthDidChangeForWrapping() {
+        guard wrapsLines else { return }
+        wrapWidthNeedsUpdate = true
+        view.needsLayout = true
+    }
+
+    /// 折り返していれば、表の幅から折り返す幅を決め直し、変わったら行の高さを測り直す
+    private func wrapWidthMayHaveChanged() {
+        guard updateWrapWidth() else { return }
+        noteHeightOfAllRows()
+        redrawVisibleRows()
+        textFinder.findIndicatorNeedsUpdate = true
+    }
+
+    private func noteHeightOfAllRows() {
+        guard !rows.rows.isEmpty else { return }
+        tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.rows.count))
+    }
+
+    /// 行の折り返した行の数（並列は左右の多い方）。本文のない行は 1
+    func visualLineCount(ofRow row: Int) -> Int {
+        guard rows.rows.indices.contains(row) else { return 1 }
+        let diffRow = rows.rows[row]
+        let columns: [DiffColumn] = layout == .sideBySide ? [.left, .right] : [.left]
+        var count = 1
+        for column in columns {
+            guard let reference = diffRow.line(in: column, layout: layout) else { continue }
+            let text = DiffRowText.text(of: reference, oldLines: content.oldLines, newLines: content.newLines)
+            count = max(count, renderContext.visualLines(of: text, reference: reference).count)
+        }
+        return count
+    }
+
     // MARK: - コマンド
 
     /// 表示 > 差分をインラインで表示／並べて表示、ツールバーの「差分のレイアウト」
@@ -596,6 +702,9 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         switch menuItem.action {
         case #selector(toggleDiffLayout(_:)):
             menuItem.title = DiffPresentation.toggleLayoutTitle(current: layout)
+            return true
+        case #selector(toggleLineWrapping(_:)):
+            menuItem.state = wrapsLines ? .on : .off
             return true
         case #selector(copySelection(_:)):
             return hasCopyableSelection
@@ -662,10 +771,14 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
         }
     }
 
-    /// コメントの行は内容に合わせた高さ、ほかは固定の高さ
+    /// コメントの行は内容に合わせた高さ。折り返すときの内容の行は折り返した行の数に合わせた高さ（T79）。ほかは固定の高さ
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard rows.rows.indices.contains(row), case .comment(let id) = rows.rows[row] else { return tableView.rowHeight }
-        return commentHeight(id)
+        guard rows.rows.indices.contains(row) else { return tableView.rowHeight }
+        if case .comment(let id) = rows.rows[row] {
+            return commentHeight(id)
+        }
+        guard renderContext.wrapWidth != nil else { return tableView.rowHeight }
+        return renderContext.rowHeight(lineCount: visualLineCount(ofRow: row))
     }
 
     private func headerCell() -> DiffHeaderCellView {
@@ -704,14 +817,16 @@ final class DiffViewController: NSViewController, NSTableViewDataSource, NSTable
             DiffLineSide(
                 kind: kind, oldNumber: line, newNumber: newNumber, text: content.oldLines[line],
                 highlights: decorations.highlights(.old, line: line),
-                changes: kind == .context ? nil : decorations.inlineChanges(.old, line: line)
+                changes: kind == .context ? nil : decorations.inlineChanges(.old, line: line),
+                reference: DiffLineReference(side: .old, line: line)
             )
         }
         func new(_ kind: DiffPresentation.LineKind, _ line: Int, oldNumber: Int? = nil) -> DiffLineSide {
             DiffLineSide(
                 kind: kind, oldNumber: oldNumber, newNumber: line, text: content.newLines[line],
                 highlights: decorations.highlights(.new, line: line),
-                changes: kind == .context ? nil : decorations.inlineChanges(.new, line: line)
+                changes: kind == .context ? nil : decorations.inlineChanges(.new, line: line),
+                reference: DiffLineReference(side: .new, line: line)
             )
         }
         let filler = DiffLineSide(kind: .filler, oldNumber: nil, newNumber: nil, text: "")

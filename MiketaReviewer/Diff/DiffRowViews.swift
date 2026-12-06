@@ -3,7 +3,7 @@ import DiffCore
 import SyntaxKit
 import WorkspaceKit
 
-/// 差分ビューの表（T42。設計書 8.2）。横向きのスクロールを本文のずれに変える（本文は折り返さず、行番号はずらさない）。
+/// 差分ビューの表（T42。設計書 8.2）。横向きのスクロールを本文のずれに変える（折り返さないとき。行番号はずらさない）。
 /// 本文の欄のクリックは文字の選択に回す（T45）
 final class DiffTableView: NSTableView {
     /// 横向きのスクロールを受ける。引数は本文を右へ動かす量（ポイント。負なら左へ）
@@ -63,8 +63,25 @@ final class DiffRenderContext {
     var numberWidth: CGFloat = 0
     /// 記号の欄の幅
     var markerWidth: CGFloat = 0
+    /// 行の基本の高さ（折り返さない行の高さ。フォントの行の高さ + 4 ポイント。展開のボタンが収まるよう 20 ポイント以上）
+    private(set) var rowHeight: CGFloat = 20
+    /// フォントの行の高さ（折り返した行の間隔。T79）
+    private(set) var lineHeight: CGFloat = 16
+    /// 空白 1 つの本文の高さ（折り返した行の縦の位置を決める）
+    private var spaceTextHeight: CGFloat = 16
     private(set) var textAttributes: [NSAttributedString.Key: Any] = [:]
     private(set) var numberAttributes: [NSAttributedString.Key: Any] = [:]
+
+    // MARK: - 折り返し（T79。DF-20）
+
+    /// 折り返す幅（本文の欄から左右の余白を引いた幅）。nil なら折り返さない
+    private(set) var wrapWidth: CGFloat?
+    /// 行ごとの本文の幅（旧側、新側）。欄に収まる行を Core Text を呼ばずに 1 行とする。差分ビューが内容を受けたときに渡す
+    var lineWidths: (old: [CGFloat], new: [CGFloat]) = ([], []) {
+        didSet { wrappedLines = [:] }
+    }
+    /// 欄に収まらない行の分け方（側と行番号ごと）。幅か内容が変わったら捨てる
+    private var wrappedLines: [DiffLineReference: [Range<Int>]] = [:]
 
     init(
         layout: DiffLayout, style: EditorTextStyle, displayOptions: DiffPresentation.DisplayOptions, lineCount: Int,
@@ -84,11 +101,118 @@ final class DiffRenderContext {
         let digits = max(String(max(lineCount, 1)).count, 2)
         numberWidth = ceil(style.spaceWidth * CGFloat(digits)) + 12
         markerWidth = ceil(style.spaceWidth) + 8
+        lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: style.font))
+        rowHeight = max(lineHeight + 4, 20)
+        spaceTextHeight = NSAttributedString(string: " ", attributes: textAttributes).size().height
+        wrappedLines = [:]
     }
 
-    /// 行の高さ（固定。フォントの行の高さ + 4 ポイント。展開のボタンが収まるよう 20 ポイント以上）
-    var rowHeight: CGFloat {
-        max(ceil(NSLayoutManager().defaultLineHeight(for: style.font)) + 4, 20)
+    /// 折り返す幅を変える。変わったら覚えた分け方を捨てて true を返す
+    @discardableResult
+    func setWrapWidth(_ width: CGFloat?) -> Bool {
+        guard width != wrapWidth else { return false }
+        wrapWidth = width
+        wrappedLines = [:]
+        return true
+    }
+
+    /// 行の幅から決める折り返す幅。欄が狭すぎる（空白 4 つ分より狭い。配置の前など）ときは折り返さない
+    func wrapWidth(inRowWidth width: CGFloat) -> CGFloat? {
+        let available = textWidth(inRowWidth: width) - 4
+        return available >= style.spaceWidth * 4 ? available : nil
+    }
+
+    /// 折り返した行が `count` 行の行の高さ
+    func rowHeight(lineCount count: Int) -> CGFloat {
+        rowHeight + CGFloat(max(count, 1) - 1) * lineHeight
+    }
+
+    /// 本文を折り返した行（UTF-16 の範囲）。折り返さないときと空の本文は 1 つ。
+    /// `reference` があれば、欄に収まるかを行の幅で見積もり、収まらない行の分け方を覚える
+    func visualLines(of text: String, reference: DiffLineReference?) -> [Range<Int>] {
+        let length = text.utf16.count
+        guard let wrapWidth, length > 0 else { return [0..<length] }
+        guard let reference else {
+            return Self.wrap(NSAttributedString(string: text, attributes: textAttributes), width: wrapWidth)
+        }
+        let widths = reference.side == .old ? lineWidths.old : lineWidths.new
+        if widths.indices.contains(reference.line), widths[reference.line] + 1 <= wrapWidth {
+            return [0..<length]
+        }
+        if let cached = wrappedLines[reference] { return cached }
+        let lines = Self.wrap(NSAttributedString(string: text, attributes: textAttributes), width: wrapWidth)
+        wrappedLines[reference] = lines
+        return lines
+    }
+
+    func visualLines(for side: DiffLineSide) -> [Range<Int>] {
+        visualLines(of: side.text, reference: side.reference)
+    }
+
+    /// 文字列を幅で折り返した行（UTF-16 の範囲）。単語の境目で分け、1 語が収まらなければ文字の境目で分ける。行末の空白は前の行に残す
+    static func wrap(_ string: NSAttributedString, width: CGFloat) -> [Range<Int>] {
+        let length = string.length
+        guard length > 0 else { return [0..<0] }
+        let typesetter = CTTypesetterCreateWithAttributedString(string)
+        let limit = Double(max(width, 1))
+        var lines: [Range<Int>] = []
+        var start = 0
+        while start < length {
+            var count = CTTypesetterSuggestLineBreak(typesetter, start, limit)
+            if count <= 0 {
+                count = max(CTTypesetterSuggestClusterBreak(typesetter, start, limit), 1)
+            }
+            count = min(count, length - start)
+            lines.append(start..<(start + count))
+            start += count
+        }
+        return lines
+    }
+
+    /// 文字の位置を含む折り返した行の番号。行の境目は次の行の先頭とし、本文の末尾は最後の行とする
+    static func lineIndex(ofOffset offset: Int, in lines: [Range<Int>]) -> Int {
+        lines.firstIndex { offset < $0.upperBound } ?? max(lines.count - 1, 0)
+    }
+
+    /// 本文の先頭の行を描く y（行のセルの上端から）。基本の高さの中で縦に中央にそろえる。
+    /// 1 行の本文は本文そのもので測る（字体が代わる文字を含む行も、折り返さないときと同じ位置に描く）
+    func textTop(of text: String, lineCount: Int) -> CGFloat {
+        let height = lineCount > 1
+            ? spaceTextHeight
+            : NSAttributedString(string: text.isEmpty ? " " : text, attributes: textAttributes).size().height
+        return (rowHeight - height) / 2
+    }
+
+    /// 折り返した行が占める縦の帯（行のセルの座標）。先頭の行は行の上端から、最後の行は行の下端まで
+    func lineBand(_ index: Int, of text: String, lineCount: Int, in bounds: NSRect) -> (minY: CGFloat, maxY: CGFloat) {
+        guard lineCount > 1 else { return (bounds.minY, bounds.maxY) }
+        let top = bounds.minY + textTop(of: text, lineCount: lineCount)
+        let minY = index == 0 ? bounds.minY : top + CGFloat(index) * lineHeight
+        let maxY = index == lineCount - 1 ? bounds.maxY : top + CGFloat(index + 1) * lineHeight
+        return (minY, maxY)
+    }
+
+    /// 行のセルの中の y（セルの上端から）にある折り返した行の番号
+    func lineIndex(atY y: CGFloat, of text: String, lineCount: Int) -> Int {
+        guard lineCount > 1 else { return 0 }
+        let index = Int(floor((y - textTop(of: text, lineCount: lineCount)) / lineHeight))
+        return min(max(index, 0), lineCount - 1)
+    }
+
+    /// 折り返した行の中の文字の位置（本文全体の UTF-16）の、その行の先頭からの x
+    func x(ofOffset offset: Int, in text: String, line: Range<Int>) -> CGFloat {
+        guard line.lowerBound > 0 || line.upperBound < text.utf16.count else { return x(ofOffset: offset, in: text) }
+        return x(ofOffset: min(max(offset, line.lowerBound), line.upperBound) - line.lowerBound, in: Self.substring(of: text, line))
+    }
+
+    /// 折り返した行の先頭からの x にもっとも近い文字の境目（本文全体の UTF-16）
+    func offset(atX x: CGFloat, in text: String, line: Range<Int>) -> Int {
+        guard line.lowerBound > 0 || line.upperBound < text.utf16.count else { return offset(atX: x, in: text) }
+        return line.lowerBound + offset(atX: x, in: Self.substring(of: text, line))
+    }
+
+    static func substring(of text: String, _ range: Range<Int>) -> String {
+        (text as NSString).substring(with: NSRange(range))
     }
 
     /// 本文の欄の幅
@@ -202,6 +326,8 @@ struct DiffLineSide: Equatable {
     var highlights: [HighlightRun] = []
     /// 行内差分の強調する範囲。nil は強調しない（T44）
     var changes: [Range<Int>]? = nil
+    /// 本文の行（側と行番号）。折り返した行の分け方を覚えるのに使う（T79）。詰め行は nil
+    var reference: DiffLineReference? = nil
 }
 
 /// 文脈・追加・削除・詰め行のセル。行番号、記号、本文を自分で描く（行ごとにビューを積まず、描画を軽くする）
@@ -270,22 +396,36 @@ final class DiffLineCellView: NSTableCellView {
         }
     }
 
-    /// 本文の範囲（UTF-16）の矩形（セルの座標）。検索の印に使う（T45）
-    func rect(forCharacters range: Range<Int>, in column: DiffColumn) -> NSRect? {
-        guard let context, let side = side(in: column) else { return nil }
+    /// 本文の範囲（UTF-16）の矩形（セルの座標）。折り返した行ごとに 1 つ。検索の印に使う（T45、T79）
+    func rects(forCharacters range: Range<Int>, in column: DiffColumn) -> [NSRect] {
+        guard let context, let side = side(in: column) else { return [] }
         let origin = context.textOrigin(column, in: bounds)
-        let minX = origin + context.x(ofOffset: range.lowerBound, in: side.text)
-        let maxX = origin + context.x(ofOffset: range.upperBound, in: side.text)
-        return NSRect(x: minX, y: bounds.minY, width: max(maxX - minX, 1), height: bounds.height)
+        let lines = context.visualLines(for: side)
+        let first = DiffRenderContext.lineIndex(ofOffset: range.lowerBound, in: lines)
+        var rects: [NSRect] = []
+        for index in first..<lines.count {
+            let line = lines[index]
+            if index > first, range.upperBound <= line.lowerBound { break }
+            let lower = max(range.lowerBound, line.lowerBound)
+            let upper = min(range.upperBound, line.upperBound)
+            let minX = origin + context.x(ofOffset: lower, in: side.text, line: line)
+            let maxX = origin + context.x(ofOffset: max(upper, lower), in: side.text, line: line)
+            let band = context.lineBand(index, of: side.text, lineCount: lines.count, in: bounds)
+            rects.append(NSRect(x: minX, y: band.minY, width: max(maxX - minX, 1), height: band.maxY - band.minY))
+        }
+        return rects
     }
 
     /// 本文の範囲だけを描く（検索の印の中に文字を描く。T45）
     func drawCharacters(_ range: Range<Int>, in column: DiffColumn) {
-        guard let context, let side = side(in: column), let rect = rect(forCharacters: range, in: column) else { return }
-        NSGraphicsContext.saveGraphicsState()
-        rect.intersection(context.textArea(column, in: bounds)).clip()
-        context.attributedText(for: side).draw(at: NSPoint(x: context.textOrigin(column, in: bounds), y: textY(for: side, context: context)))
-        NSGraphicsContext.restoreGraphicsState()
+        guard let context, let side = side(in: column) else { return }
+        let area = context.textArea(column, in: bounds)
+        for rect in rects(forCharacters: range, in: column) {
+            NSGraphicsContext.saveGraphicsState()
+            rect.intersection(area).clip()
+            drawLines(of: side, column: column, context: context)
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 
     private func drawSide(_ side: DiffLineSide?, column: DiffColumn, in rect: NSRect, showsNewNumber: Bool, context: DiffRenderContext) {
@@ -298,9 +438,10 @@ final class DiffLineCellView: NSTableCellView {
             background.setFill()
             rect.fill()
         }
+        // 行番号と記号は先頭の行の高さに置く（折り返した行。T79）
         let number = DiffPresentation.lineNumber(showsNewNumber ? side.newNumber : side.oldNumber)
-        drawNumber(number, in: NSRect(x: rect.minX, y: rect.minY, width: context.numberWidth, height: rect.height), context: context)
-        let markerRect = NSRect(x: rect.minX + context.numberWidth, y: rect.minY, width: context.markerWidth, height: rect.height)
+        drawNumber(number, in: NSRect(x: rect.minX, y: rect.minY, width: context.numberWidth, height: context.rowHeight), context: context)
+        let markerRect = NSRect(x: rect.minX + context.numberWidth, y: rect.minY, width: context.markerWidth, height: context.rowHeight)
         drawMarker(side.kind, in: markerRect, context: context)
         drawSelection(side, column: column, context: context)
         drawText(side, column: column, context: context)
@@ -313,9 +454,10 @@ final class DiffLineCellView: NSTableCellView {
             bounds.fill()
         }
         let width = context.numberWidth
-        drawNumber(DiffPresentation.lineNumber(side.oldNumber), in: NSRect(x: 0, y: 0, width: width, height: bounds.height), context: context)
-        drawNumber(DiffPresentation.lineNumber(side.newNumber), in: NSRect(x: width, y: 0, width: width, height: bounds.height), context: context)
-        let markerRect = NSRect(x: width * 2, y: 0, width: context.markerWidth, height: bounds.height)
+        let height = context.rowHeight
+        drawNumber(DiffPresentation.lineNumber(side.oldNumber), in: NSRect(x: 0, y: 0, width: width, height: height), context: context)
+        drawNumber(DiffPresentation.lineNumber(side.newNumber), in: NSRect(x: width, y: 0, width: width, height: height), context: context)
+        let markerRect = NSRect(x: width * 2, y: 0, width: context.markerWidth, height: height)
         drawMarker(side.kind, in: markerRect, context: context)
         drawSelection(side, column: .left, context: context)
         drawText(side, column: .left, context: context)
@@ -336,32 +478,54 @@ final class DiffLineCellView: NSTableCellView {
         string.draw(at: NSPoint(x: rect.minX + (rect.width - size.width) / 2, y: rect.minY + (rect.height - size.height) / 2))
     }
 
-    private func textY(for side: DiffLineSide, context: DiffRenderContext) -> CGFloat {
-        let height = NSAttributedString(string: side.text.isEmpty ? " " : side.text, attributes: context.textAttributes).size().height
-        return bounds.minY + (bounds.height - height) / 2
-    }
-
     private func drawText(_ side: DiffLineSide, column: DiffColumn, context: DiffRenderContext) {
         let area = context.textArea(column, in: bounds)
         guard !side.text.isEmpty, area.width > 0 else { return }
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: area).addClip()
-        context.attributedText(for: side).draw(at: NSPoint(x: context.textOrigin(column, in: bounds), y: textY(for: side, context: context)))
+        drawLines(of: side, column: column, context: context)
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// 文字の選択（T45）。本文の下に塗る。改行まで選んだ行は列の右端まで塗る
+    /// 本文を折り返した行ごとに描く（T79）。折り返さなければ 1 行
+    private func drawLines(of side: DiffLineSide, column: DiffColumn, context: DiffRenderContext) {
+        let attributed = context.attributedText(for: side)
+        let lines = context.visualLines(for: side)
+        let x = context.textOrigin(column, in: bounds)
+        let top = bounds.minY + context.textTop(of: side.text, lineCount: lines.count)
+        guard lines.count > 1 else {
+            attributed.draw(at: NSPoint(x: x, y: top))
+            return
+        }
+        for (index, line) in lines.enumerated() {
+            let y = top + CGFloat(index) * context.lineHeight
+            guard y < bounds.maxY, y + context.lineHeight > bounds.minY else { continue }
+            attributed.attributedSubstring(from: NSRange(line)).draw(at: NSPoint(x: x, y: y))
+        }
+    }
+
+    /// 文字の選択（T45）。本文の下に、折り返した行ごとに塗る。次の行へ続く選択と、改行まで選んだ行は列の右端まで塗る
     private func drawSelection(_ side: DiffLineSide, column: DiffColumn, context: DiffRenderContext) {
         guard let selection = context.textSelection, selection.column == column,
               let selected = selection.range(inRow: currentRow, length: side.text.utf16.count) else { return }
         let area = context.textArea(column, in: bounds)
         let origin = context.textOrigin(column, in: bounds)
-        let minX = origin + context.x(ofOffset: selected.range.lowerBound, in: side.text)
-        let maxX = selected.includesLineBreak ? area.maxX : origin + context.x(ofOffset: selected.range.upperBound, in: side.text)
-        let rect = NSRect(x: minX, y: bounds.minY, width: maxX - minX, height: bounds.height).intersection(area)
-        guard !rect.isEmpty else { return }
+        let lines = context.visualLines(for: side)
         context.selectionColor.setFill()
-        rect.fill()
+        for (index, line) in lines.enumerated() {
+            let isLast = index == lines.count - 1
+            let lower = max(selected.range.lowerBound, line.lowerBound)
+            // 行の境目の位置は次の行の先頭なので、最後でない行はその行の中で始まる選択だけを塗る
+            guard isLast ? lower <= line.upperBound : lower < line.upperBound else { continue }
+            let continues = isLast ? selected.includesLineBreak : selected.range.upperBound > line.upperBound
+            let upper = min(selected.range.upperBound, line.upperBound)
+            guard continues || lower < upper else { continue }
+            let minX = origin + context.x(ofOffset: lower, in: side.text, line: line)
+            let maxX = continues ? area.maxX : origin + context.x(ofOffset: upper, in: side.text, line: line)
+            let band = context.lineBand(index, of: side.text, lineCount: lines.count, in: bounds)
+            let rect = NSRect(x: minX, y: band.minY, width: maxX - minX, height: band.maxY - band.minY).intersection(area)
+            if !rect.isEmpty { rect.fill() }
+        }
     }
 
     /// 詰め行は斜線の模様（色だけに頼らず、行がないことを示す）
