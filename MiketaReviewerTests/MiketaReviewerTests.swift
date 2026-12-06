@@ -20,6 +20,14 @@ struct MiketaReviewerTests {
         #expect(id == WorkspaceID(normalizedPath: "/private/tmp"))
     }
 
+    /// アプリのアイコン（Icon Composer で作った `AppIcon.icon`）がバンドルに組み込まれている。
+    @Test func appIconIsBundled() {
+        let bundle = Bundle(for: AppDelegate.self)
+        #expect(bundle.object(forInfoDictionaryKey: "CFBundleIconName") as? String == "AppIcon")
+        #expect(bundle.url(forResource: "Assets", withExtension: "car") != nil)
+        #expect(bundle.url(forResource: "AppIcon", withExtension: "icns") != nil)
+    }
+
     /// ホストのアプリは AppKit のライフサイクル（`AppMain` と `AppDelegate`）で動いている。
     @Test func hostUsesAppDelegate() throws {
         let delegate = try #require(NSApplication.shared.delegate as? AppDelegate)
