@@ -497,6 +497,29 @@ final class DiffTabTests {
         #expect(diffView.layout == .sideBySide)
     }
 
+    /// 差分ビューはエディタの折り返しの設定で始まり、設定の変更に従う。表示メニューで切り替えた後は従わない（T79。DF-20、SET-03）
+    @Test func wrapSettingReachesTheDiffViewUntilToggledFromTheMenu() async throws {
+        defer { tearDown() }
+        loader.results[.workingTreeToIndex] = try await Self.textContent()
+        let fixture = try makeFixture()
+        fixture.settings.wrapsLines = false
+        let (_, controller) = try openDiff(fixture)
+        let diffView = try #require(controller.diffViewController)
+        #expect(!diffView.wrapsLines)
+
+        fixture.settings.wrapsLines = true
+        await yieldUntil { diffView.wrapsLines }
+        #expect(diffView.wrapsLines)
+
+        diffView.toggleLineWrapping(nil)
+        #expect(!diffView.wrapsLines)
+        fixture.settings.wrapsLines = false
+        controller.applyDiffSettings()
+        fixture.settings.wrapsLines = true
+        controller.applyDiffSettings()
+        #expect(!diffView.wrapsLines)
+    }
+
     /// 次・前のファイルへ移ったときの変更は、差分を出したときに見せる。出した後なら、すぐに見せる。案内を出したら捨てる（T45）
     @Test func revealChangeWaitsForTheDiff() async throws {
         defer { tearDown() }

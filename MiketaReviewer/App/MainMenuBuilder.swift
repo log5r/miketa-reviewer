@@ -322,7 +322,7 @@ struct MainMenuBuilder {
             action: #selector(NSSplitViewController.toggleInspector(_:)), key: "i", modifiers: [.command, .option]
         )
         menu.addItem(.separator())
-        // 受け手はレスポンダチェーン上のエディタ（T10）。エディタがなければ無効になる
+        // 受け手はレスポンダチェーン上のエディタ（T10）か差分ビュー（T79）。どちらもなければ無効になる
         menu.addItem(
             title: String(localized: "Wrap Lines", comment: "View menu item that toggles line wrapping in the editor"),
             action: #selector(CodeTextView.toggleLineWrapping(_:)), key: "l", modifiers: [.command, .control, .shift]

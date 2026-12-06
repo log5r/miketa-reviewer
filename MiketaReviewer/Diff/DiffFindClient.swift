@@ -98,7 +98,8 @@ final class DiffFindClient: NSObject, NSTextFinderClient {
         guard let controller, let bounds = Range(range), let segment = segments.segment(containing: bounds.lowerBound),
               let cell = controller.lineCell(atRow: segment.row) else { return nil }
         let local = (bounds.lowerBound - segment.range.lowerBound)..<(min(bounds.upperBound, segment.range.upperBound) - segment.range.lowerBound)
-        return cell.rect(forCharacters: local, in: segment.column).map { [NSValue(rect: $0)] }
+        let rects = cell.rects(forCharacters: local, in: segment.column)
+        return rects.isEmpty ? nil : rects.map { NSValue(rect: $0) }
     }
 
     func drawCharacters(in range: NSRange, forContentView view: NSView) {

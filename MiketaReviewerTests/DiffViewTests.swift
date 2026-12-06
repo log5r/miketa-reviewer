@@ -106,15 +106,15 @@ struct DiffViewTests {
 
         let (left, right) = controller.sides(of: .pair(old: nil, new: 2))
         #expect(left?.kind == .filler)
-        #expect(right == DiffLineSide(kind: .added, oldNumber: nil, newNumber: 2, text: "c"))
+        #expect(right == DiffLineSide(kind: .added, oldNumber: nil, newNumber: 2, text: "c", reference: DiffLineReference(side: .new, line: 2)))
 
         let (old, new) = controller.sides(of: .pair(old: 1, new: 1))
-        #expect(old == DiffLineSide(kind: .removed, oldNumber: 1, newNumber: nil, text: "b"))
-        #expect(new == DiffLineSide(kind: .added, oldNumber: nil, newNumber: 1, text: "B"))
+        #expect(old == DiffLineSide(kind: .removed, oldNumber: 1, newNumber: nil, text: "b", reference: DiffLineReference(side: .old, line: 1)))
+        #expect(new == DiffLineSide(kind: .added, oldNumber: nil, newNumber: 1, text: "B", reference: DiffLineReference(side: .new, line: 1)))
 
         controller.layout = .inline
         let (inline, none) = controller.sides(of: .context(old: 0, new: 0))
-        #expect(inline == DiffLineSide(kind: .context, oldNumber: 0, newNumber: 0, text: "a"))
+        #expect(inline == DiffLineSide(kind: .context, oldNumber: 0, newNumber: 0, text: "a", reference: DiffLineReference(side: .new, line: 0)))
         #expect(none == nil)
     }
 

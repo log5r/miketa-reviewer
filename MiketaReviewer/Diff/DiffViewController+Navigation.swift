@@ -86,9 +86,15 @@ extension DiffViewController {
         return tableView.view(atColumn: 0, row: row, makeIfNecessary: true) as? DiffLineCellView
     }
 
-    /// 文字の選択を見える位置へスクロールする（行は縦に、本文の位置は横のずれで）
+    /// 文字の選択を見える位置へスクロールする（行は縦に、本文の位置は横のずれで）。
+    /// 折り返している間は、選択の先頭を含む折り返した行（同じ行で終わる選択はその終わりの行まで）を縦に見せる。
+    /// 行が見える範囲より高くても、一致した箇所が見えるようにするため
     func scrollTextToVisible(_ selection: DiffTextSelection) {
         guard rows.rows.indices.contains(selection.start.row) else { return }
+        if wrapsLines {
+            tableView.scrollToVisible(wrappedTextRect(of: selection))
+            return
+        }
         tableView.scrollRowToVisible(selection.start.row)
         guard let reference = rows.rows[selection.start.row].line(in: selection.column, layout: layout) else { return }
         let text = DiffRowText.text(of: reference, oldLines: content.oldLines, newLines: content.newLines)
@@ -101,6 +107,20 @@ extension DiffViewController {
         } else if endX > renderContext.horizontalOffset + width {
             setHorizontalOffset(min(endX - width + margin, startX - margin))
         }
+    }
+
+    /// 選択の先頭から、同じ行の中の終わりまでの折り返した行の帯（表の座標。幅は行の全体）。T79
+    func wrappedTextRect(of selection: DiffTextSelection) -> NSRect {
+        let row = selection.start.row
+        let rowRect = tableView.rect(ofRow: row)
+        guard let reference = rows.rows[row].line(in: selection.column, layout: layout) else { return rowRect }
+        let text = DiffRowText.text(of: reference, oldLines: content.oldLines, newLines: content.newLines)
+        let lines = renderContext.visualLines(of: text, reference: reference)
+        let first = DiffRenderContext.lineIndex(ofOffset: selection.start.offset, in: lines)
+        let last = selection.end.row == row ? DiffRenderContext.lineIndex(ofOffset: selection.end.offset, in: lines) : first
+        let top = renderContext.lineBand(first, of: text, lineCount: lines.count, in: rowRect)
+        let bottom = renderContext.lineBand(max(last, first), of: text, lineCount: lines.count, in: rowRect)
+        return NSRect(x: rowRect.minX, y: top.minY, width: rowRect.width, height: bottom.maxY - top.minY)
     }
 
     // MARK: - マウスでの文字の選択
@@ -157,7 +177,10 @@ extension DiffViewController {
         let text = lineText(row: row, column: column)
         let frame = tableView.frameOfCell(atColumn: 0, row: row)
         let origin = renderContext.textOrigin(column, in: NSRect(origin: .zero, size: frame.size))
-        return DiffTextPosition(row: row, offset: renderContext.offset(atX: point.x - frame.minX - origin, in: text))
+        // 折り返した行は y から決め、その行の中で x を変換する（T79）
+        let lines = renderContext.visualLines(of: text, reference: rows.rows[row].line(in: column, layout: layout))
+        let index = renderContext.lineIndex(atY: point.y - frame.minY, of: text, lineCount: lines.count)
+        return DiffTextPosition(row: row, offset: renderContext.offset(atX: point.x - frame.minX - origin, in: text, line: lines[index]))
     }
 
     /// 行の列の本文。本文のない行は空
