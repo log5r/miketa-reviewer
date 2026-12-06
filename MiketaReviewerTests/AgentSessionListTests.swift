@@ -77,6 +77,37 @@ final class AgentSessionListTests {
         #expect(chosen == .some(items[1]))
     }
 
+    /// ウィンドウのシートで「再開」を押すと、選んだセッションが返る（シートを閉じる処理が先に取りやめを返さない）。
+    /// 取りやめと、ボタン以外で閉じたときは nil
+    @Test func sheetInAWindowReturnsTheChosenSession() async throws {
+        let items = [Self.item("a", title: "一つ目", origin: .app), Self.item("b", title: "二つ目", origin: .external)]
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        func present(_ action: @escaping @MainActor (AgentSessionListSheet, NSWindow) -> Void) async throws -> AgentSessionListItem? {
+            let task = Task { await AgentSessionListSheet.run(in: window, current: nil) { items } }
+            for _ in 0..<500 where window.attachedSheet == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let sheetWindow = try #require(window.attachedSheet)
+            let sheet = try #require(sheetWindow.contentViewController as? AgentSessionListSheet)
+            await sheet.waitForLoad()
+            action(sheet, sheetWindow)
+            let result = await task.value
+            #expect(window.attachedSheet == nil)
+            return result
+        }
+
+        let resumed = try await present { sheet, _ in
+            sheet.tableView.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+            sheet.resume(nil)
+        }
+        #expect(resumed == items[1])
+        #expect(try await present { sheet, _ in sheet.cancel(nil) } == nil)
+        #expect(try await present { _, sheetWindow in window.endSheet(sheetWindow) } == nil)
+    }
+
     @Test func emptyListCannotBeResumed() async {
         let sheet = AgentSessionListSheet(current: AgentSessionReference(provider: .claudeCode, id: "a")) {
             [Self.item("a", title: "今の", origin: .app)]

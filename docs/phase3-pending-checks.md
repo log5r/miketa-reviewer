@@ -15,26 +15,23 @@
 
 実行していない UI テスト:
 
-- T64: `AgentPanelUITests.testNewSessionShowsTheReply`（エージェント > 新しいセッション で始め、入力欄に本文を入れて送ると、送った本文と、偽の CLI の応答を Markdown として整形したものが対話パネルに出る）。偽の CLI（`FakeAgentCLI` ターゲット）を使い、ユーザーの `claude` は起動しない。
-- T64: `WorkspaceLayoutUITests.testNewWindowShowsEmptyEditorAreaAndInspector`（インスペクタがないことを確かめていたテストを、インスペクタの切り替えのボタンと「Hide Inspector」の項目があることを確かめるように直した）。
-- T65: `AgentPanelUITests.testClickingAFileReferenceOpensTheLine`（偽の CLI の応答の中の `Sources/main.swift:3` を押すと、エディタでそのファイルが開き、3 行目の先頭に挿入位置が来る）。
-- T66: `AgentPanelUITests.testMentionCompletionSendsAReference`（入力欄に `@mai` と打つと標準の補完の一覧に `Sources/main.swift` が出て、Return で決めると `@Sources/main.swift ` が入り、送ると偽の CLI にその参照が別のブロック（`@Sources/main.swift`）として届く。偽の CLI が受け取った行は `FAKE_AGENT_LOG` で書き出して読む）。
-- T66: `AgentPanelUITests.testStopEndsTheTurn`（応答の途中で停止のボタンを押すと、偽の CLI に中断の要求が届き、ターンが中断で終わって送るボタンが戻る）。
-- T67: `AgentPanelUITests.testAllowingAPermissionRequestContinuesTheTurn`（偽の CLI の権限要求（`can_use_tool`）の行の「今回だけ許可」を押すと、CLI に `allow` が届き、続きの応答が出る）。
-- T67: `AgentPanelUITests.testDenyingWithAReasonSendsTheReason`（「拒否…」のシートに理由を書いて「拒否」を押すと、CLI に `deny` とその理由が届く）。
-- T68: `AgentPanelUITests.testApprovingAnEditProposalFromItsDiffTab`（偽の CLI の編集の提案（`Edit`）の行の「差分を表示」で提案のタブが開き、タブの「承認」を押すと、CLI に `allow` が届き、偽の CLI が書いた内容にファイルが変わり、提案のタブが閉じる）。
-- T69: `AgentPanelUITests.testResumingASessionFromTheListShowsItsConversation`（偽の CLI で 1 ターン送った後に新しいセッションに切り替え、「エージェント > セッションを再開…」の一覧から前のセッションを選ぶと、以前の発言と応答が出る。今の空のセッションは一覧に出ない。続きを送ると CLI が `--resume` で起動し、続きの本文を受け取る）。
-- T70: `AgentPanelUITests.testClickingAFileInTheTurnSummaryOpensTheTurnChange`（Git リポジトリのフォルダで、偽の CLI がターンの間に `notes.txt` を書き換えると、ターンの要約の行にそのファイルと「このセッション全体の変更を表示」が出る。ファイルのリンクを押すと「このターンでの変更」の差分のタブ（`editor-turn-tab:notes.txt`）が開く）。
-- T71: `DiffTabUITests.testAddingACommentShowsItsRowAndTheDraftsButton`（変更の行を選んで エージェント > コメントを追加…（⌃⌘C）で書き、⌘Return で保存すると、差分にコメントの行（`diff-comment`）が出て、対話パネルの入力欄の上に「Comment Drafts (1)」（`agent-review-drafts`）が出る。押すと一覧（`agent-review-drafts-list`）が出る）。
-- T72: `AgentPanelUITests.testSendingReviewCommentsDeliversPathsAndBodies`（セッションを始めてからツリーで `notes.txt` を開き、エディタで エージェント > コメントを追加…（⌃⌘C）を選ぶとポップオーバー（`editor-comment-popover`）が出る。書いて ⌘Return で保存すると閉じて「Comment Drafts (1)」が出る。一覧の「Send All」（`agent-review-drafts-send`）を押すと、偽の CLI に `## `notes.txt:1`` の見出しと本文を含む 1 つのメッセージが届き、下書きのボタンが消える）。
-- T73: `AgentPanelUITests.testAcceptingAHunkInTheTurnDiffStagesIt`（Git リポジトリのフォルダで偽の CLI が `notes.txt` を書き換えた後、要約のリンクでターンの差分を開き、ハンク見出しの「Accept Hunk」（`diff-hunk-stage`）を押すと、その変更がステージされる。インデックスが開始時と変わるので、計算し直したタブではボタンが無効になり「Open Unstaged Diff」（`diff-turn-open-unstaged`）が出る）。
-- T75: `AgentPanelUITests.testSendKeySettingChangesTheReturnKey`（セッションを始めてから ⌘, で設定を開き、「Agent」のペインの送信キー（`settings-agent-send-key`）を「Command-Return」にして閉じる。入力欄の Return は改行になって送らず、⌘Return で 2 行の本文が 1 つのメッセージとして偽の CLI に届く）。
-- T76: `AgentPanelUITests.testClosingTheWindowDuringATurnAsksFirst`（偽の CLI のターンの途中で ⇧⌘W を押すと、シートで「エージェントが作業中です」の確認が出る。「Cancel」（`agent-stop-cancel`）なら閉じずに停止のボタンが残り、もう一度 ⇧⌘W で「Close」（`agent-stop-confirm`）を押すとウィンドウが閉じる）。
-- T64 で、すべての UI テストが `-MiketaClaudeExecutable` で偽の CLI を渡すようになった。インスペクタが既定で開き、信頼済みのウィンドウでは偽の CLI の `--version` と `auth status` が動く。ほかの UI テストに影響がないことを、全体を実行して確かめる。
+いまはない。
 
 失敗していて、直していない UI テスト:
 
 いまはない。
+
+実行済み:
+
+- T64〜T77 の UI テスト（2026-12-06、macOS 27.0.1）: `MiketaReviewerUITests` の 84 本（フェーズ 1、2 のものを含む）をすべて実行し、すべて通った。T64 で偽の CLI を全体に渡すようにしたことは、ほかの UI テストに影響しなかった。途中で失敗したものは、次のように直した。
+  - 初回はテストのランナーがオートメーションモードを有効にできず、1 本も実行されずに時間切れになった（この機械では有効にするのに利用者の認証が要る）。認証して実行し直した。
+  - 2 回目は 84 本のうち 11 本が失敗した。入力ソースが日本語だったので、キーを合成したときにシステム設定のキーボードの画面が前に出て、アプリがフォーカスを失った（環境による失敗。[フェーズ 1 の確認待ち](phase1-pending-checks.md) の「実行の前に確かめること」）。入力ソースを英字にして実行し直すと、次の誤りが残った。
+  - `JapaneseLocalizationUITests` の 3 本（T64、T74、T75）: 対話パネルと設定の「エージェント」のペインの文言にある「Claude Code」「claude」「Dock」を、英字のままでよい語に入れていなかった。設定のペインの数も、T75 で 5 つになったのに 4 つと比べていた（テストの誤り）。語を足し、数を直した。
+  - `AgentPanelUITests.testSendKeySettingChangesTheReturnKey`（T75）と `testSendingReviewCommentsDeliversPathsAndBodies`（T72）: 本文が 1 つだけの発言は、CLI に `content` が文字列で届く（`ClaudeCodeCodec.userMessage`）。テストはブロックの並びしか読めなかった（テストの誤り）。どちらの形でも読むようにした。
+  - `AgentPanelUITests` の 3 本（T68 の `testApprovingAnEditProposalFromItsDiffTab`、T70 の `testClickingAFileInTheTurnSummaryOpensTheTurnChange`、T73 の `testAcceptingAHunkInTheTurnDiffStagesIt`）: 筋書きの JSON の文字列に書いた `\n` が、Swift の文字列リテラルでは本物の改行になり、偽の CLI が筋書きを読めなかった。読めない筋書きでは初期化に答えないので、セッションが「開始中」のまま進まなかった（テストの誤り）。`\\n` と書くようにした。
+  - `AgentPanelUITests.testClickingAFileReferenceOpensTheLine`（T65）: 幅 240 ポイントのパネルで、応答の中のリンク（`Sources/main.swift:3`）が 2 行に折り返され、XCUITest が押す要素の枠の中央がリンクでない文字に当たった（テストの誤り）。折り返さない短い応答にした。
+  - `AgentPanelUITests.testMentionCompletionSendsAReference`（T66）: 補完の一覧は出ていたが、候補は表の文字でなく、入力欄の子の「word completion suggestions」の中のテキストフィールドとして読まれる（テストの誤り）。探し方を直した。
+  - `AgentPanelUITests.testResumingASessionFromTheListShowsItsConversation`（T69）: 新しいセッションの直後に「セッションを再開…」のボタンを待っていたが、空の案内（ボタンを含む）はセッションがないときだけ出る（テストの誤り）。会話が空になるのを待つようにした。直した後、一覧のシートで「再開」を押してもセッションが開かなかった（アプリの不具合。AG-10）。シートを閉じる `endSheet` が `beginSheet` の終わりの処理（ボタン以外で閉じたときの取りやめ）をその場で呼び、選んだセッションより先に取りやめが返っていた。結果を返してから閉じるようにし、`AgentSessionListTests` にウィンドウのシートで確かめるテストを足した。同じ形の「編集して承認…」のシート（T68。AG-07）も、「承認」が取りやめになっていたので同じく直し、`AgentEditProposalTests` にテストを足した。
 
 ## 手で確かめる項目
 

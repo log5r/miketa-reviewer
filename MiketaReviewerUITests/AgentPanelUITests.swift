@@ -26,10 +26,11 @@ final class AgentPanelUITests: XCTestCase {
     ]
     """
 
-    /// 応答にファイルの参照（`Sources/main.swift:3`）を含む筋書き（T65）
+    /// 応答にファイルの参照（`Sources/main.swift:3`）を含む筋書き（T65）。リンクは要素の枠の中央を押すので、パネルの幅
+    /// （240 ポイント）で折り返さない短い応答にする（折り返すと、枠の中央がリンクでない文字に当たる）
     private static let referenceScenario = scenario.replacingOccurrences(
         of: #""text": "Hello from the **fake agent**.""#,
-        with: #""text": "The entry point is in Sources/main.swift:3.""#
+        with: #""text": "See Sources/main.swift:3.""#
     )
 
     /// 応答の途中で止める筋書き（T66）。中断の要求を受けたら、中断で終わったターンの結果を返す
@@ -61,7 +62,8 @@ final class AgentPanelUITests: XCTestCase {
     """
 
     /// 編集の提案（Edit）の権限要求を出し、許可を受けたらファイルを書き換えて応答を続ける筋書き（T68）。
-    /// `$FILE` は開くフォルダのファイルの絶対パスに置き換える
+    /// `$FILE` は開くフォルダのファイルの絶対パスに置き換える。JSON の文字列の改行は `\\n` と書く（Swift の `\n` は
+    /// 本物の改行になり、JSON として読めない。読めない筋書きでは偽の CLI が初期化に答えず、セッションが始まらない）
     private static let editProposalScenario = """
     [
       {"expect": "control_request:initialize"},
@@ -70,7 +72,7 @@ final class AgentPanelUITests: XCTestCase {
       {"expect": "user"},
       {"send": {"type": "control_request", "request_id": "perm-1", "request": {"subtype": "can_use_tool", "tool_name": "Edit", "input": {"file_path": "$FILE", "old_string": "text", "new_string": "edited", "replace_all": false}, "tool_use_id": "toolu_1"}}},
       {"expect": "control_response"},
-      {"write": {"path": "$FILE", "content": "edited\n"}},
+      {"write": {"path": "$FILE", "content": "edited\\n"}},
       {"send": {"type": "stream_event", "api_message_id": "msg_1", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Edited the file."}}}},
       {"send": {"type": "result", "subtype": "success", "is_error": false, "result": "Edited the file.", "session_id": "fake-session"}}
     ]
@@ -83,7 +85,7 @@ final class AgentPanelUITests: XCTestCase {
       {"send": {"type": "control_response", "response": {"subtype": "success", "request_id": "$request_id", "response": {}}}},
       {"send": {"type": "system", "subtype": "init", "session_id": "fake-session", "permissionMode": "default", "slash_commands": []}},
       {"expect": "user"},
-      {"write": {"path": "notes.txt", "content": "changed by the agent\n"}},
+      {"write": {"path": "notes.txt", "content": "changed by the agent\\n"}},
       {"send": {"type": "stream_event", "api_message_id": "msg_1", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Updated the notes."}}}},
       {"send": {"type": "result", "subtype": "success", "is_error": false, "result": "Updated the notes.", "session_id": "fake-session"}}
     ]
@@ -267,8 +269,10 @@ final class AgentPanelUITests: XCTestCase {
         XCTAssertTrue(send.waitForEnabled(timeout: 10))
         field.click()
         field.typeText("Explain @mai")
-        // 補完の一覧（標準の補完のウインドウ）が出るのを待ち、最初の候補を Return で決める
-        XCTAssertTrue(app.tables.staticTexts["Sources/main.swift"].waitForExistence(timeout: 5))
+        // 補完の一覧（標準の補完のウインドウ）が出るのを待ち、最初の候補を Return で決める。一覧は入力欄の子の
+        // 要素として読まれ、候補は値に名前を持つテキストフィールドになる
+        let candidate = field.textFields.matching(NSPredicate(format: "value == %@", "Sources/main.swift")).firstMatch
+        XCTAssertTrue(candidate.waitForExistence(timeout: 5))
         field.typeKey(.return, modifierFlags: [])
         XCTAssertEqual(field.value as? String, "Explain @Sources/main.swift ")
         send.click()
@@ -277,9 +281,7 @@ final class AgentPanelUITests: XCTestCase {
         XCTAssertTrue(user.waitForExistence(timeout: 10))
         let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
         XCTAssertTrue(reply.waitForExistence(timeout: 10))
-        let message = try XCTUnwrap(launch.receivedAgentLines.first { $0["type"] as? String == "user" }?["message"] as? [String: Any])
-        let blocks = try XCTUnwrap(message["content"] as? [[String: Any]])
-        XCTAssertEqual(blocks.compactMap { $0["text"] as? String }, ["Explain ", "@Sources/main.swift"])
+        XCTAssertEqual(try sentTexts(in: launch), ["Explain ", "@Sources/main.swift"])
     }
 
     /// エディタの行に「コメントを追加…」（⌃⌘C）でコメントを書き、下書きの一覧の「すべて送信」で送ると、CLI に
@@ -325,9 +327,7 @@ final class AgentPanelUITests: XCTestCase {
 
         let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
         XCTAssertTrue(reply.waitForExistence(timeout: 10))
-        let message = try XCTUnwrap(launch.receivedAgentLines.first { $0["type"] as? String == "user" }?["message"] as? [String: Any])
-        let blocks = try XCTUnwrap(message["content"] as? [[String: Any]])
-        let sent = blocks.compactMap { $0["text"] as? String }.joined()
+        let sent = try sentTexts(in: launch).joined()
         XCTAssertTrue(sent.contains("## `notes.txt:1`"), sent)
         XCTAssertTrue(sent.contains("Explain this line."), sent)
         XCTAssertTrue(drafts.waitForNonExistence(timeout: 5))
@@ -461,10 +461,11 @@ final class AgentPanelUITests: XCTestCase {
         let reply = window.textViews.element(identifiedBy: Self.agentRowIdentifier)
         XCTAssertTrue(reply.waitForExistence(timeout: 10))
 
-        // 新しいセッションに切り替えると会話が空になる
+        // 新しいセッションに切り替えると会話が空になる（「New Session」「Resume Session…」のボタンは、セッションが
+        // ないときだけ出るので、ここでは出ない）
         app.menuBars.menuBarItems["Agent"].click()
         app.menuItems["New Session"].click()
-        XCTAssertTrue(window.buttons.element(identifiedBy: "agent-resume-session-button").waitForExistence(timeout: 10))
+        XCTAssertTrue(reply.waitForNonExistence(timeout: 10))
 
         app.menuBars.menuBarItems["Agent"].click()
         app.menuItems["Resume Session…"].click()
@@ -553,9 +554,7 @@ final class AgentPanelUITests: XCTestCase {
 
         field.typeKey(.return, modifierFlags: .command)
         XCTAssertTrue(window.textViews.element(identifiedBy: Self.userRowIdentifier).waitForExistence(timeout: 10))
-        let message = try XCTUnwrap(launch.receivedAgentLines.first { $0["type"] as? String == "user" }?["message"] as? [String: Any])
-        let blocks = try XCTUnwrap(message["content"] as? [[String: Any]])
-        XCTAssertEqual(blocks.compactMap { $0["text"] as? String }, ["First line\nSecond line"])
+        XCTAssertEqual(try sentTexts(in: launch), ["First line\nSecond line"])
     }
 
     /// 新しいセッションを始めて本文を送る
@@ -576,6 +575,19 @@ final class AgentPanelUITests: XCTestCase {
         field.typeText(text)
         send.click()
         return (app, window)
+    }
+
+    /// 偽の CLI が受け取った最初の発言の本文。本文 1 つだけの発言は `content` が文字列、参照を含む発言は
+    /// 本文のブロックの並びで届く（`ClaudeCodeCodec.userMessage`）
+    @MainActor
+    private func sentTexts(in launch: UITestLaunch) throws -> [String] {
+        let line = try XCTUnwrap(launch.receivedAgentLines.first { $0["type"] as? String == "user" })
+        let content = (line["message"] as? [String: Any])?["content"]
+        if let text = content as? String {
+            return [text]
+        }
+        let blocks = try XCTUnwrap(content as? [[String: Any]], "\(String(describing: content))")
+        return blocks.compactMap { $0["text"] as? String }
     }
 
     /// 偽の CLI が受け取った権限要求への応答（`control_response` の `response.response`）

@@ -275,4 +275,37 @@ final class AgentEditProposalTests {
         #expect(!panel.presentation(at: index).showsProposalDiff)
         await controller.closeAgentArea()?.value
     }
+
+    /// ウィンドウのシートで「承認」を押すと、書いた内容が返る（シートを閉じる処理が先に取りやめを返さない）。
+    /// 「キャンセル」とボタン以外で閉じたときは nil
+    @Test func revisedEditSheetInAWindowReturnsTheText() async throws {
+        let proposal = EditProposal(
+            requestID: PermissionRequestID("perm-1"), path: try #require(WorkspacePath("a.txt")),
+            edit: .write(path: filePath("a.txt"), content: "proposed\n")
+        )
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        func present(_ action: @escaping @MainActor (RevisedEditSheet, NSWindow) -> Void) async throws -> String? {
+            let task = Task { await RevisedEditSheet.run(for: proposal, in: window) }
+            for _ in 0..<500 where window.attachedSheet == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let sheetWindow = try #require(window.attachedSheet)
+            let sheet = try #require(sheetWindow.contentViewController as? RevisedEditSheet)
+            action(sheet, sheetWindow)
+            let result = await task.value
+            #expect(window.attachedSheet == nil)
+            return result
+        }
+
+        let approved = try await present { sheet, _ in
+            sheet.textView.string = "revised\n"
+            sheet.approve(nil)
+        }
+        #expect(approved == "revised\n")
+        #expect(try await present { sheet, _ in sheet.cancel(nil) } == nil)
+        #expect(try await present { _, sheetWindow in window.endSheet(sheetWindow) } == nil)
+    }
 }

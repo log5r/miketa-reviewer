@@ -247,14 +247,16 @@ final class AgentSessionListSheet: NSViewController, NSTableViewDataSource, NSTa
         finish(nil)
     }
 
+    /// 結果を返してからシートを閉じる。`endSheet` は `beginSheet` の終わりの処理（ボタン以外で閉じたときの取りやめ）を
+    /// その場で呼ぶので、先に閉じると選んだセッションより先に取りやめが返る
     private func finish(_ result: AgentSessionListItem?) {
         loadTask?.cancel()
-        if let sheet = view.window {
-            sheet.sheetParent?.endSheet(sheet)
-        }
         let onFinish = onFinish
         self.onFinish = nil
         onFinish?(result)
+        if let sheet = view.window {
+            sheet.sheetParent?.endSheet(sheet)
+        }
     }
 
     /// ウィンドウのシートで選ばせる。ウィンドウがなければ取りやめ（nil）
