@@ -7,7 +7,7 @@ import XCTest
 /// ファイル名やフォルダ名、製品名、記号など、英字のままでよい語（`allowedWords`）を除いた後に、英字が 2 文字以上
 /// 続く部分が残る文字列を、訳していない文言として報告する。本文（テキストビューの値）は集めない。
 /// 見る画面: ウェルカムウィンドウ、ワークスペースのウィンドウ（メニューバーの各メニューとサブメニュー、ツールバー、
-/// ツリーのコンテキストメニュー、タブ）、設定ウィンドウの 4 つのペイン、信頼確認のシートと制限モードの表示、
+/// ツリーのコンテキストメニュー、タブ）、設定ウィンドウの 5 つのペイン、信頼確認のシートと制限モードの表示、
 /// クイックオープン、外部変更のバナー（衝突、ディスク上にない）。フェーズ 2 の画面（T53）: 「変更」ナビゲータとその
 /// コンテキストメニュー、コミットの入力欄、ブランチピッカー、差分のタブと比較対象のメニュー、進行中の操作のバナー
 final class JapaneseLocalizationUITests: XCTestCase {
@@ -43,10 +43,11 @@ final class JapaneseLocalizationUITests: XCTestCase {
     /// 監視の変化が届くまでの待ち（FSEvents の遅れとまとめの間隔を含む）
     private static let watchTimeout: TimeInterval = 10
 
-    /// 英字のままでよい語。製品名、ファイルの形式や規格の名前、macOS の日本語の表示でも英字のままの名前
+    /// 英字のままでよい語。製品名とコマンドの名前（「Claude Code」と、設定の説明にある `claude`。T64、T75）、
+    /// ファイルの形式や規格の名前、macOS の日本語の表示でも英字のままの名前（「Dock」。T74 の通知の設定）
     private static let allowedWords = [
-        "MiketaReviewer", "Miketa", "UTF-8", "CRLF", "LF", "CR", "SF Mono", "Git", "MCP", "Finder", "Mac", "macOS",
-        "Tab", "Return", "Esc", "Option", "Shift", "Command", "Control",
+        "MiketaReviewer", "Miketa", "Claude Code", "claude", "UTF-8", "CRLF", "LF", "CR", "SF Mono", "Git", "MCP",
+        "Finder", "Mac", "macOS", "Dock", "Tab", "Return", "Esc", "Option", "Shift", "Command", "Control",
     ]
 
     /// Git の画面（T53）で英字のままでよい語。git の用語とコマンドの名前（「HEAD」「detached HEAD」、コミットの入力欄の
@@ -235,7 +236,7 @@ final class JapaneseLocalizationUITests: XCTestCase {
         assertTranslated(try menuBarTexts(of: app), screen: "メニューバー", allowing: allowed)
     }
 
-    /// 設定ウィンドウの 4 つのペイン（一般、エディタ、差分、Git。差分と Git は T52、T53）
+    /// 設定ウィンドウの 5 つのペイン（一般、エディタ、差分、Git、エージェント。差分と Git は T52、T53、エージェントは T75）
     @MainActor
     func testSettingsPanesAreTranslated() throws {
         let launch = try UITestLaunch(for: self)
@@ -247,7 +248,7 @@ final class JapaneseLocalizationUITests: XCTestCase {
         let settings = app.windows.element(identifiedBy: Self.settingsWindowIdentifier)
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         let panes = settings.toolbars.buttons
-        XCTAssertEqual(panes.count, 4)
+        XCTAssertEqual(panes.count, 5)
         for index in 0..<panes.count {
             let pane = panes.element(boundBy: index)
             pane.click()
