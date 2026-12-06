@@ -354,6 +354,10 @@ func waitUntil(timeout: Duration = .seconds(10), _ condition: () -> Bool) async 
     let deadline = ContinuousClock.now.advanced(by: timeout)
     while !condition() {
         guard ContinuousClock.now < deadline else {
+            // メインアクターが混むと、眠りから戻ったときには期限を過ぎ、条件を満たす仕事がまだ後ろに並んでいることがある。
+            // 一度譲り、それまでに並んだ仕事を済ませてから最後に確かめる
+            await Task.yield()
+            if condition() { return }
             Issue.record("条件が時間内に満たされなかった")
             return
         }

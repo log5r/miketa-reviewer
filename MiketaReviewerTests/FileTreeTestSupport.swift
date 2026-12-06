@@ -132,6 +132,15 @@ final class FileNavigatorFixture {
         controller.applyModelChanges()
     }
 
+    /// キーボードで選択を移した後の待ち（`settlingTask`）が終わるまで待つ。時間では区切らない
+    func settleKeyboardSelection() async {
+        var finished: Task<Void, Never>?
+        while let task = controller.settlingTask, task != finished {
+            await task.value
+            finished = task
+        }
+    }
+
     /// 表示している行の相対パス（表示順）
     var rowPaths: [String] {
         (0..<outlineView.numberOfRows).compactMap { (outlineView.item(atRow: $0) as? FileTreeNode)?.path.description }
