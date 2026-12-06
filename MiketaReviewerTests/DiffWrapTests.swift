@@ -295,4 +295,31 @@ struct DiffWrapTests {
         fixture.controller.scrollTextToVisible(selection)
         #expect(fixture.context.horizontalOffset == 0)
     }
+
+    /// 行が見える範囲より高くても、選択（検索の一致）のある折り返した行まで縦にスクロールする
+    @Test func scrollingTextToVisibleRevealsTheWrappedLineInATallRow() async throws {
+        let fixture = Fixture(try await Self.longContext(Self.words(600)), size: NSSize(width: 600, height: 200))
+        defer { fixture.close() }
+        let row = try fixture.row { Self.isContext($0, new: 1) }
+        let visible = { fixture.controller.scrollView.contentView.bounds }
+        try #require(fixture.height(ofRow: row) > visible().height * 2)
+
+        let text = fixture.controller.lineText(row: row, column: .right)
+        let length = text.utf16.count
+        let end = DiffTextSelection(
+            column: .right, anchor: DiffTextPosition(row: row, offset: length - 5), head: DiffTextPosition(row: row, offset: length)
+        )
+        fixture.controller.scrollTextToVisible(end)
+        let endRect = fixture.controller.wrappedTextRect(of: end)
+        #expect(endRect.height < fixture.height(ofRow: row))
+        #expect(visible().minY <= endRect.minY && endRect.maxY <= visible().maxY)
+
+        // 同じ行の先頭の一致へ戻る
+        let start = DiffTextSelection(
+            column: .right, anchor: DiffTextPosition(row: row, offset: 0), head: DiffTextPosition(row: row, offset: 4)
+        )
+        fixture.controller.scrollTextToVisible(start)
+        let startRect = fixture.controller.wrappedTextRect(of: start)
+        #expect(visible().minY <= startRect.minY && startRect.maxY <= visible().maxY)
+    }
 }
