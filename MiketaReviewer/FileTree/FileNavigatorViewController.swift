@@ -37,7 +37,8 @@ final class FileNavigatorViewController: NSViewController {
 
     /// キーボードで選択を移したときに、プレビューの要求を出す時期（テストでは間隔を短くする）
     var settling = KeyboardSelectionSettling()
-    private var settlingTask: Task<Void, Never>?
+    /// 要求を出す時刻まで眠るタスク。待っていなければ nil（テストは終わるのを待つ）
+    private(set) var settlingTask: Task<Void, Never>?
     /// 選択を移したキーが離されたことを知るための、アプリ内のイベントモニタ。待っている間だけ置く
     private var keyMonitor: Any?
 
