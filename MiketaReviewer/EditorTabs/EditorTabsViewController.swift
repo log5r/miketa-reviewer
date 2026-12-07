@@ -32,6 +32,7 @@ final class EditorTabsViewController: NSViewController {
     var diffPrompter: any ChangesPrompting = ChangesAlert()
     /// レビューコメントの下書き（T71。ウィンドウのコントローラがセッションのものを渡す）。nil ならコメントを付けない
     var reviewComments: ReviewComments?
+    var workspacePrefix: @MainActor () -> [String] = { [] }
     /// コメントを消す確認（テストで差し替える）
     var reviewCommentPrompter: any ReviewCommentPrompting = ReviewCommentAlert()
 
@@ -179,11 +180,16 @@ final class EditorTabsViewController: NSViewController {
             tabViewController.selectedTabViewItemIndex = index
         }
 
+        let prefix = workspacePrefix()
+        let paths = models.map { document in
+            document.outsideWorkspacePath.map { ReviewPrompt.path(of: .outsideWorkspace($0), workspacePrefix: prefix) } ?? document.displayPath
+        }
+        let names = FileDisplayNames.names(for: paths)
         tabBar.update(
-            items: models.map { document in
+            items: zip(models, paths).map { document, path in
                 EditorTabBarItem(
                     id: ObjectIdentifier(document),
-                    name: document.name,
+                    name: names[path] ?? document.name,
                     relativePath: document.displayPath,
                     isPreview: document.isPreview,
                     isEdited: document.hasUnsavedChanges,

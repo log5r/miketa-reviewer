@@ -126,6 +126,7 @@ extension DiffViewController {
         cell.textChangeHandler = { [weak self] text in
             guard let self, self.commentDrafts[id] != nil else { return }
             self.commentDrafts[id] = text
+            self.commentDelegate?.diffViewDidEditComment(self)
         }
         return cell
     }
@@ -262,6 +263,15 @@ extension DiffViewController {
 
     /// コメントの行を見える位置へスクロールする。まだ配置していなければ、配置した後に見せる
     func revealComment(_ id: Int) {
+        if let item = commentItem(id) {
+            for case .collapsed(let gap) in rows.rows {
+                let range = item.side == .old ? gap.old : gap.new
+                if range.contains(item.lines.upperBound) {
+                    expand(gap, .all)
+                    break
+                }
+            }
+        }
         guard let row = commentRow(id) else { return }
         if isViewLoaded, scrollView.contentView.bounds.height > 0 {
             scrollToReveal(row..<(row + 1))

@@ -186,6 +186,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         // AppKit の復元（NFR-08）。位置と大きさは AppKit が記録し、フォルダのパスはこのコントローラが記録する
         window.identifier = Self.restorationIdentifier
         window.restorationClass = WorkspaceWindowRestoration.self
+        splitViewController.apply(WindowLayout(sidebar: PaneLayout(isCollapsed: false, width: 260)))
         super.init(window: window)
         unsavedSendPrompt.window = window
         window.delegate = self
@@ -196,13 +197,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             self?.openReviewComment(id)
         }
         // 送信のプロンプトのパスは、ワークスペースの根から（外のファイルはリポジトリの根までさかのぼる。T72）
-        agentPanel.reviewPromptBuilder = { [weak session] comments in
-            var prefix: [String] = []
-            if let session, case .loaded(let snapshot) = session.repository.state {
-                prefix = snapshot.mapping.workspacePrefix
-            }
-            return ReviewPrompt.text(for: comments, workspacePrefix: prefix, labels: ReviewDraftsPresentation.promptLabels)
+        agentPanel.workspacePrefix = { [weak session] in
+            guard let session, case .loaded(let snapshot) = session.repository.state else { return [] }
+            return snapshot.mapping.workspacePrefix
         }
+        editorTabs.workspacePrefix = agentPanel.workspacePrefix
         editorTabs.onCloseRequest = { [weak self] document in
             self?.closeEditorTab(document)
         }
@@ -526,11 +525,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private(set) var isReviewingUnsavedChanges = false
     /// 閉じる流れの最中のタブ（同じタブの確認を重ねない）
     private var closingDocuments: Set<ObjectIdentifier> = []
-    /// ウィンドウを閉じる前に、エージェントを終える確認を出している（T76）
-    private(set) var isConfirmingAgentStop = false
+    /// エージェント、下書き、未保存の文書を確かめてウィンドウを閉じる間、重複要求を止める。
+    private var isReviewingWindowClose = false
     /// 閉じる流れ（タブ、ウィンドウ、終了）のどれかの最中か
     var isClosingWithReview: Bool {
-        isReviewingUnsavedChanges || isConfirmingAgentStop || !closingDocuments.isEmpty
+        isReviewingWindowClose || isReviewingUnsavedChanges || !closingDocuments.isEmpty
     }
     /// 動いている閉じる流れ（テストで終わりを待つ）
     private(set) var closeFlowTask: Task<Void, Never>?
@@ -669,24 +668,34 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// ウィンドウを閉じるのを、エージェントを終える確認（T76）と未保存の確認を済ませるまで止める
-    /// （⇧⌘W、閉じるボタン、タブがないときの ⌘W）。エージェントが作業中でなく、未保存の文書も進行中の保存もなければすぐ閉じる。
+    /// （⇧⌘W、閉じるボタン、タブがないときの ⌘W）。エージェントが作業中でなく、下書き、未保存の文書、進行中の保存がなければすぐ閉じる。
     /// あれば確認の流れを始め、閉じてよければ `close()` で閉じる
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         // タブを閉じる流れの最中は閉じない（確認を重ねない。流れが終わってから閉じ直せる）
         guard !isClosingWithReview else { return false }
         let needsAgentConfirmation = isAgentWorking
-        guard needsAgentConfirmation || hasUnsavedDocuments || session.documents.documents.contains(where: \.isSaving) else {
+        guard needsAgentConfirmation || !session.reviewComments.drafts.isEmpty || hasUnsavedDocuments || session.documents.documents.contains(where: \.isSaving) else {
             return true
         }
+        isReviewingWindowClose = true
         closeFlowTask = Task { [weak self] in
             guard let self else { return }
+            defer { self.isReviewingWindowClose = false }
             if needsAgentConfirmation {
-                self.isConfirmingAgentStop = true
-                let confirmed = await self.agentStopPrompter.confirmStop(.closingWindow, on: self.window)
-                self.isConfirmingAgentStop = false
-                guard confirmed else { return }
+                guard await self.agentStopPrompter.confirmStop(.closingWindow, on: self.window) else { return }
             }
-            guard await self.reviewUnsavedChanges(summary: .closingWindow).approved else { return }
+            var reviewedDrafts: [ReviewComment] = []
+            var discarded: DiscardedRevisions = [:]
+            repeat {
+                let drafts = self.session.reviewComments.drafts
+                if !drafts.isEmpty && drafts != reviewedDrafts {
+                    guard await self.unsavedChangesPrompter.confirmDiscardDrafts(count: drafts.count, on: sender) else { return }
+                    reviewedDrafts = drafts
+                }
+                let result = await self.reviewUnsavedChanges(summary: .closingWindow, discarded: discarded)
+                guard result.approved else { return }
+                discarded = result.discarded
+            } while !self.session.reviewComments.drafts.isEmpty && self.session.reviewComments.drafts != reviewedDrafts
             // 最後の判定から await を挟まずに閉じる（確かめていない編集が入る隙間を作らない）。close() は windowShouldClose を呼ばない
             self.window?.close()
         }

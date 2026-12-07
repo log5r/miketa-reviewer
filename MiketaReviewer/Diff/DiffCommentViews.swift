@@ -1,5 +1,6 @@
 import AppKit
 import DiffCore
+import WorkspaceKit
 
 // 差分のコメントの行（T71。設計書 8.2 の「コメントの行」。仕様 RV-02、DF-16。計画 3 の M13）
 
@@ -27,6 +28,7 @@ struct DiffCommentInput: Equatable {
 /// コメントの受け手（差分のタブ）。下書きを足す、直す、消す
 @MainActor
 protocol DiffCommentDelegate: AnyObject {
+    func diffViewDidEditComment(_ controller: DiffViewController)
     /// 下書きを足す。足せなければ false
     func diffView(_ controller: DiffViewController, addCommentOn side: DiffSide, lines: ClosedRange<Int>, body: String) -> Bool
     /// 本文を置き換える。置き換えられなければ false
@@ -135,6 +137,25 @@ protocol ReviewCommentPrompting {
 struct ReviewCommentAlert: ReviewCommentPrompting {
     func confirmDeleteComment(on window: NSWindow) async -> Bool {
         await Self.makeDeleteAlert().beginSheetModal(for: window) == .alertSecondButtonReturn
+    }
+
+    static func showSavedExcerpt(_ comment: ReviewComment, on window: NSWindow) {
+        makeSavedExcerptAlert(comment).beginSheetModal(for: window)
+    }
+
+    static func makeSavedExcerptAlert(_ comment: ReviewComment) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "The saved lines could not be found in this comparison.")
+        alert.informativeText = ReviewDraftsPresentation.place(of: comment)
+        let text = NSTextView.scrollableTextView()
+        text.frame.size = NSSize(width: 360, height: 160)
+        if let view = text.documentView as? NSTextView {
+            view.isEditable = false
+            view.string = [String(localized: "Saved Excerpt"), comment.excerpt.joined(separator: "\n"), comment.body]
+                .joined(separator: "\n\n")
+        }
+        alert.accessoryView = text
+        return alert
     }
 
     /// 1 つ目が「キャンセル」、2 つ目が「削除」

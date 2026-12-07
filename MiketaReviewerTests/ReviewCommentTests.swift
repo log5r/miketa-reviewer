@@ -53,7 +53,7 @@ final class ReviewCommentTests {
 
     /// 差分のタブを開いて差分を出す。`withComments` が偽なら下書きを渡さない
     private func openDiff(
-        layout: DiffLayout = .sideBySide, withComments: Bool = true
+        layout: DiffLayout = .sideBySide, withComments: Bool = true, presentation: FileOpenRequest.Presentation = .pinned
     ) async throws -> (EditorTabsFixture, DiffTabViewController, DiffViewController) {
         let fixture = try EditorTabsFixture(files: ["a.txt": Data(Self.new.utf8)], in: temporaryDirectory)
         fixtures.append(fixture)
@@ -63,7 +63,7 @@ final class ReviewCommentTests {
         fixture.tabs.reviewCommentPrompter = prompter
         loader.results[.workingTreeToIndex] = try await Self.content()
         loader.results[.indexToHead] = try await Self.content()
-        fixture.documents.openDiff(WorkspacePath("a.txt")!, comparison: .workingTreeToIndex, presentation: .pinned)
+        fixture.documents.openDiff(WorkspacePath("a.txt")!, comparison: .workingTreeToIndex, presentation: presentation)
         fixture.tabs.applyModelChanges()
         let controller = try #require(fixture.tabs.selectedDiffTabViewController)
         _ = controller.view
@@ -97,6 +97,22 @@ final class ReviewCommentTests {
         #expect(diffView.beginComment())
         Self.type(body, into: try Self.commentCell(diffView, id: DiffCommentItem.composerID))
         diffView.saveComment(DiffCommentItem.composerID)
+    }
+
+    @Test func writingInAPreviewSurvivesOpeningAnotherFile() async throws {
+        defer { tearDown() }
+        let (fixture, controller, diffView) = try await openDiff(presentation: .preview)
+        #expect(controller.document.isPreview)
+        #expect(diffView.beginComment(rows: [.pair(old: 1, new: 1)], column: .right))
+        Self.type("First line\nstill writing", into: try Self.commentCell(diffView, id: DiffCommentItem.composerID))
+        fixture.documents.openDiff(WorkspacePath("b.txt")!, comparison: .workingTreeToIndex, presentation: .preview)
+        fixture.tabs.applyModelChanges()
+        let reopened = fixture.documents.openDiff(WorkspacePath("a.txt")!, comparison: .workingTreeToIndex, presentation: .preview)
+        fixture.tabs.applyModelChanges()
+        #expect(reopened === controller.document)
+        #expect(!reopened.isPreview)
+        #expect(diffView.commentDrafts[DiffCommentItem.composerID] == "First line\nstill writing")
+        #expect(fixture.session.reviewComments.drafts.isEmpty)
     }
 
     // MARK: - 側と行
@@ -454,18 +470,63 @@ final class ReviewCommentTests {
         let (fixture, controller, diffView) = try await openDiff()
         try addComment("Look here", to: diffView)
         let id = try #require(fixture.session.reviewComments.drafts.first?.id)
-        controller.revealComment(id)
+        controller.revealComment(id) { _ in Issue.record("Expected a matching diff row") }
         #expect(controller.pendingCommentReveal == nil)
         // 差分をまだ出していなければ、出したときに見せる
         let loaded = loader.results[.indexToHead]
         loader.results[.indexToHead] = nil
         fixture.documents.setComparison(.indexToHead, of: controller.document)
         controller.applyModelChanges()
-        controller.revealComment(id)
-        #expect(controller.pendingCommentReveal == id)
+        controller.revealComment(id) { _ in Issue.record("Expected a matching diff row") }
+        #expect(controller.pendingCommentReveal?.id == id)
         loader.results[.indexToHead] = loaded
         fixture.documents.reloadDiff(controller.document)
         controller.applyModelChanges()
         #expect(controller.pendingCommentReveal == nil)
+        #expect(diffView.commentItem(id.rawValue)?.body == "Look here")
+        #expect(fixture.session.reviewComments.comment(id)?.source == .diff(.workspace(WorkspacePath("a.txt")!), .workingTreeToIndex))
+    }
+
+    @Test func revealingAnotherStagedCommentPreservesUnfinishedEdits() async throws {
+        defer { tearDown() }
+        let (fixture, controller, diffView) = try await openDiff()
+        let comments = fixture.session.reviewComments
+        try addComment("First", to: diffView)
+        try addComment("Second", to: diffView)
+        let first = try #require(comments.drafts.first?.id)
+        let second = try #require(comments.drafts.last?.id)
+
+        fixture.documents.setComparison(.indexToHead, of: controller.document)
+        controller.revealComment(first) { _ in Issue.record("Expected the first staged comment") }
+        diffView.editComment(first.rawValue)
+        Self.type("Still editing", into: try Self.commentCell(diffView, id: first.rawValue))
+        controller.revealComment(second) { _ in Issue.record("Expected the second staged comment") }
+        #expect(diffView.commentRow(second.rawValue) != nil)
+        #expect(diffView.commentDrafts[first.rawValue] == "Still editing")
+        fixture.documents.setComparison(.workingTreeToIndex, of: controller.document)
+        controller.applyModelChanges()
+        #expect(diffView.commentDrafts[first.rawValue] == nil)
+        fixture.documents.setComparison(.indexToHead, of: controller.document)
+        controller.revealComment(first) { _ in Issue.record("Expected the first staged comment") }
+        #expect(try Self.commentCell(diffView, id: first.rawValue).textView.string == "Still editing")
+        #expect(comments.comment(first)?.body == "First")
+        diffView.saveComment(first.rawValue)
+        #expect(comments.comment(first)?.body == "Still editing")
+        #expect(comments.comment(second)?.body == "Second")
+    }
+
+    @Test func changedLinesShowTheSavedExcerpt() async throws {
+        defer { tearDown() }
+        let (fixture, controller, _) = try await openDiff()
+        let source = try #require(controller.commentSource)
+        let draft = try #require(fixture.session.reviewComments.add(source: source, side: .new, lines: 1...1,
+            excerpt: ["original text"], body: "Review this"))
+        var fallback: ReviewComment?
+        controller.revealComment(draft.id) { fallback = $0 }
+        let alert = ReviewCommentAlert.makeSavedExcerptAlert(try #require(fallback))
+        let scroll = try #require(alert.accessoryView as? NSScrollView)
+        let text = try #require(scroll.documentView as? NSTextView)
+        #expect(text.string.contains("original text"))
+        #expect(text.string.contains("Review this"))
     }
 }

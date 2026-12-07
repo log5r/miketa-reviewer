@@ -1031,6 +1031,16 @@
         }
       }
     },
+    "Closing this window will discard your unsent review comments (%lld)." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このウインドウを閉じると、未送信のレビューコメント %lld 件が失われます。"
+          }
+        }
+      }
+    },
     "Command-Return" : {
       "comment" : "Send key option in Settings: Command-Return sends the message",
       "localizations" : {
@@ -1603,6 +1613,16 @@
         }
       }
     },
+    "Discard Comments" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コメントを破棄"
+          }
+        }
+      }
+    },
     "Discard Hunk…" : {
       "comment" : "Button on a hunk header in a diff that discards the hunk after confirmation",
       "localizations" : {
@@ -1632,6 +1652,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ハンクを破棄して差し戻します。"
+          }
+        }
+      }
+    },
+    "Discard unsent review comments?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未送信のレビューコメントを破棄しますか？"
           }
         }
       }
@@ -2446,6 +2476,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "行の折り返し:"
+          }
+        }
+      }
+    },
+    "Return to Review" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "レビューに戻る"
+          }
+        }
+      }
+    },
+    "The saved lines could not be found in this comparison." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この差分では、保存時の抜粋と一致する対象行を確認できません。"
+          }
+        }
+      }
+    },
+    "Saved Excerpt" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存時の抜粋"
           }
         }
       }

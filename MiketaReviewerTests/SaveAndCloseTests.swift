@@ -1,4 +1,5 @@
 import AppKit
+import DiffCore
 import Foundation
 @testable import MiketaReviewer
 import Testing
@@ -221,6 +222,31 @@ final class SaveAndCloseTests {
     }
 
     // MARK: - ウィンドウを閉じる
+
+    @Test func closingWithDraftsOffersToReturnBeforeDiscarding() async throws {
+        defer { await fixture.tearDown() }
+        let controller = try await fixture.openWorkspace("Project", texts: ["a.txt": "a"])
+        let comments = controller.session.reviewComments
+        for body in ["First", "Second"] {
+            comments.add(source: .editor(WorkspacePath("a.txt")!), side: .new, lines: 0...0, excerpt: ["a"], body: body)
+        }
+        let window = try #require(controller.window)
+        #expect(!controller.windowShouldClose(window))
+        await controller.closeFlowTask?.value
+        #expect(prompter.events == [.discardDrafts(2)])
+        #expect(comments.drafts.count == 2)
+        #expect(fixture.manager.windowControllers.contains { $0 === controller })
+
+        fixture.manager.beginTerminationReview()
+        #expect(!(await fixture.manager.reviewUnsavedChangesBeforeTermination()))
+        fixture.manager.endTerminationReview()
+        #expect(comments.drafts.count == 2)
+
+        prompter.discardDraftsAnswer = true
+        #expect(!controller.windowShouldClose(window))
+        await controller.closeFlowTask?.value
+        #expect(!fixture.manager.windowControllers.contains { $0 === controller })
+    }
 
     /// 未保存の文書がなければ、すぐ閉じる
     @Test func cleanWindowClosesImmediately() async throws {

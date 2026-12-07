@@ -8,6 +8,7 @@ import WorkspaceKit
 @MainActor
 final class FakeUnsavedChangesPrompter: UnsavedChangesPrompting {
     enum Event: Equatable {
+        case discardDrafts(Int)
         case saveChanges(String)
         case review(count: Int, reason: UnsavedChangesReviewReason, onWindow: Bool)
         case saveAsUTF8(String, TextEncoding)
@@ -24,6 +25,13 @@ final class FakeUnsavedChangesPrompter: UnsavedChangesPrompting {
     /// 文書 1 つの確認を尋ねられたときに呼ぶ（確認の間の変化を模す）
     var onAskToSaveChanges: (@MainActor (String) async -> Void)?
     private(set) var events: [Event] = []
+
+    var discardDraftsAnswer = false
+
+    func confirmDiscardDrafts(count: Int, on window: NSWindow) async -> Bool {
+        events.append(.discardDrafts(count))
+        return discardDraftsAnswer
+    }
 
     var failures: [ErrorPresenter.Content] {
         events.compactMap { if case .failure(let content) = $0 { content } else { nil } }

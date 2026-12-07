@@ -37,7 +37,7 @@ extension AgentPanelViewController {
             popover.close()
             return
         }
-        let list = ReviewDraftsViewController(reviewComments: reviewComments)
+        let list = ReviewDraftsViewController(reviewComments: reviewComments, workspacePrefix: workspacePrefix())
         list.onOpen = { [weak self] id in
             self?.reviewDraftsPopover?.close()
             self?.onOpenReviewComment?(id)
@@ -48,6 +48,7 @@ extension AgentPanelViewController {
         list.onSend = { [weak self] target in
             self?.sendReviewDrafts(to: target)
         }
+        list.hasCurrentSession = model.area?.session != nil
         list.sendableTargets = sendableReviewTargets
         let popover = NSPopover()
         popover.behavior = .transient
@@ -62,11 +63,13 @@ extension AgentPanelViewController {
     var sendableReviewTargets: Set<ReviewSendTarget> {
         let state = model.state
         guard model.area != nil, state.canSend else { return [] }
+        if model.area?.session == nil { return state.canStartSession ? [.newSession] : [] }
         return state.canStartSession ? [.currentSession, .newSession] : [.currentSession]
     }
 
     /// 状態が変わった。開いている一覧の送れる送信先を直す
     func updateReviewSending() {
+        reviewDraftsList?.hasCurrentSession = model.area?.session != nil
         reviewDraftsList?.sendableTargets = sendableReviewTargets
     }
 
@@ -78,7 +81,7 @@ extension AgentPanelViewController {
             return
         }
         let drafts = reviewComments.drafts
-        let text = reviewPromptBuilder(drafts)
+        let text = ReviewPrompt.text(for: drafts, workspacePrefix: workspacePrefix(), labels: ReviewDraftsPresentation.promptLabels)
         reviewDraftsPopover?.close()
         let model = model
         reviewSendTask = Task {

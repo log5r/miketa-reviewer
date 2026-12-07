@@ -1,4 +1,5 @@
 import AppKit
+import DiffCore
 import Foundation
 @testable import MiketaReviewer
 import Testing
@@ -141,6 +142,27 @@ final class EditorTabsTests {
     }
 
     // MARK: - アクセシビリティ（設計書 2.3）
+
+    @Test func tabsAndDraftRowsDisambiguateMatchingFileNames() async throws {
+        defer { tearDown() }
+        let paths = ["README.md", "Notes/README.md", "Other/Notes/README.md"]
+        let fixture = try makeFixture(Dictionary(uniqueKeysWithValues: paths.map { ($0, "heading") }))
+        let comments = fixture.session.reviewComments
+        for path in paths {
+            _ = await fixture.open(path, .pinned)
+            comments.add(source: .editor(try #require(WorkspacePath(path))), side: .new, lines: 0...0, excerpt: ["heading"], body: "Review")
+        }
+        let list = ReviewDraftsViewController(reviewComments: comments)
+        _ = list.view
+        for (index, path) in paths.enumerated() {
+            let tab = fixture.tabs.tabBar.tabViews[index]
+            #expect(tab.titleField.stringValue == path)
+            #expect(tab.accessibilityLabel() == path)
+            let cell = try #require(list.tableView(list.tableView, viewFor: list.tableView.tableColumns.first, row: index) as? ReviewDraftCellView)
+            #expect(cell.placeLabel.stringValue.contains(path))
+            #expect(cell.accessibilityLabel()?.contains(path) == true)
+        }
+    }
 
     @Test func tabsHaveRolesLabelsValuesAndIdentifiers() async throws {
         defer { tearDown() }

@@ -146,6 +146,23 @@ struct ChangesNavigatorTests {
         return (controller, folder)
     }
 
+    @Test func changeRowShowsOnlyCompleteParentLabelsAsWidthChanges() throws {
+        let cell = ChangeCellView(frame: NSRect(x: 0, y: 0, width: 210, height: 24))
+        cell.configure(Self.item(.unstaged, "Notes/Greeting.swift", .modified), icon: NSImage(size: NSSize(width: 16, height: 16)))
+        let fields = cell.subviews.compactMap { $0 as? NSTextField }
+        let folder = try #require(fields.first { $0.stringValue == "Notes" })
+        let name = try #require(cell.textField)
+        cell.layoutSubtreeIfNeeded()
+        #expect(!folder.isHidden)
+        #expect(name.frame.width >= name.intrinsicContentSize.width - 1)
+        cell.frame.size.width = 135
+        cell.layoutSubtreeIfNeeded()
+        #expect(folder.isHidden)
+        cell.frame.size.width = 210
+        cell.layoutSubtreeIfNeeded()
+        #expect(!folder.isHidden)
+    }
+
     /// 一覧はグループの行とファイルの行。ファイルの行だけを選べる
     @Test func listShowsGroupsAndFiles() throws {
         let (controller, folder) = try makeController()
