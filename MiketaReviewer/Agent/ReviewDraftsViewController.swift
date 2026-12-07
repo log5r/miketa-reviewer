@@ -36,10 +36,10 @@ enum ReviewDraftsPresentation {
     }
 
     /// 一覧の 1 行目（「a.swift — 新しい側 12〜14 行目」）
-    static func place(of comment: ReviewComment) -> String {
+    static func place(of comment: ReviewComment, name: String? = nil) -> String {
         let lines = DiffCommentPresentation.lineDescription(side: comment.side, lines: comment.lines)
         return String(
-            localized: "\(comment.source.location.name) — \(lines)",
+            localized: "\(name ?? comment.source.location.name) — \(lines)",
             comment: "First line of a review comment draft in the list. The arguments are the file name and the side and lines"
         )
     }
@@ -72,6 +72,10 @@ final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource,
     var onDelete: (@MainActor (ReviewCommentID) -> Void)?
     /// 「すべて送信」
     var onSend: (@MainActor (ReviewSendTarget) -> Void)?
+    var hasCurrentSession = true {
+        didSet { if hasCurrentSession != oldValue { updateButtons() } }
+    }
+
     /// 送信先ごとに送れるか（パネルが状態から決める）
     var sendableTargets: Set<ReviewSendTarget> = [] {
         didSet {
@@ -86,9 +90,13 @@ final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource,
     let sendButton = NSButton(title: ReviewDraftsPresentation.sendTitle, target: nil, action: nil)
     let targetPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private(set) var drafts: [ReviewComment] = []
+    private var fileNames: [String: String] = [:]
     private var observation: Task<Void, Never>?
 
-    init(reviewComments: ReviewComments) {
+    private let workspacePrefix: [String]
+
+    init(reviewComments: ReviewComments, workspacePrefix: [String] = []) {
+        self.workspacePrefix = workspacePrefix
         self.reviewComments = reviewComments
         super.init(nibName: nil, bundle: nil)
     }
@@ -200,6 +208,7 @@ final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource,
     func reload() {
         let selectedID = selectedComment?.id
         drafts = reviewComments.drafts
+        fileNames = FileDisplayNames.names(for: drafts.map { path(of: $0) })
         guard isViewLoaded else { return }
         tableView.reloadData()
         let index = selectedID.flatMap { id in drafts.firstIndex { $0.id == id } } ?? (drafts.isEmpty ? nil : 0)
@@ -222,7 +231,9 @@ final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource,
             targetPopUp.item(at: index)?.isEnabled = sendableTargets.contains(target)
         }
         // 選んでいる送信先に送れなければ、送れるほうへ切り替える（新しいセッションを始められないときなど）
-        if !sendableTargets.contains(selectedTarget), let other = ReviewSendTarget.allCases.first(where: sendableTargets.contains) {
+        if !hasCurrentSession {
+            targetPopUp.selectItem(at: 1)
+        } else if !sendableTargets.contains(selectedTarget), let other = ReviewSendTarget.allCases.first(where: sendableTargets.contains) {
             targetPopUp.selectItem(at: ReviewSendTarget.allCases.firstIndex(of: other) ?? 0)
         }
         let canSend = !drafts.isEmpty && sendableTargets.contains(selectedTarget)
@@ -260,6 +271,10 @@ final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource,
 
     // MARK: - 表
 
+    private func path(of comment: ReviewComment) -> String {
+        ReviewPrompt.path(of: comment.source.location, workspacePrefix: workspacePrefix)
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int {
         drafts.count
     }
@@ -268,7 +283,8 @@ final class ReviewDraftsViewController: NSViewController, NSTableViewDataSource,
         let identifier = NSUserInterfaceItemIdentifier("ReviewDraftCell")
         let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? ReviewDraftCellView ?? ReviewDraftCellView()
         cell.identifier = identifier
-        cell.configure(drafts[row])
+        let comment = drafts[row]
+        cell.configure(comment, name: fileNames[path(of: comment)])
         return cell
     }
 
@@ -311,8 +327,8 @@ final class ReviewDraftCellView: NSTableCellView {
         fatalError("init(coder:) is not supported")
     }
 
-    func configure(_ comment: ReviewComment) {
-        placeLabel.stringValue = ReviewDraftsPresentation.place(of: comment)
+    func configure(_ comment: ReviewComment, name: String?) {
+        placeLabel.stringValue = ReviewDraftsPresentation.place(of: comment, name: name)
         summaryLabel.stringValue = ReviewDraftsPresentation.summary(of: comment)
         toolTip = comment.body
         setAccessibilityLabel("\(placeLabel.stringValue), \(summaryLabel.stringValue)")

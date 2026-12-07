@@ -280,18 +280,22 @@ final class WorkspaceWindowManager {
     /// 1 回の終了の流れの間に「保存しない」「変更内容を破棄」を選んだ文書の版（流れのやり直しで尋ね直さない）
     private var terminationDiscards: WorkspaceWindowController.DiscardedRevisions = [:]
 
+    private var reviewedDrafts: [ObjectIdentifier: [ReviewComment]] = [:]
+
     /// 終了の流れの最中か（`beginTerminationReview()` から `endTerminationReview()` まで）。最中は自動保存しない（T13）
     private(set) var isTerminating = false
 
     /// 終了の流れを始める（`applicationShouldTerminate`）。前の流れで「保存しない」を選んだ記録を消す
     func beginTerminationReview() {
         terminationDiscards = [:]
+        reviewedDrafts = [:]
         isTerminating = true
     }
 
     /// 終了しなかった（キャンセル、保存の失敗）。自動保存を戻す
     func endTerminationReview() {
         isTerminating = false
+        reviewedDrafts = [:]
     }
 
     /// アプリが非アクティブになった（`applicationDidResignActive`）。すべてのウィンドウの未保存の文書を自動保存する（T13、ED-08）
@@ -305,9 +309,14 @@ final class WorkspaceWindowManager {
     /// 確認の後の段階（状態の保存など）の間に編集されたら真になり、終了の流れは確認からやり直す
     var hasUnreviewedChangesBeforeTermination: Bool {
         windowControllers.contains { controller in
-            controller.session.documents.documents.contains(where: \.isSaving)
+            hasUnreviewedDrafts(in: controller) || controller.session.documents.documents.contains(where: \.isSaving)
                 || !controller.unreviewedUnsavedDocuments(excluding: terminationDiscards).isEmpty
         }
+    }
+
+    private func hasUnreviewedDrafts(in controller: WorkspaceWindowController) -> Bool {
+        let drafts = controller.session.reviewComments.drafts
+        return !drafts.isEmpty && drafts != reviewedDrafts[ObjectIdentifier(controller)]
     }
 
     /// 終了の前の未保存の確認（終了の段階 `review-unsaved-changes`。T12、設計書 2.2）。終了してよければ true。
@@ -322,6 +331,13 @@ final class WorkspaceWindowManager {
             await controller.session.documents.waitForPendingSaves()
         }
         let controllers = windowControllers
+        for controller in controllers where hasUnreviewedDrafts(in: controller) {
+            guard let window = controller.window else { return false }
+            presentWindow(controller)
+            let drafts = controller.session.reviewComments.drafts
+            guard await unsavedChangesPrompter.confirmDiscardDrafts(count: drafts.count, on: window) else { return false }
+            reviewedDrafts[ObjectIdentifier(controller)] = drafts
+        }
         let unsaved = controllers.flatMap { $0.unreviewedUnsavedDocuments(excluding: terminationDiscards) }
         guard !unsaved.isEmpty else { return true }
         if unsaved.count >= 2 {

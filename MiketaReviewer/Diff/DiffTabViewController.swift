@@ -85,7 +85,13 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
     /// コメントの下書きの購読（T71）
     private var commentsObservationTask: Task<Void, Never>?
     /// 差分を出したら見せるコメント（T71）
-    private(set) var pendingCommentReveal: ReviewCommentID?
+    struct CommentReveal {
+        let id: ReviewCommentID
+        let source: ReviewCommentSource?
+        let showExcerpt: (ReviewComment) -> Void
+    }
+    private(set) var pendingCommentReveal: CommentReveal?
+    private var alternateCommentID: ReviewCommentID?
     /// 確かめている削除（T71）
     private(set) var commentDeletionTask: Task<Void, Never>?
     /// 差分ビューにコメントを渡したときの比較（T71）
@@ -424,16 +430,13 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
             pendingLanding = nil
             diffViewController?.revealChange(landing)
         }
-        if let id = pendingCommentReveal {
-            pendingCommentReveal = nil
-            diffViewController?.revealComment(id.rawValue)
-        }
+        finishCommentRevealIfReady()
     }
 
     private func showNotice(_ notice: DiffTabPresentation.Notice) {
         loadingView = nil
         pendingLanding = nil
-        pendingCommentReveal = nil
+        finishCommentRevealIfReady()
         appliedEditBasis = nil
         if let noticeView, noticeView.notice == notice, noticeView.superview === contentContainer { return }
         let view = DiffNoticeView(notice: notice) { [weak self] in
@@ -700,6 +703,10 @@ final class DiffNoticeView: NSView {
 // MARK: - レビューコメント（T71。設計書 2.5 の「レビューコメント」、8.2 の「コメントの行」。仕様 RV-02、DF-16）
 
 extension DiffTabViewController: DiffCommentDelegate {
+    func diffViewDidEditComment(_ controller: DiffViewController) {
+        documents.pin(document)
+    }
+
     /// このタブの比較。コメントを付けられないタブ（編集の提案）と、下書きを持たないタブは nil
     var commentSource: ReviewCommentSource? {
         reviewComments == nil ? nil : ReviewCommentSource.of(document)
@@ -723,6 +730,7 @@ extension DiffTabViewController: DiffCommentDelegate {
         // 比較が変わったら、書いている途中の入力を元の比較のものとして預け、新しい比較の入力を戻す（別の比較に付けない）
         let switched = source != appliedCommentSource
         if switched {
+            alternateCommentID = nil
             let input = diffViewController.takeCommentInput()
             if let previous = appliedCommentSource, !input.isEmpty {
                 stashedCommentInputs[previous] = input
@@ -730,7 +738,11 @@ extension DiffTabViewController: DiffCommentDelegate {
             appliedCommentSource = source
         }
         diffViewController.commentsEnabled = source != nil
-        let drafts = source.flatMap { source in reviewComments?.drafts(for: source) } ?? []
+        var drafts = source.flatMap { source in reviewComments?.drafts(for: source) } ?? []
+        if let alternateCommentID, let comment = reviewComments?.comment(alternateCommentID),
+           diffViewController.content.matchesExcerpt(of: comment) {
+            drafts.append(comment)
+        }
         diffViewController.setComments(drafts.map {
             DiffCommentItem(id: $0.id.rawValue, side: $0.side, lines: $0.lines, body: $0.body)
         })
@@ -740,14 +752,26 @@ extension DiffTabViewController: DiffCommentDelegate {
     }
 
     /// コメントの行を見せる（下書きの一覧の「開く」から）。差分をまだ出していなければ、出したときに見せる
-    func revealComment(_ id: ReviewCommentID) {
-        if let visibleDiffViewController, case .diff(let content) = currentDisplay, content.diff == appliedDiff {
-            pendingCommentReveal = nil
-            updateComments()
-            visibleDiffViewController.revealComment(id.rawValue)
-        } else {
-            pendingCommentReveal = id
+    func revealComment(_ id: ReviewCommentID, showExcerpt: @escaping (ReviewComment) -> Void) {
+        pendingCommentReveal = CommentReveal(id: id, source: commentSource, showExcerpt: showExcerpt)
+        loadViewIfNeeded()
+        applyModelChanges()
+    }
+
+    private func finishCommentRevealIfReady() {
+        guard let request = pendingCommentReveal else { return }
+        if case .loading = currentDisplay { return }
+        pendingCommentReveal = nil
+        guard documents.selected === document, request.source == commentSource,
+              let comment = reviewComments?.comment(request.id) else { return }
+        guard case .diff(let content) = currentDisplay, content.matchesExcerpt(of: comment),
+              let diffViewController else {
+            request.showExcerpt(comment)
+            return
         }
+        alternateCommentID = comment.source == commentSource ? nil : comment.id
+        updateComments()
+        diffViewController.revealComment(comment.id.rawValue)
     }
 
     func diffView(_ controller: DiffViewController, addCommentOn side: DiffSide, lines: ClosedRange<Int>, body: String) -> Bool {

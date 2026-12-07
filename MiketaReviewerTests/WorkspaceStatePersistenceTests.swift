@@ -148,17 +148,16 @@ final class WorkspaceStatePersistenceTests {
         #expect(abs(navigatorWidth(controller) - 260) < 1)
     }
 
-    @Test func emptyLayoutKeepsDefaults() throws {
+    @Test func emptyLayoutUsesReadableNavigatorWidth() throws {
         let controller = try makeWindowController()
         let split = controller.splitViewController
         _ = split.view
         split.splitView.layoutSubtreeIfNeeded()
-        let defaultWidth = navigatorWidth(controller)
 
         split.apply(WindowLayout())
 
         #expect(!split.navigatorItem.isCollapsed)
-        #expect(navigatorWidth(controller) == defaultWidth)
+        #expect(abs(navigatorWidth(controller) - 260) < 1)
         #expect(split.navigatorViewController.selectedNavigatorID == .files)
     }
 

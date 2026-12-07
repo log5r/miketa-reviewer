@@ -279,7 +279,7 @@ final class DiffTabUITests: XCTestCase {
     @MainActor
     func testAddingACommentShowsItsRowAndTheDraftsButton() throws {
         let launch = try UITestLaunch(for: self)
-        _ = try makeTwoHunkRepository(launch)
+        try makeChangedRepository(launch)
         let app = makeApplication(launch)
         let window = launchChanges(app)
 
@@ -288,7 +288,7 @@ final class DiffTabUITests: XCTestCase {
         row.click()
         let table = window.tables.element(identifiedBy: Identifier.table)
         XCTAssertTrue(table.waitForExistence(timeout: 10))
-        // 最初の変更（3 行目）を選ぶ
+        // 最初の変更を選ぶ
         app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
         let selected = table.tableRows.matching(NSPredicate(format: "selected == true")).firstMatch
         XCTAssertTrue(selected.waitForExistence(timeout: 5))
@@ -297,6 +297,11 @@ final class DiffTabUITests: XCTestCase {
         let text = table.textViews.element(identifiedBy: Identifier.commentText)
         XCTAssertTrue(text.waitForExistence(timeout: 5))
         text.typeText("Please rename this line.")
+        self.row("unstaged", "b.txt", in: window).click()
+        row.click()
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        XCTAssertEqual(text.value as? String, "Please rename this line.")
+        text.click()
         app.typeKey(.return, modifierFlags: .command)
 
         let comment = table.descendant(identifiedBy: Identifier.comment)
@@ -307,8 +312,17 @@ final class DiffTabUITests: XCTestCase {
         let drafts = window.buttons.element(identifiedBy: Identifier.reviewDrafts)
         XCTAssertTrue(drafts.waitForExistence(timeout: 5))
         XCTAssertEqual(drafts.title, "Comment Drafts (1)")
+        table.buttons.matching(identifier: Identifier.stageHunk).firstMatch.click()
+        let staged = self.row("staged", "a.txt", in: window)
+        XCTAssertTrue(staged.waitForExistence(timeout: 5))
+        staged.click()
+        XCTAssertTrue(waitForValue(of: comparison(in: window), toBe: "Index vs. HEAD"))
         drafts.click()
         XCTAssertTrue(app.descendant(identifiedBy: Identifier.reviewDraftsList).waitForExistence(timeout: 5))
+        XCTAssertEqual(app.popUpButtons["agent-review-drafts-target"].value as? String, "New Session")
+        app.buttons["agent-review-drafts-open"].click()
+        XCTAssertTrue(comment.staticTexts["Please rename this line."].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForValue(of: comparison(in: window), toBe: "Index vs. HEAD"))
     }
 
     /// 「ハンクを破棄…」は確認のシートを出し、破棄するとディスクのそのハンクだけが戻る（T46。GIT-03、NFR-06）

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GitKit
 import LocalHost
 @testable import MiketaReviewer
 import Testing
@@ -110,6 +111,47 @@ final class WorkspaceWindowLayoutTests {
         // サイドバーとインスペクタをタイトルバーの下まで広げる
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.contentRect(forFrameRect: window.frame).size == WorkspaceWindowController.defaultContentSize)
+    }
+
+    @Test func defaultNavigatorFitsFileAndChangeLabels() async throws {
+        defer { closeAll() }
+        let path = try #require(WorkspacePath("README.md"))
+        try Data("hello".utf8).write(to: temporaryDirectory.appending(path: path.description))
+        let controller = try makeWindowController()
+        await controller.prepare()
+        let tree = controller.session.fileTree
+        tree.loadRoot()
+        await tree.waitForPendingLoads()
+        let files = try #require(controller.splitViewController.navigatorViewController.fileNavigator)
+        files.applyModelChanges()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let node = try #require(tree.node(at: path))
+        let row = files.outlineView.row(forItem: node)
+        let cell = try #require(files.outlineView.view(atColumn: 0, row: row, makeIfNecessary: true) as? FileTreeCellView)
+        cell.layoutSubtreeIfNeeded()
+        let name = try #require(cell.textField)
+        #expect(name.frame.width >= name.intrinsicContentSize.width - 1)
+
+        let navigator = controller.splitViewController.navigatorViewController
+        navigator.showNavigator(.changes)
+        let changes = try #require(navigator.changesNavigator)
+        let mapping = try #require(RepositoryPathMapping(workspaceRoot: temporaryDirectory, workTree: temporaryDirectory))
+        let status = RepositoryStatus(branch: BranchStatus(head: .branch("main"), commit: nil),
+                                      entries: [.untracked(RepoPath("Notes/README.md")), .untracked(RepoPath("Sources/Greeting.swift"))])
+        changes.apply(.list(ChangeList(status: status, mapping: mapping), refreshFailed: false))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let outline = changes.outlineView
+        for (row, parent) in [(1, "Notes"), (2, "Sources")] {
+            let cell = try #require(outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? ChangeCellView)
+            cell.layoutSubtreeIfNeeded()
+            let name = try #require(cell.textField)
+            let labels = cell.subviews.compactMap { $0 as? NSTextField }
+            let folder = try #require(labels.first { $0.stringValue == parent })
+            let status = try #require(labels.first { $0.stringValue == ChangesPresentation.letter(of: .untracked) })
+            #expect(name.frame.width >= name.intrinsicContentSize.width - 1)
+            #expect(status.frame.width >= status.intrinsicContentSize.width - 1)
+            #expect(!folder.isHidden)
+        }
     }
 
     /// インスペクタはエージェントの対話パネル（T64）。標準のインスペクタの分割項目で、ツールバーに切り替えを置く

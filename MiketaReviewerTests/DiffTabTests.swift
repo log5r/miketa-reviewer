@@ -416,11 +416,11 @@ final class DiffTabTests {
         let tabView = try #require(fixture.tabs.tabBar.tabViews.last)
         #expect(tabView.item.isDiff)
         #expect(tabView.item.isOutsideWorkspace)
-        #expect(tabView.item.name == "a.txt")
+        #expect(tabView.item.name == "docs/a.txt")
         #expect(tabView.toolTip == DiffTabPresentation.outsideWorkspaceHelp(path: "docs/a.txt"))
         #expect(tabView.accessibilityHelp() == DiffTabPresentation.outsideWorkspaceHelp(path: "docs/a.txt"))
         #expect(tabView.accessibilityIdentifier() == EditorTabBarView.outsideDiffTabAccessibilityIdentifierPrefix + "docs/a.txt")
-        #expect(tabView.accessibilityLabel() == DiffTabPresentation.outsideWorkspaceTabAccessibilityLabel(name: "a.txt"))
+        #expect(tabView.accessibilityLabel() == DiffTabPresentation.outsideWorkspaceTabAccessibilityLabel(name: "docs/a.txt"))
 
         // 「比較する」は外のタブでは何もしない（エディタのタブがない）
         let count = fixture.documents.documents.count

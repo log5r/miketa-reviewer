@@ -536,10 +536,10 @@ final class AgentPanelTests {
         let comments = controller.session.reviewComments
         comments.add(source: .editor(WorkspacePath("a.swift")!), side: .new, lines: 0...0, excerpt: ["one"], body: "First")
         comments.add(source: .editor(WorkspacePath("a.swift")!), side: .new, lines: 1...1, excerpt: ["two"], body: "Second")
-        #expect(panel.sendableReviewTargets == [.currentSession, .newSession])
+        #expect(panel.sendableReviewTargets == [.newSession])
         let expected = ReviewPrompt.text(for: comments.drafts, workspacePrefix: [], labels: ReviewDraftsPresentation.promptLabels)
 
-        panel.sendReviewDrafts(to: .currentSession)
+        panel.sendReviewDrafts(to: .newSession)
         await panel.reviewSendTask?.value
         let session = try #require(provider.lastSession)
         #expect(session.prompts == [[.text(expected)]])
@@ -554,7 +554,7 @@ final class AgentPanelTests {
         // 新しいセッションへ送る
         session.emit(.turnEnded("turn-1", .endTurn))
         await AgentTestSupport.settle()
-        #expect(panel.sendableReviewTargets.contains(.newSession))
+        #expect(panel.sendableReviewTargets == [.currentSession, .newSession])
         panel.sendReviewDrafts(to: .newSession)
         await panel.reviewSendTask?.value
         let second = try #require(provider.lastSession)

@@ -26,6 +26,7 @@ nonisolated enum UnsavedChangesReviewReason: Equatable {
 /// 保存と閉じるときの確認、表せない文字の確認、保存の失敗の知らせを出す部品（設計書 2.2）。
 /// ユニットテストでは画面に出さない偽物に差し替える
 protocol UnsavedChangesPrompting {
+    func confirmDiscardDrafts(count: Int, on window: NSWindow) async -> Bool
     /// 文書 1 つの確認（「保存」「保存しない」「キャンセル」）。`window` のシートで出す
     func askToSaveChanges(documentName: String, on window: NSWindow) async -> UnsavedChangesDecision
     /// 未保存の文書が 2 つ以上のときの確認。`window` があればそのシートで、なければアプリのモーダルで出す
@@ -89,6 +90,19 @@ struct UnsavedChangesAlert: UnsavedChangesPrompting {
     func askToSendWithUnsavedChanges(fileNames: [String], on window: NSWindow) async -> UnsavedDocumentsChoice {
         let response = await Self.makeSendWithUnsavedChangesAlert(fileNames: fileNames).beginSheetModal(for: window)
         return Self.sendDecision(for: response)
+    }
+
+    func confirmDiscardDrafts(count: Int, on window: NSWindow) async -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Discard unsent review comments?")
+        alert.informativeText = String(localized: "Closing this window will discard your unsent review comments (\(count)).")
+        let keep = alert.addButton(withTitle: String(localized: "Return to Review"))
+        keep.keyEquivalent = "\r"
+        let discard = alert.addButton(withTitle: String(localized: "Discard Comments"))
+        discard.hasDestructiveAction = true
+        discard.keyEquivalent = ""
+        return await alert.beginSheetModal(for: window) == .alertSecondButtonReturn
     }
 
     // MARK: - アラートの組み立て

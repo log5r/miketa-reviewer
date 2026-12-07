@@ -1,5 +1,6 @@
 import DiffCore
 import Foundation
+import WorkspaceKit
 
 /// 差分ビューに渡す内容（T42。設計書 8.2）。比べる内容と、表示用の行（改行を含まない文字列）を持つ
 nonisolated struct DiffViewContent: Sendable {
@@ -16,6 +17,12 @@ nonisolated struct DiffViewContent: Sendable {
         self.diff = diff
         self.oldLines = oldLines
         self.newLines = newLines
+    }
+
+    func matchesExcerpt(of comment: ReviewComment) -> Bool {
+        let lines = comment.side == .old ? oldLines : newLines
+        guard lines.indices.contains(comment.lines.lowerBound), lines.indices.contains(comment.lines.upperBound) else { return false }
+        return lines[comment.lines].elementsEqual(comment.excerpt)
     }
 
     /// UTF-8 の文字列 2 つから作る（テストと、復号済みの内容）。行は `DiffText` と同じく LF、CRLF、CR で分ける

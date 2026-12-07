@@ -28,7 +28,7 @@ extension WorkspaceWindowController {
 
     /// 下書きのコメントの差分を開き（同じ比較のタブがあればそれを選び、なければプレビューで開く）、コメントの行を見せる
     func openReviewComment(_ id: ReviewCommentID) {
-        guard let comment = session.reviewComments.comment(id) else { return }
+        guard let window, let comment = session.reviewComments.comment(id) else { return }
         let documents = session.documents
         // エディタのコメントは、ファイルをプレビューで開いて最初の行に挿入位置を置き、ポップオーバーを出す（T72）
         if case .editor(let path) = comment.source {
@@ -42,11 +42,17 @@ extension WorkspaceWindowController {
             return
         }
         let document: OpenDocument?
-        if let existing = documents.documents.first(where: { ReviewCommentSource.of($0) == comment.source }) {
+        var target = comment.source
+        if case .diff(let location, .workingTreeToIndex) = target,
+           case .list(let changes, _) = ChangesNavigatorViewController.content(of: session.repository) {
+            let groups = changes.groups.filter { $0.items.contains { $0.diffLocation == location } }
+            if groups.map(\.group) == [.staged] { target = .diff(location, .indexToHead) }
+        }
+        if let existing = documents.documents.first(where: { ReviewCommentSource.of($0) == target }) {
             documents.select(existing)
             document = existing
         } else {
-            switch comment.source {
+            switch target {
             case .diff(let location, let comparison):
                 document = documents.openDiff(location, comparison: comparison, presentation: .preview)
             case .turnChange(let target, let location):
@@ -59,10 +65,12 @@ extension WorkspaceWindowController {
             }
         }
         guard let document else {
-            NSSound.beep()
+            ReviewCommentAlert.showSavedExcerpt(comment, on: window)
             return
         }
         editorTabs.applyModelChanges()
-        editorTabs.diffTabViewController(for: document)?.revealComment(id)
+        editorTabs.diffTabViewController(for: document)?.revealComment(id) { [weak window] comment in
+            if let window { ReviewCommentAlert.showSavedExcerpt(comment, on: window) }
+        }
     }
 }

@@ -50,10 +50,8 @@ final class AgentPanelViewController: NSViewController, NSTableViewDataSource, N
     var reviewDraftsList: ReviewDraftsViewController?
     /// 動いているコメントの送信（テストで終わりを待つ。T72）
     var reviewSendTask: Task<Void, Never>?
-    /// 下書きから送信のプロンプトを作る（T72）。ウィンドウがワークスペースの位置を渡して差し替える
-    var reviewPromptBuilder: @MainActor ([ReviewComment]) -> String = {
-        ReviewPrompt.text(for: $0, workspacePrefix: [], labels: ReviewDraftsPresentation.promptLabels)
-    }
+    /// 下書き一覧と送信本文でワークスペースからの相対パスを組み立てる。
+    var workspacePrefix: @MainActor () -> [String] = { [] }
     var reviewDraftsObservation: Task<Void, Never>?
     /// 下書きのボタンがあるときの入力欄の上端と、ないときの上端
     var inputTopWithDrafts: NSLayoutConstraint?

@@ -1,6 +1,27 @@
 import AppKit
 import WorkspaceKit
 
+/// 同名の別ファイルだけに、区別がつくまで親フォルダ名を添える。
+enum FileDisplayNames {
+    static func names(for paths: [String]) -> [String: String] {
+        var names: [String: String] = [:]
+        let groups = Dictionary(grouping: Set(paths), by: { $0.split(separator: "/").last })
+        for group in groups.values {
+            for path in group {
+                let parts = path.split(separator: "/")
+                var count = 1
+                var name = parts.suffix(count).joined(separator: "/")
+                while count < parts.count && group.contains(where: { $0 != path && ($0 == name || $0.hasSuffix("/" + name)) }) {
+                    count += 1
+                    name = parts.suffix(count).joined(separator: "/")
+                }
+                names[path] = name
+            }
+        }
+        return names
+    }
+}
+
 /// タブバーに出す 1 つのタブの内容
 struct EditorTabBarItem: Equatable {
     /// タブの同一性（文書の同一性）

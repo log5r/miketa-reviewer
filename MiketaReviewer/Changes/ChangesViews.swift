@@ -228,11 +228,17 @@ final class ChangeCellView: NSTableCellView {
         fatalError("init(coder:) is not supported")
     }
 
+    override func layout() {
+        super.layout()
+        folderField.isHidden = folderField.frame.width < folderField.intrinsicContentSize.width
+    }
+
     func configure(_ item: ChangeItem, icon: NSImage) {
         iconView.image = icon
         nameField.stringValue = ChangesPresentation.fileName(of: item.path)
         folderField.stringValue = ChangesPresentation.folder(of: item.path)
         statusField.stringValue = ChangesPresentation.letter(of: item.kind)
+        needsLayout = true
         // 削除は名前に取り消し線を引かず、状態の文字（D）と読み上げで示す（色や装飾だけに頼らない）
         toolTip = ChangesPresentation.toolTip(of: item)
         setAccessibilityLabel(ChangesPresentation.accessibilityLabel(of: item))
