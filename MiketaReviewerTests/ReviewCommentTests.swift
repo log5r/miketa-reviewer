@@ -487,6 +487,34 @@ final class ReviewCommentTests {
         #expect(fixture.session.reviewComments.comment(id)?.source == .diff(.workspace(WorkspacePath("a.txt")!), .workingTreeToIndex))
     }
 
+    @Test func revealingAnotherStagedCommentPreservesUnfinishedEdits() async throws {
+        defer { tearDown() }
+        let (fixture, controller, diffView) = try await openDiff()
+        let comments = fixture.session.reviewComments
+        try addComment("First", to: diffView)
+        try addComment("Second", to: diffView)
+        let first = try #require(comments.drafts.first?.id)
+        let second = try #require(comments.drafts.last?.id)
+
+        fixture.documents.setComparison(.indexToHead, of: controller.document)
+        controller.revealComment(first) { _ in Issue.record("Expected the first staged comment") }
+        diffView.editComment(first.rawValue)
+        Self.type("Still editing", into: try Self.commentCell(diffView, id: first.rawValue))
+        controller.revealComment(second) { _ in Issue.record("Expected the second staged comment") }
+        #expect(diffView.commentRow(second.rawValue) != nil)
+        #expect(diffView.commentDrafts[first.rawValue] == "Still editing")
+        fixture.documents.setComparison(.workingTreeToIndex, of: controller.document)
+        controller.applyModelChanges()
+        #expect(diffView.commentDrafts[first.rawValue] == nil)
+        fixture.documents.setComparison(.indexToHead, of: controller.document)
+        controller.revealComment(first) { _ in Issue.record("Expected the first staged comment") }
+        #expect(try Self.commentCell(diffView, id: first.rawValue).textView.string == "Still editing")
+        #expect(comments.comment(first)?.body == "First")
+        diffView.saveComment(first.rawValue)
+        #expect(comments.comment(first)?.body == "Still editing")
+        #expect(comments.comment(second)?.body == "Second")
+    }
+
     @Test func changedLinesShowTheSavedExcerpt() async throws {
         defer { tearDown() }
         let (fixture, controller, _) = try await openDiff()

@@ -91,7 +91,8 @@ final class DiffTabViewController: NSViewController, EditorTabContent, NSMenuIte
         let showExcerpt: (ReviewComment) -> Void
     }
     private(set) var pendingCommentReveal: CommentReveal?
-    private var alternateCommentID: ReviewCommentID?
+    /// 保存時とは別の比較で開いたコメントと、その表示先。
+    private var alternateCommentSources: [ReviewCommentID: ReviewCommentSource] = [:]
     /// 確かめている削除（T71）
     private(set) var commentDeletionTask: Task<Void, Never>?
     /// 差分ビューにコメントを渡したときの比較（T71）
@@ -730,7 +731,6 @@ extension DiffTabViewController: DiffCommentDelegate {
         // 比較が変わったら、書いている途中の入力を元の比較のものとして預け、新しい比較の入力を戻す（別の比較に付けない）
         let switched = source != appliedCommentSource
         if switched {
-            alternateCommentID = nil
             let input = diffViewController.takeCommentInput()
             if let previous = appliedCommentSource, !input.isEmpty {
                 stashedCommentInputs[previous] = input
@@ -738,15 +738,14 @@ extension DiffTabViewController: DiffCommentDelegate {
             appliedCommentSource = source
         }
         diffViewController.commentsEnabled = source != nil
-        var drafts = source.flatMap { source in reviewComments?.drafts(for: source) } ?? []
-        if let alternateCommentID, let comment = reviewComments?.comment(alternateCommentID),
-           diffViewController.content.matchesExcerpt(of: comment) {
-            drafts.append(comment)
-        }
+        guard let source, case .diff(let content) = currentDisplay else { return }
+        let drafts = reviewComments?.drafts.filter { comment in
+            comment.source == source || (alternateCommentSources[comment.id] == source && content.matchesExcerpt(of: comment))
+        } ?? []
         diffViewController.setComments(drafts.map {
             DiffCommentItem(id: $0.id.rawValue, side: $0.side, lines: $0.lines, body: $0.body)
         })
-        if switched, let source, let input = stashedCommentInputs.removeValue(forKey: source) {
+        if let input = stashedCommentInputs.removeValue(forKey: source) {
             diffViewController.restoreCommentInput(input)
         }
     }
@@ -769,7 +768,9 @@ extension DiffTabViewController: DiffCommentDelegate {
             request.showExcerpt(comment)
             return
         }
-        alternateCommentID = comment.source == commentSource ? nil : comment.id
+        if let source = request.source, comment.source != source {
+            alternateCommentSources[comment.id] = source
+        }
         updateComments()
         diffViewController.revealComment(comment.id.rawValue)
     }
